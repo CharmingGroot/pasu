@@ -5,8 +5,11 @@ to implement to sit on each one.
 
 ## The rule
 
-**Every crate depends only on `pasu-core`.** Nothing in this repository imports
-another project's code or ships another project's rules — where pasu reads a
+Guard implementations share the traits in `pasu-core`. Application binaries
+select concrete implementations. See the [package dependency map](../SPEC/README.md)
+for build dependencies, inspector adapters and feature combinations.
+
+Nothing in this repository imports another project's code or ships another project's rules — where pasu reads a
 format someone else defined, it reads the published shape of that format and
 says so, and the test fixtures are written here.
 

@@ -39,7 +39,10 @@ CI job stay green without a bpf toolchain.
 
 ## Architecture rules
 
-- Keep crates separate; everything depends only on `pasu-core` (acyclic graph).
+- Start with [SPEC/README.md](SPEC/README.md) for the current package graph,
+  combinations and checks. Read the [local guides](SPEC/README.md#crate-guides)
+  for every affected crate. Follow [the release plan](SPEC/releases.md) when
+  reporting work. Open design proposals do not change the current graph.
 - Implementations live behind traits (`RuleEngine`, `Layer`, `Approver`,
   `AuditSink`) so they stay swappable.
 - If a change would break a crate boundary or a trait abstraction — **stop and

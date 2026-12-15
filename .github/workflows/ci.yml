@@ -21,6 +21,8 @@ jobs:
         with:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
+      - name: Check workspace dependencies and feature combinations
+        run: python3 -B SPEC/test_dependencies.py -v
       - name: fmt
         run: cargo fmt --all --check
       # default-members only (core, rules, ui, audit, proxy). The eBPF stack needs nightly +
