@@ -256,7 +256,7 @@ fn render_policy(path: &std::path::Path) -> String {
             ))
         }
     };
-    let rs: PRuleset = match serde_yaml::from_str(&yaml) {
+    let rs: PRuleset = match yaml_serde::from_str(&yaml) {
         Ok(r) => r,
         Err(e) => {
             return card(&format!(
