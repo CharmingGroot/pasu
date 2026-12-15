@@ -1,0 +1,47 @@
+name: Publish pasu-events
+
+on:
+  push:
+    tags: ["v*.*.*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pasu-events-publish
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    if: github.repository == 'CharmingGroot/pasu' && vars.PASU_EVENTS_TRUSTED == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Require a main commit and matching stable version
+        run: |
+          git merge-base --is-ancestor "$GITHUB_SHA" refs/remotes/origin/main
+          python3 -B SPEC/registry.py
+      - name: Verify package
+        run: |
+          cargo test --locked -p pasu-events --all-targets
+          cargo package --locked -p pasu-events
+
+  publish:
+    needs: verify
+    environment: crates-io
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
+        id: auth
+      - run: cargo publish --locked --registry crates-io -p pasu-events
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
