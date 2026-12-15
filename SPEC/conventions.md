@@ -5,6 +5,20 @@ messages. Write repository documentation in English. Use Korean for project
 tracking and commit descriptions. Keep identifiers, commands and quoted errors
 in their original form.
 
+## Local handoff
+
+- If `worklog/README.md` exists, open the receipt for the current issue before
+  editing. Check the current branch, worktree owner, Git status and PR head.
+  Resolve conflicting ownership before resuming a checkout.
+- Keep separate receipts per issue. Record the base, current commit, changed
+  paths, commands, results, pending checks and the next action at each handoff.
+  Distinguish local changes, pushes, reviews, merges and publication.
+- The checkout root may link `worklog` to a shared local directory. Keep the
+  durable copy outside disposable worktrees. Exclude it from Git, builds and
+  transfers. Never record tokens, customer inputs or raw security events.
+- Treat receipts as local context. Verify approvals and remote state separately.
+  Publish only reviewed summaries on the relevant issue and PR.
+
 ## Writing
 
 - Use written Korean declaratives ending in `-다`. Use short noun phrases for
