@@ -1,29 +1,37 @@
 # Publishing pasu-events
 
-The only approved registry package is `pasu-events`. Keep the GHCR image
-workflow separate. The maintainer decides the version, main commit and tag
+The only approved registry package is `pasu-events`. GHCR images use a separate
+[images.yml](../.github/workflows/images.yml) workflow. The maintainer decides the version, main commit and tag
 timing. Each version is permanent. Never use a workspace-wide publish.
 
-## Bootstrap once
+## Trusted publisher for pasu-events
 
-1. Keep the Actions repository variable `PASU_EVENTS_TRUSTED` unset. Merge
-   the reviewed package and [crates.yml](../.github/workflows/crates.yml)
-   through the release branch. Check CI and the exact main commit in a clean
-   release checkout. Inspect `cargo package -p pasu-events --locked --list`,
-   then run `cargo package -p pasu-events --locked`. Verify the extracted
-   package and test the declared MSRV.
-2. Verify the maintainer email on crates.io. Generate a short-lived token for
-   publishing a new crate, scoped to `pasu-events`. Keep it out of chat,
-   logs, GitHub secrets and source files. The maintainer runs `cargo login`
-   locally, followed by `cargo publish --locked --registry crates-io -p pasu-events`.
-   Run `cargo logout` and revoke the token even if publication fails.
-3. Verify the registry version and build a fresh consumer. In the crate
-   settings add a GitHub Trusted Publisher for owner `CharmingGroot`, repo
-   `pasu`, workflow `crates.yml`, environment `crates-io`. Require trusted
-   publishing for all new versions. Verify the setting and ownership.
-4. Leave the switch off for the entire initial release, including the image
-   tag. Enable `PASU_EVENTS_TRUSTED=true` only for subsequent releases.
-   Never retrigger the bootstrap tag.
+The [first version](https://crates.io/crates/pasu-events/0.3.0) is already
+published. Skip manual publication. After the reviewed workflows reach main,
+confirm that `release.yml` contains the registry job and configure the
+[trusted publisher](https://crates.io/crates/pasu-events/settings/new-trusted-publisher).
+
+| Field | Value |
+| --- | --- |
+| Provider | GitHub |
+| Repository owner | `CharmingGroot` |
+| Repository name | `pasu` |
+| Workflow filename | `release.yml` |
+| Environment name | `crates-io` |
+
+Require trusted publishing for new versions. Remove obsolete entries for this
+crate after verifying the new configuration. Keep `PASU_EVENTS_TRUSTED` unset
+until the first tag for a **new** crate version.
+
+## Bootstrap for a future approved crate
+
+1. Review the package allowlist, tag policy and release workflow before
+   adding any crate. Keep automatic publication disabled for the initial tag.
+2. Inspect the package contents, run the tests on stable and the declared MSRV,
+   and verify the release commit. Follow the [Cargo publishing guide](https://doc.rust-lang.org/cargo/reference/publishing.html)
+   for the first manual publication. Revoke the short-lived token immediately.
+3. Confirm ownership, version and a fresh consumer build. Configure the
+   publisher for the new crate and require trusted publishing for updates.
 
 ## Later releases
 
