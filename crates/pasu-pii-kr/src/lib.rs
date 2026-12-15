@@ -7,8 +7,8 @@
 //! use pasu_pii_kr::{Filter, Verdict};
 //!
 //! let filter = Filter::builtin();
-//! match filter.check("고객 주민번호는 900101-1234567 입니다") {
-//!     Verdict::Deny(hit) => assert_eq!(hit.rule, "ko-rrn"),
+//! match filter.check("테스트 카드 4242-4242-4242-4242") {
+//!     Verdict::Deny(hit) => assert_eq!(hit.rule, "card"),
 //!     Verdict::Allow => panic!("탐지했어야 한다"),
 //! }
 //! assert!(matches!(filter.check("오늘 날씨 어때?"), Verdict::Allow));

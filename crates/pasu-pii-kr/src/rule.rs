@@ -32,11 +32,9 @@ pub struct Rule {
 ///
 /// 규칙 파일은 `rules/default/*.yaml`에 사람이 읽는 형태로도 함께 둔다.
 pub(crate) fn builtin() -> Vec<Rule> {
-    let mut rules = Vec::new();
-
-    #[cfg(feature = "ko")]
-    {
-        rules.push(Rule {
+    vec![
+        #[cfg(feature = "ko")]
+        Rule {
             id: "ko-rrn".into(),
             // 6자리 생년월일 + 구분자 + 성별코드(1-8) + 6자리.
             // (?-u): 유니코드를 끈다. 켜져 있으면 한글이 단어문자로 취급되어
@@ -46,26 +44,26 @@ pub(crate) fn builtin() -> Vec<Rule> {
             // 체크섬이 아니라 형식·날짜만 본다 — 2020-10 이후 발급분은 체크섬이 없다.
             validator: Some("ko_rrn".into()),
             action: Action::Deny,
-        });
-        rules.push(Rule {
+        },
+        #[cfg(feature = "ko")]
+        Rule {
             id: "ko-brn".into(),
             pattern: r"(?-u)\b[0-9]{3}-?[0-9]{2}-?[0-9]{5}\b".into(),
             validator: Some("ko_brn".into()),
             action: Action::Deny,
-        });
-        rules.push(Rule {
+        },
+        #[cfg(feature = "ko")]
+        Rule {
             id: "ko-phone".into(),
             pattern: r"(?-u)\b01[016789][-\s]?[0-9]{3,4}[-\s]?[0-9]{4}\b".into(),
             validator: None,
             action: Action::Deny,
-        });
-    }
-
-    rules.push(Rule {
-        id: "card".into(),
-        pattern: r"(?-u)\b(?:[0-9]{4}[-\s]?){3}[0-9]{4}\b".into(),
-        validator: Some("luhn".into()),
-        action: Action::Deny,
-    });
-    rules
+        },
+        Rule {
+            id: "card".into(),
+            pattern: r"(?-u)\b(?:[0-9]{4}[-\s]?){3}[0-9]{4}\b".into(),
+            validator: Some("luhn".into()),
+            action: Action::Deny,
+        },
+    ]
 }
