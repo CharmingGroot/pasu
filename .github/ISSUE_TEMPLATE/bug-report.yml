@@ -1,0 +1,56 @@
+name: 버그 보고
+description: 재현 가능한 동작 오류와 회귀를 보고한다.
+labels: ["type:bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        보안 취약점은 [비공개 신고 절차](https://github.com/CharmingGroot/pasu/security/policy)를 따른다.
+        인증 정보, 개인 경로, 내부 주소와 고객 데이터는 첨부하지 않는다.
+
+        제목에는 대상과 증상을 명시한다. 본문은 한국어 문어체로 작성한다.
+        문단 사이에 빈 줄을 두고 순서가 있는 절차와 독립 항목을 구분한다.
+  - type: textarea
+    id: environment
+    attributes:
+      label: 실행 환경
+      description: pasu 버전, 운영체제, CPU 아키텍처, 활성 기능과 룰셋 버전을 기록한다. eBPF 관련 문제는 커널 버전을 포함한다.
+      placeholder: |
+        - pasu 버전
+        - 운영체제 및 아키텍처
+        - 활성 기능 및 룰셋
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 재현 절차
+      description: 최소 구성과 재현 순서를 번호로 작성한다.
+      placeholder: |
+        1. 로컬 데모를 실행한다.
+        2. 승인 대기열에서 요청을 선택한다.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: 기대 결과
+      description: 정상 동작의 기준을 명시한다.
+      placeholder: |
+        승인 요청에 키보드 초점이 유지된다.
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: 실제 결과
+      description: 관측한 동작과 발생 빈도를 기록한다.
+      placeholder: |
+        화면 갱신 후 키보드 초점이 사라진다.
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: 추가 근거
+      description: 합성 데이터로 재현한 로그나 화면만 첨부한다.

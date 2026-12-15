@@ -70,7 +70,9 @@ Detailed design lives in `docs/` (positioning · architecture · repo-structure 
 
 ### 5. Commits / PRs
 
-- **Conventional Commits** (`type(scope): description`). Scope aligns with area (`proxy` / `egress` / `ebpf` / `rules` / `core` / `ci` / `docs`).
+- Follow [SPEC/conventions.md](SPEC/conventions.md) for issues, commits, PRs
+  and review replies. Use formal Korean, explicit subjects and concise lists.
+  Use `type(scope): 한국어 변경 요약` for commit and PR titles.
 - **DCO sign-off required**: `git commit -s`.
 - **No AI attribution**: do not add `Co-Authored-By: Claude` or similar. Contributions under your own name.
 - **Isolated scope**: one PR = one problem.
