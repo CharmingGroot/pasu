@@ -25,6 +25,9 @@ until the first tag for a **new** crate version.
 
 ## Bootstrap for a future approved crate
 
+Review the [proposed package order and release gates](crate-rollout.md).
+Planning a package does not add it to the publisher allowlist.
+
 1. Review the package allowlist, tag policy and release workflow before
    adding any crate. Keep automatic publication disabled for the initial tag.
 2. Inspect the package contents, run the tests on stable and the declared MSRV,

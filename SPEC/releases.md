@@ -31,7 +31,7 @@ their original issues. Automatic response to a risk score remains unscheduled.
 3. **Event contract** — after #115, use #117 to test old JSONL, unsupported
    versions, missing metadata and concurrent runs. Record observed evidence
    separately from a proposed action. Do not introduce a scoring dependency.
-4. **Registry** — [#126](https://github.com/CharmingGroot/pasu/issues/126). Prepare only `pasu-events` for crates.io. Verify the package independently, bootstrap once manually and require approved Trusted Publishing for updates.
+4. **Registry** — [#126](https://github.com/CharmingGroot/pasu/issues/126). Prepare only `pasu-events` for crates.io. See the [rollout proposal](crate-rollout.md) for later packages. Verify the package independently, bootstrap once manually and require approved Trusted Publishing for updates.
 5. **Release checks** — record test results on each task. Use an isolated
    per-task directory, temporary files and target cache on the shared macOS
    test host over Tailscale. Do not publish hostnames, addresses or credentials.
