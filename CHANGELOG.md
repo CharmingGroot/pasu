@@ -6,6 +6,15 @@ All notable changes to pasu are documented here. The format follows
 
 ## [Unreleased]
 
+### Security
+
+- Update the TLS, URL, JSON and async dependencies in the workspace lockfile.
+  Replace the archived YAML parser dependency with `yaml_serde` in the policy
+  engine, dashboard and inspectors. Callers naming the error returned by
+  `Ruleset::from_yaml` or `RulesetEngine::from_yaml` must use
+  `yaml_serde::Error` in place of `serde_yaml::Error`.
+  ([#134](https://github.com/CharmingGroot/pasu/issues/134))
+
 ### Added
 
 - **The proxy inspects requests, not only responses.** It forwarded every

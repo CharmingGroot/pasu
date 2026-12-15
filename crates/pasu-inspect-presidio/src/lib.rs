@@ -211,7 +211,7 @@ impl Import {
     /// [`Error::Malformed`] if the document is not Presidio's shape.
     pub fn read_lossy(&self, yaml: &str, name: impl Into<String>) -> Result<PresidioRules, Error> {
         let file: RecognizerFile =
-            serde_yaml::from_str(yaml).map_err(|e| Error::Malformed(e.to_string()))?;
+            yaml_serde::from_str(yaml).map_err(|e| Error::Malformed(e.to_string()))?;
         let mut rules = Vec::new();
         let mut skipped = Vec::new();
 
