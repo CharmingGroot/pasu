@@ -123,8 +123,8 @@ const SUFFIX_SKIP_REASON: &str = "suffix host patterns cannot be enumerated in t
 
 impl Ruleset {
     /// Load a ruleset from YAML (the same document `RulesetEngine::from_yaml` reads).
-    pub fn from_yaml(yaml: &str) -> Result<Self, serde_yaml::Error> {
-        serde_yaml::from_str(yaml)
+    pub fn from_yaml(yaml: &str) -> Result<Self, yaml_serde::Error> {
+        yaml_serde::from_str(yaml)
     }
 
     /// Lower this ruleset to the kernel egress allowlist.
@@ -277,8 +277,8 @@ impl RulesetEngine {
     }
 
     /// Load a ruleset from YAML.
-    pub fn from_yaml(yaml: &str) -> Result<Self, serde_yaml::Error> {
-        Ok(Self::new(serde_yaml::from_str(yaml)?))
+    pub fn from_yaml(yaml: &str) -> Result<Self, yaml_serde::Error> {
+        Ok(Self::new(yaml_serde::from_str(yaml)?))
     }
 }
 
@@ -384,6 +384,23 @@ rules:
     action: ask
 default: deny
 "#;
+
+    #[test]
+    fn yaml_policy_preserves_quoted_tools_and_rejects_ambiguous_defaults() {
+        let policy = "rules:\n  - name: exact\n    match: { tool: 'true' }\n    action: allow\n";
+        let engine = RulesetEngine::from_yaml(policy).unwrap();
+        assert_eq!(engine.evaluate(&tool("true")), Verdict::Allow);
+        assert!(matches!(engine.evaluate(&tool("other")), Verdict::Deny(_)));
+
+        for invalid in [
+            "rules: []\ndefault: deny\ndefault: allow",
+            "rules: []\ndefault: deny\n---\nrules: []\ndefault: allow",
+            "rules: [",
+        ] {
+            assert!(Ruleset::from_yaml(invalid).is_err());
+            assert!(RulesetEngine::from_yaml(invalid).is_err());
+        }
+    }
 
     fn engine() -> RulesetEngine {
         RulesetEngine::from_yaml(YAML).expect("valid yaml")
