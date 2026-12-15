@@ -23,6 +23,10 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: Check workspace dependencies and feature combinations
         run: python3 -B SPEC/test_dependencies.py -v
+      - name: Standalone observation contract
+        run: |
+          cargo test --locked -p pasu-events --all-targets
+          cargo clippy --locked -p pasu-events --all-targets -- -D warnings
       - name: fmt
         run: cargo fmt --all --check
       # default-members only (core, rules, ui, audit, proxy). The eBPF stack needs nightly +
@@ -111,6 +115,7 @@ jobs:
       # 새 문법이 슬금슬금 들어와 사용자 툴체인에서만 깨진다.
       - uses: dtolnay/rust-toolchain@1.86.0
       - uses: Swatinem/rust-cache@v2
+      - run: cargo build --locked -p pasu-events
       - name: build (포터블 crate)
         run: cargo build --locked
 

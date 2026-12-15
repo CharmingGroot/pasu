@@ -1,6 +1,7 @@
 [workspace]
 resolver = "2"
 members = [
+    "crates/pasu-events",
     "crates/pasu-core",
     "crates/pasu-rules",
     "crates/pasu-ui",

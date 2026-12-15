@@ -1,4 +1,5 @@
 {
+  "pasu-events": {"portable": false},
   "pasu-core": {},
   "pasu-audit": {"normal": ["pasu-core"]},
   "pasu-rules": {"normal": ["pasu-core"]},
