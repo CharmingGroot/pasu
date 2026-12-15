@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-label="pasu">
+  <title>pasu</title>
+  <rect x=".5" y=".5" width="63" height="63" rx="13" fill="#1b1e21" stroke="#454a50"/>
+  <path fill="#f4f3ed" fill-rule="evenodd" d="M15 12h26l10 10v13L41 45H29v-9h8l5-5v-5l-5-5H15z"/>
+  <path fill="#ffa552" d="M15 26h21l-5 5h-7v17l-9 6z"/>
+</svg>
