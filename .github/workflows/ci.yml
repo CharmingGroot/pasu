@@ -37,6 +37,8 @@ jobs:
           cargo clippy --locked -p pasu-journal --all-targets -- -D warnings
           cargo test --locked -p pasu-observe
           cargo clippy --locked -p pasu-observe --all-targets -- -D warnings
+          cargo test --locked -p pasu-correlation
+          cargo clippy --locked -p pasu-correlation --all-targets -- -D warnings
           cargo test --locked -p pasu-audit --features journal
           cargo clippy --locked -p pasu-audit --features journal --all-targets -- -D warnings
           cargo clippy --locked -p pasu-proxy --features journal --all-targets -- -D warnings

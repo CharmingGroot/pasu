@@ -1,0 +1,185 @@
+//! Relations between `pasu-events` records, one run at a time.
+//!
+//! [`analyze`] reads records and returns, for every run a trusted launcher
+//! recorded, what was observed ([`topology`]) and what can be said about it
+//! ([`incident`]). It follows the evidence levels of the specification:
+//!
+//! - Run membership comes from the launcher's cgroup lifetime and nothing else.
+//! - A shared call identifier is a reference between records.
+//! - The cause of an action is a candidate. It is confirmed only for a
+//!   process inside a worker lifetime that a trusted broker recorded for one
+//!   call, and then means that the worker of that call acted.
+//! - Time and order are never consulted to pick a cause.
+//!
+//! The result depends on the set of records only: not on their order, on
+//! duplicates or on how they were paged.
+
+pub mod incident;
+pub mod topology;
+
+use std::collections::BTreeMap;
+
+use pasu_events::Event;
+
+pub use incident::{Call, Cause, CauseLevel, Excluded, Incident, Membership, Reason, Reference};
+pub use topology::{Edge, Graph, ProcessId};
+
+/// Version of the rules [`analyze`] applies. Stored with every result, so a
+/// relation can be traced to the rules that produced it.
+pub const RULES: &str = "pasu-correlation/1";
+
+/// A record, by the identity the event contract gives it.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Key {
+    pub source: String,
+    pub id: String,
+}
+
+impl Key {
+    #[must_use]
+    pub fn of(event: &Event) -> Self {
+        Self {
+            source: event.source.clone(),
+            id: event.id.clone(),
+        }
+    }
+}
+
+impl std::fmt::Display for Key {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}/{}", self.source, self.id)
+    }
+}
+
+/// How far the records support a relation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Level {
+    Unknown,
+    Candidate,
+    Confirmed,
+}
+
+/// Which sources the host authenticated, and as what. A source that is not
+/// listed is trusted for nothing: its run and call identifiers are claims.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Trust<'a> {
+    /// Sources whose run start and end records define run lifetimes.
+    pub launchers: &'a [&'a str],
+    /// Sources whose start and end records define the lifetime of a worker
+    /// started for one tool call.
+    pub brokers: &'a [&'a str],
+}
+
+/// Bounds on one analysis.
+#[derive(Debug, Clone, Copy)]
+pub struct Limits {
+    /// The most records read. The rest are left out and reported.
+    pub records: usize,
+}
+
+impl Default for Limits {
+    fn default() -> Self {
+        Self { records: 100_000 }
+    }
+}
+
+/// Why a result is not the whole picture.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Note {
+    /// More records were supplied than the limit. Every incident is
+    /// incomplete: the records left out could belong to any run.
+    Truncated { read: usize, left_out: usize },
+    /// Two different records share one identity. Neither is used.
+    Conflict(Key),
+    /// A record the contract refuses. It is not used.
+    Invalid(Key),
+    /// A launcher record that defines no usable lifetime.
+    UnusableLifetime(Key),
+    /// A run identifier recorded for more than one lifetime. Nothing is
+    /// attributed to it.
+    AmbiguousRun(String),
+    /// Records were lost in an interval. Relations over it are candidates.
+    Gap(Key),
+    /// A run with no end record.
+    OpenRun(String),
+    /// A call identifier claimed for more than one run. Decisions that carry
+    /// it are attached to no run.
+    AmbiguousCall(String),
+    /// An application named a run that no launcher recorded.
+    UnrecordedRun(String),
+}
+
+/// The relations found in one set of records.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Analysis {
+    /// [`RULES`] at the time of the analysis.
+    pub rules: &'static str,
+    /// One incident per run, ordered by run identifier.
+    pub incidents: Vec<Incident>,
+    /// Host records that belong to no recorded run, ordered by key.
+    pub unattributed: Vec<Key>,
+    /// What limits the result as a whole, ordered.
+    pub notes: Vec<Note>,
+}
+
+impl Analysis {
+    /// Whether nothing was left out, lost or refused.
+    #[must_use]
+    pub fn complete(&self) -> bool {
+        self.notes.is_empty() && self.incidents.iter().all(|i| i.complete)
+    }
+}
+
+/// Analyze `records`. See the crate documentation for the rules.
+///
+/// A failure here has no path to a guard: the function reads records and
+/// returns values.
+#[must_use]
+pub fn analyze(records: &[Event], trust: Trust<'_>, limits: Limits) -> Analysis {
+    let mut notes = Vec::new();
+    // One record per identity, in key order, whatever order they arrived in.
+    let mut unique: BTreeMap<Key, Option<&Event>> = BTreeMap::new();
+    for event in records {
+        let key = Key::of(event);
+        match unique.get(&key) {
+            None => {
+                unique.insert(key, Some(event));
+            }
+            Some(Some(seen)) if *seen == event => {}
+            Some(_) => {
+                unique.insert(key, None);
+            }
+        }
+    }
+    let mut usable = Vec::new();
+    for (key, event) in unique {
+        match event {
+            None => notes.push(Note::Conflict(key)),
+            Some(event) if event.validate().is_err() => notes.push(Note::Invalid(key)),
+            Some(event) => usable.push(event),
+        }
+    }
+    let truncated = usable.len() > limits.records;
+    if truncated {
+        notes.push(Note::Truncated {
+            read: limits.records,
+            left_out: usable.len() - limits.records,
+        });
+        usable.truncate(limits.records);
+    }
+    let (mut incidents, unattributed, more) = incident::build(&usable, trust);
+    notes.extend(more);
+    if truncated {
+        for incident in &mut incidents {
+            incident.complete = false;
+        }
+    }
+    notes.sort();
+    notes.dedup();
+    Analysis {
+        rules: RULES,
+        incidents,
+        unattributed,
+        notes,
+    }
+}

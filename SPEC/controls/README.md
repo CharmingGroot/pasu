@@ -26,9 +26,11 @@ runs. Controls named `positive-` are scored for what must be confirmed.
 ```sh
 python3 SPEC/test_controls.py
 cargo test --locked -p pasu-observe --test controls
+cargo test --locked -p pasu-correlation --test controls
 ```
 
-The Rust test scores two analyses. The rules of the specification confirm 11
-run memberships and misattribute no call. Naming the nearest approval in time
-misattributes calls and fails. A correlation package runs the same scorer
-against the same files.
+`scorer.rs` is included by both tests. In `pasu-observe` it scores the rules
+of the specification written out plainly, which confirm 11 run memberships and
+misattribute no call, and an analysis that names the nearest approval in
+time, which fails. In `pasu-correlation` it scores the package against the
+same files.
