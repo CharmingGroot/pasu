@@ -463,6 +463,7 @@ dependencies = [
  "pasu-correlation",
  "pasu-events",
  "pasu-journal",
+ "pasu-observe",
  "serde_json",
 ]
 
@@ -509,6 +510,14 @@ dependencies = [
  "serde_json",
  "sha2",
  "sqlite",
+]
+
+[[package]]
+name = "pasu-observe"
+version = "0.3.0"
+dependencies = [
+ "pasu-events",
+ "serde_json",
 ]
 
 [[package]]

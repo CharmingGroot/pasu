@@ -2,7 +2,7 @@ use std::path::PathBuf;
 
 use clap::{Parser, Subcommand, ValueEnum};
 use pasu_analyze::{
-    anchoring, anchoring_line, chain, chain_line, chain_passes, report, summary, Input,
+    anchoring, anchoring_line, chain, chain_line, chain_passes, report, summary, Input, OTLP_SOURCE,
 };
 use pasu_correlation::{analyze, Limits, Trust};
 
@@ -57,6 +57,19 @@ struct Replay {
     /// cursor. Repeatable.
     #[clap(long, value_name = "DB")]
     journal: Vec<PathBuf>,
+    /// An OpenTelemetry trace export in OTLP/JSON: one JSON object with
+    /// `resourceSpans`, in UTF-8. Tool executions (`execute_tool` spans of
+    /// semantic-conventions-genai 0.1.0) become tool requests of the source
+    /// `app.otlp`. They are application claims and confirm nothing. A file
+    /// over 16 MiB, or files over 64 MiB together, are refused. Repeatable.
+    /// Needs --otlp-collected-unix-ns.
+    #[clap(long, value_name = "FILE", requires = "otlp_collected_unix_ns")]
+    otlp_json: Vec<PathBuf>,
+    /// When the OTLP/JSON files were collected, in nanoseconds since the Unix
+    /// epoch. An export does not record it, and a span's own time or the
+    /// present moment is not used in its place.
+    #[clap(long, value_name = "NS")]
+    otlp_collected_unix_ns: Option<u64>,
     /// A record source whose run start and end records are trusted as run
     /// lifetimes. Authenticate the files before naming their source here.
     #[clap(long, value_name = "SOURCE", default_value = "pasu.run")]
@@ -143,6 +156,7 @@ fn verify(opt: &Verify) -> anyhow::Result<bool> {
 }
 
 fn main() -> anyhow::Result<()> {
+    use anyhow::Context as _;
     let opt = match Opt::parse().command {
         Command::Replay(opt) => opt,
         Command::Verify(opt) => {
@@ -153,8 +167,18 @@ fn main() -> anyhow::Result<()> {
         }
     };
     anyhow::ensure!(
-        !opt.events.is_empty() || !opt.journal.is_empty(),
-        "nothing to read: pass --events or --journal"
+        !opt.events.is_empty() || !opt.journal.is_empty() || !opt.otlp_json.is_empty(),
+        "nothing to read: pass --events, --journal or --otlp-json"
+    );
+    // What an application exported is never a launcher's or a broker's word.
+    anyhow::ensure!(
+        opt.otlp_json.is_empty()
+            || !opt
+                .launcher
+                .iter()
+                .chain(&opt.broker)
+                .any(|source| source == OTLP_SOURCE),
+        "{OTLP_SOURCE} is the source of OTLP/JSON input and cannot be a --launcher or a --broker"
     );
     let mut input = Input::default();
     for path in &opt.events {
@@ -162,6 +186,12 @@ fn main() -> anyhow::Result<()> {
     }
     for path in &opt.journal {
         input.read_journal(path)?;
+    }
+    for path in &opt.otlp_json {
+        let collected = opt
+            .otlp_collected_unix_ns
+            .context("--otlp-json needs --otlp-collected-unix-ns")?;
+        input.read_otlp(path, collected)?;
     }
     let launchers: Vec<&str> = opt.launcher.iter().map(String::as_str).collect();
     let brokers: Vec<&str> = opt.broker.iter().map(String::as_str).collect();

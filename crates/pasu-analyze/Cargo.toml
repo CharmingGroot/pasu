@@ -16,6 +16,7 @@ path = "src/main.rs"
 pasu-events.workspace = true
 pasu-correlation.workspace = true
 pasu-journal.workspace = true
+pasu-observe.workspace = true
 anyhow = { workspace = true, default-features = true }
 clap = { workspace = true, features = ["derive"] }
 serde_json.workspace = true
