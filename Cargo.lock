@@ -1453,7 +1453,10 @@ dependencies = [
  "libc",
  "pasu-audit",
  "pasu-egress",
+ "pasu-events",
+ "pasu-observe",
  "pasu-rules",
+ "serde_json",
  "tokio",
 ]
 

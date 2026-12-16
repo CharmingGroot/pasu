@@ -135,3 +135,101 @@ fn run_fails_closed_on_default_allow_policy() {
         "the guarded command must never start when the policy is rejected"
     );
 }
+
+/// `pasu run --events <file> [--run-id <id>] -- <command...>`.
+fn pasu_run_recorded(events: &std::path::Path, run_id: Option<&str>, command: &[&str]) -> Command {
+    let policy = write_policy("rules.yaml", POLICY);
+    let mut cmd = Command::new(PASU_BIN);
+    cmd.arg("run").arg("--policy").arg(policy);
+    cmd.arg("--events").arg(events);
+    if let Some(id) = run_id {
+        cmd.arg("--run-id").arg(id);
+    }
+    cmd.arg("--").args(command);
+    cmd
+}
+
+fn events_in(path: &std::path::Path) -> Vec<pasu_events::Event> {
+    std::fs::read_to_string(path)
+        .expect("read events")
+        .lines()
+        .map(|line| pasu_events::Event::decode(line).expect("a valid record"))
+        .collect()
+}
+
+/// Two guarded commands at once, writing to one file: each gets its own run,
+/// in its own cgroup, and neither interval is missing its end.
+#[test]
+fn concurrent_runs_record_separate_lifetimes() {
+    use pasu_events::{Kind, Run};
+    if should_skip() {
+        return;
+    }
+    let events = std::env::temp_dir().join("pasu-run-e2e/events.jsonl");
+    let _ = std::fs::remove_file(&events);
+    let mut first = pasu_run_recorded(&events, Some("run-a"), &["sleep", "1"])
+        .spawn()
+        .expect("spawn first");
+    let mut second = pasu_run_recorded(&events, Some("run-b"), &["sleep", "1"])
+        .spawn()
+        .expect("spawn second");
+    assert!(first.wait().expect("first").success());
+    assert!(second.wait().expect("second").success());
+
+    let written = events_in(&events);
+    assert_eq!(written.len(), 4, "{written:?}");
+    let run = |id: &str| {
+        let of = |kind| {
+            written
+                .iter()
+                .find(|e| e.kind == kind && e.claimed_run.as_deref() == Some(id))
+                .unwrap_or_else(|| panic!("{id} has no {kind:?}"))
+        };
+        Run::from_launcher(of(Kind::RunStart), Some(of(Kind::RunEnd))).expect("a complete run")
+    };
+    let (a, b) = (run("run-a"), run("run-b"));
+    assert_ne!(a.scope.cgroup, b.scope.cgroup);
+    assert_eq!(a.scope.boot, b.scope.boot);
+    // They overlapped: each started before the other ended.
+    assert!(a.start_ns < b.end_ns.unwrap() && b.start_ns < a.end_ns.unwrap());
+}
+
+/// A command that leaves a process behind has not finished acting, so its run
+/// must not be closed.
+#[test]
+fn a_run_with_a_process_left_behind_has_no_end_record() {
+    use pasu_events::Kind;
+    if should_skip() {
+        return;
+    }
+    let events = std::env::temp_dir().join("pasu-run-e2e/events-open.jsonl");
+    let _ = std::fs::remove_file(&events);
+    let status = pasu_run_recorded(&events, None, &["bash", "-c", "sleep 3 & disown"])
+        .status()
+        .expect("spawn");
+    assert!(status.success());
+
+    let written = events_in(&events);
+    assert_eq!(written.len(), 1, "{written:?}");
+    assert_eq!(written[0].kind, Kind::RunStart);
+    assert!(!written[0].claimed_run.as_deref().unwrap_or("").is_empty());
+}
+
+/// An events file that cannot be opened stops the run before the command.
+#[test]
+fn an_unwritable_events_file_fails_closed() {
+    if should_skip() {
+        return;
+    }
+    let marker = std::env::temp_dir().join("pasu-run-e2e/should-not-exist-events");
+    let _ = std::fs::remove_file(&marker);
+    let status = pasu_run_recorded(
+        std::path::Path::new("/nonexistent-dir/events.jsonl"),
+        None,
+        &["touch", marker.to_str().expect("utf8 path")],
+    )
+    .status()
+    .expect("spawn");
+    assert!(!status.success());
+    assert!(!marker.exists(), "the command must not start");
+}

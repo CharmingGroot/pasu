@@ -16,6 +16,8 @@
 // 예외를 허용하지 않으므로 deny 를 쓰고, 그 한 곳만 명시적으로 열어 둔다.
 #![deny(unsafe_code)]
 
+mod records;
+
 use pasu_audit::JsonlSink;
 use std::os::unix::process::{CommandExt as _, ExitStatusExt as _};
 use std::path::PathBuf;
@@ -46,6 +48,13 @@ struct RunArgs {
     /// Serve the control-plane admin API on this unix socket while running.
     #[clap(long)]
     admin_socket: Option<PathBuf>,
+    /// Append this run's start and end records to this file, as pasu-events
+    /// JSON lines. Keep it where the guarded command cannot write.
+    #[clap(long, value_name = "PATH")]
+    events: Option<PathBuf>,
+    /// The run identifier for --events. A random one is generated if omitted.
+    #[clap(long, requires = "events")]
+    run_id: Option<String>,
     /// The agent command to guard (everything after `--`).
     #[clap(last = true, required = true)]
     command: Vec<String>,
@@ -129,6 +138,23 @@ async fn run(args: RunArgs) -> anyhow::Result<i32> {
     let cfg = lower(&args, cgroup.clone())?;
     let guard = Guard::attach(cfg).await?;
 
+    // The start record is on disk before the command exists, so nothing the
+    // command does can precede its own run.
+    let log = match &args.events {
+        Some(path) => match records::RunLog::start(path, args.run_id.clone(), &cgroup) {
+            Ok(log) => {
+                println!("run: {}", log.run());
+                Some(log)
+            }
+            Err(e) => {
+                drop(guard);
+                let _ = std::fs::remove_dir(&cgroup);
+                return Err(e);
+            }
+        },
+        None => None,
+    };
+
     // Spawn the agent into the guarded cgroup, then run the guard (DNS refresh +
     // admin) concurrently until the agent exits. Keeping the guard in this task
     // (not tokio::spawn) avoids requiring the eBPF handle to be `Send`; when the
@@ -151,6 +177,16 @@ async fn run(args: RunArgs) -> anyhow::Result<i32> {
         r = wait => r??,
     };
     // guard dropped here (hold future dropped) -> eBPF detaches.
+    if let Some(log) = log {
+        match log.end(&cgroup) {
+            Ok(true) => {}
+            Ok(false) => eprintln!(
+                "pasu: processes remain in {}, so the run has no end record",
+                cgroup.display()
+            ),
+            Err(e) => eprintln!("pasu: the end record was not written: {e:#}"),
+        }
+    }
     let _ = std::fs::remove_dir(&cgroup);
 
     let code = status
@@ -192,6 +228,8 @@ mod tests {
             cgroup_root: "/sys/fs/cgroup".into(),
             refresh_secs: 30,
             admin_socket: None,
+            events: None,
+            run_id: None,
             command: vec!["true".into()],
         }
     }

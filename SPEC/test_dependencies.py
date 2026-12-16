@@ -79,7 +79,7 @@ class CompositionTest(unittest.TestCase):
             "pasu-audit --features journal": audit | {"pasu-journal", "pasu-events"},
             "pasu-proxy --no-default-features --features journal":
                 proxy | audit | {"pasu-journal", "pasu-events"},
-            "pasu-cli": linux | {"pasu-cli"},
+            "pasu-cli": linux | {"pasu-cli", "pasu-events", "pasu-observe"},
             "pasu-daemon": linux | {"pasu-daemon"},
             "pasu-pii-kr --no-default-features": {"pasu-pii-kr"},
         }

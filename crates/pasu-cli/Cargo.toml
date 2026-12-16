@@ -12,12 +12,15 @@ rust-version.workspace = true
 [dependencies]
 pasu-audit.workspace = true
 pasu-egress.workspace = true
+pasu-events.workspace = true
+pasu-observe.workspace = true
 pasu-rules.workspace = true
 
 anyhow = { workspace = true, default-features = true }
 clap = { workspace = true, features = ["derive"] }
 env_logger = { workspace = true }
 libc = { workspace = true }
+serde_json = { workspace = true }
 tokio = { workspace = true, features = ["macros", "rt", "rt-multi-thread", "sync"] }
 
 [[bin]]

@@ -9,3 +9,7 @@ Keep the launched command in its dedicated cgroup and attach the guard before st
 ## Verification
 
 On isolated Linux run `cargo test -p pasu-cli --bin pasu` and the privileged run_e2e suite. Check invalid policy, launch failure and child cleanup.
+
+## Run records
+
+Write the start record before the command exists and the end record only for an empty cgroup. Never close a run that left a process behind. Check `--events` with two concurrent runs in the privileged E2E.
