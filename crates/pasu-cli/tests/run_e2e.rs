@@ -445,6 +445,7 @@ fn opens_under_a_watched_path_are_recorded_and_others_are_not() {
         .arg(&policy)
         .arg("--events")
         .arg(&events)
+        .env("RUST_LOG", "info")
         .args(["--run-id", "run-files", "--watch-path", &prefix])
         .args(["--", "bash", "-c", &script])
         .status()

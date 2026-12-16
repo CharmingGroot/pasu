@@ -118,6 +118,7 @@ jobs:
       # opts the tests in; without it (and without root) they self-skip.
       - name: run E2E (privileged cgroup egress + pasu run)
         run: |
+          uname -srm
           sudo env "PATH=$PATH" "RUSTUP_HOME=$HOME/.rustup" "CARGO_HOME=$HOME/.cargo" \
             PASU_E2E_KERNEL=1 \
             cargo test -p pasu-egress --test egress_e2e -- --test-threads=1 --nocapture

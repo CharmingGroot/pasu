@@ -388,16 +388,25 @@ fn open_entered(ctx: &TracePointContext, field: u32) -> u32 {
     let Ok(user_path) = (unsafe { ctx.read_at::<u64>(offset as usize) }) else {
         return 0;
     };
-    let _ = OPENING.insert(&bpf_get_current_pid_tgid(), &user_path, 0);
+    let stored = OPENING
+        .insert(&bpf_get_current_pid_tgid(), &user_path, 0)
+        .is_ok();
+    info!(
+        ctx,
+        "pasu-diag: open entered ptr={:x} stored={}", user_path, stored as u32
+    );
     0
 }
 
 /// The open returned, so the kernel has read the path and it can be read here.
 /// The path is the argument as the process wrote it: relative paths and links
 /// are not resolved, and another thread may have changed it meanwhile.
-fn open_returned() -> u32 {
+fn open_returned(ctx: &TracePointContext) -> u32 {
     let thread = bpf_get_current_pid_tgid();
     let Some(user_path) = (unsafe { OPENING.get(&thread) }).copied() else {
+        if watched().is_some() {
+            info!(ctx, "pasu-diag: open returned without an entry");
+        }
         return 0;
     };
     let _ = OPENING.remove(&thread);
@@ -411,11 +420,20 @@ fn open_returned() -> u32 {
     let Ok(read) = (unsafe { bpf_probe_read_user_str_bytes(user_path as *const u8, scratch) })
     else {
         // An open that cannot be named may have been a watched one.
+        info!(ctx, "pasu-diag: path unreadable ptr={:x}", user_path);
         count_lost();
         return 0;
     };
     let len = read.len();
-    if !is_watched(scratch, len) {
+    let wanted = is_watched(scratch, len);
+    info!(
+        ctx,
+        "pasu-diag: path read len={} first={} watched={}",
+        len as u32,
+        scratch[1] as u32,
+        wanted as u32
+    );
+    if !wanted {
         return 0;
     }
     let pid = (thread >> 32) as u32;
@@ -457,8 +475,8 @@ pub fn pasu_openat2(ctx: TracePointContext) -> u32 {
 
 /// `openat(2)` and `openat2(2)` exit.
 #[tracepoint]
-pub fn pasu_open_exit(_ctx: TracePointContext) -> u32 {
-    open_returned()
+pub fn pasu_open_exit(ctx: TracePointContext) -> u32 {
+    open_returned(&ctx)
 }
 
 fn observe_connect(family: u8, addr: [u8; 16], port: u16) {
