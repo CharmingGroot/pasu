@@ -12,6 +12,10 @@ use std::path::Path;
 use storage::{insert, integer, lookup, text, Transaction};
 pub use worker::{Stats, Submit, Worker};
 
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+struct ReadmeExamples;
+
 const BUSY_TIMEOUT_MS: usize = 50;
 const PAGE_MAX: u32 = 256;
 
@@ -30,6 +34,37 @@ pub enum Error {
     Read(std::io::Error),
     Spawn(std::io::Error),
     WorkerStopped,
+}
+
+impl std::fmt::Display for Error {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Storage(error) => write!(f, "storage: {error}"),
+            Self::UnsupportedSqlite => f.write_str("the linked SQLite is older than 3.54.0"),
+            Self::InvalidEvent(error) => write!(f, "invalid event: {error}"),
+            Self::InvalidCursor => f.write_str("the cursor cannot move to that record"),
+            Self::InvalidLimit => f.write_str("limit out of range"),
+            Self::Conflict => f.write_str("a different record already uses this identity"),
+            Self::Encoding => f.write_str("a stored record cannot be decoded"),
+            Self::Schema => f.write_str("the file is not a journal this version can read"),
+            Self::InvalidLine(line) => write!(f, "line {line} is not a guard decision"),
+            Self::InvalidBatch => f.write_str("invalid or reserved batch name"),
+            Self::Read(error) => write!(f, "read: {error}"),
+            Self::Spawn(error) => write!(f, "cannot start the writer thread: {error}"),
+            Self::WorkerStopped => f.write_str("the writer thread stopped"),
+        }
+    }
+}
+
+impl std::error::Error for Error {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Storage(error) => Some(error),
+            Self::InvalidEvent(error) => Some(error),
+            Self::Read(error) | Self::Spawn(error) => Some(error),
+            _ => None,
+        }
+    }
 }
 
 impl From<sqlite::Error> for Error {

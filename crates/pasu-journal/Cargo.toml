@@ -1,12 +1,20 @@
 [package]
 name = "pasu-journal"
 version.workspace = true
-publish = false
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
-description = "Bounded SQLite replay for pasu observations"
+description = "Bounded SQLite store for pasu-events records with replay from a durable cursor"
+keywords = ["audit", "security", "sqlite", "journal", "replay"]
+readme = "README.md"
+include = [
+    "/src/**/*.rs",
+    "/tests/**/*.rs",
+    "/examples/**/*.rs",
+    "/README.md",
+    "/LICENSE",
+]
 
 [dependencies]
 pasu-events.workspace = true

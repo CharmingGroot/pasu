@@ -11,8 +11,13 @@ All notable changes to pasu are documented here. The format follows
 - **`pasu-journal`**, an opt-in SQLite store for `pasu-events` records with a
   row limit, duplicate and conflict detection and replay from a durable cursor
   after a restart. It bundles SQLite 3.54.1 and refuses older runtimes. No
-  default build includes it and it is not published yet.
+  default build includes it.
   ([#118](https://github.com/CharmingGroot/pasu/issues/118))
+- **Decisions can be kept with their time.** `pasu-audit` gains a `journal`
+  feature with `JournalSink`, and `pasu-proxy` built with its `journal` feature
+  takes `--journal <path>`. The record holds the verdict, the time and a digest
+  of the JSONL line. A lost write never changes a verdict and is reported as a
+  gap record. ([#148](https://github.com/CharmingGroot/pasu/issues/148))
 
 ## [0.3.0] - 2026-12-16
 

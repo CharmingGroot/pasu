@@ -57,8 +57,22 @@ Call `Journal::worker` with a capacity between 1 and 4096. Submit validated
 observations using `submit`. Expose `stats` independently of SQLite. Failed
 writes and rejected submissions indicate unknown coverage. Drain via `finish`
 on shutdown outside the decision path. Counters are volatile and successful
-queue insertion does not imply a durable write. The production guard has no
-automatic journal wiring. No default build requires SQLite.
+queue insertion does not imply a durable write. No default build requires SQLite.
+
+## Guard decisions
+
+`pasu-audit` with the `journal` feature provides `JournalSink`, an `AuditSink`
+that stamps each decision with the time and submits it to a worker. Build
+`pasu-proxy` with its `journal` feature and pass `--journal <path>` to use it.
+The Linux guards are not wired yet.
+
+- The record holds the verdict, the time and the SHA-256 of the four-field
+  JSONL line. Version 1 of the event contract has no field for the tool name,
+  host or reason. Join on the digest with a JSONL sink to recover them.
+- A lost record never changes a verdict. The next accepted record follows a
+  `gap` record whose evidence is `lost:<count>`.
+- An approval takes two decision records, `ask` and the answer.
+- One database takes one writer. Give each guard process its own file.
 
 Run `cargo test --locked --manifest-path SPEC/guard-replay/Cargo.toml` to
 check real guard decisions with a full and disconnected test handoff. This

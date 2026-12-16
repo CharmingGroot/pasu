@@ -15,6 +15,7 @@ import urllib.request
 PACKAGES = (
     "pasu-core",
     "pasu-events",
+    "pasu-journal",
     "pasu-pii-kr",
     "pasu-rules",
     "pasu-audit",

@@ -48,6 +48,8 @@ serde_json = { workspace = true }
 # Binary-only (composition root): the rule engine + HITL UI + CLI + error context.
 pasu-rules.workspace = true
 pasu-ui.workspace = true
+# Stores decisions in SQLite. Off by default: no default build compiles it.
+pasu-audit = { workspace = true, optional = true }
 clap = { workspace = true, features = ["derive"] }
 anyhow = { workspace = true, default-features = true }
 
@@ -72,4 +74,6 @@ pii-kr = ["dep:pasu-inspect-pii-kr"]
 presidio = ["dep:pasu-inspect-presidio"]
 # Serve Envoy's External Processing protocol (Envoy, Envoy Gateway,
 # agentgateway, GKE service extensions).
+# `--journal`: keep decisions, with their time, in a pasu-journal database.
+journal = ["dep:pasu-audit", "pasu-audit/journal"]
 ext-proc = ["dep:envoy-types", "dep:tonic", "dep:tokio-stream"]
