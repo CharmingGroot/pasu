@@ -1,0 +1,12 @@
+{
+  "client": {
+    "name": "mcp (official MCP Python SDK)",
+    "version": "2.3.0",
+    "source": "https://github.com/modelcontextprotocol/python-sdk/tree/v2.3.0",
+    "installed": false
+  },
+  "prepared_with": {
+    "python": "standard library only",
+    "packages": []
+  }
+}
