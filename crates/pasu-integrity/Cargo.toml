@@ -1,0 +1,15 @@
+[package]
+name = "pasu-integrity"
+version.workspace = true
+publish = false
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Hash chain format for run record files: links, the companion file and their comparison"
+
+[dependencies]
+sha2 = "0.10"
+
+[dev-dependencies]
+serde_json.workspace = true
