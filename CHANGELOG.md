@@ -34,6 +34,11 @@ All notable changes to pasu are documented here. The format follows
   `pasu-events` JSON lines. The end is written only when the cgroup is empty,
   so a run that left a process behind stays open.
   ([#119](https://github.com/CharmingGroot/pasu/issues/119))
+- **`pasu run --events` records what the command did.** The kernel reports each
+  program executed and each connection attempted in the run's cgroup, with the
+  process, its parent, the path or the destination. Records from two runs at
+  once are bound to their own run. Lost records are written as a gap.
+  ([#119](https://github.com/CharmingGroot/pasu/issues/119))
 
 ## [0.3.0] - 2026-12-16
 

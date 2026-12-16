@@ -2,13 +2,20 @@
 #![no_main]
 
 use aya_ebpf::{
-    helpers::bpf_ktime_get_ns,
-    macros::{cgroup_skb, map},
-    maps::{HashMap, LruHashMap, RingBuf},
-    programs::SkBuffContext,
+    EbpfContext as _,
+    helpers::{
+        bpf_get_current_cgroup_id, bpf_get_current_pid_tgid, bpf_ktime_get_boot_ns,
+        bpf_ktime_get_ns, bpf_probe_read_kernel_str_bytes,
+    },
+    macros::{cgroup_skb, cgroup_sock_addr, map, tracepoint},
+    maps::{Array, HashMap, LruHashMap, PerCpuArray, RingBuf},
+    programs::{SkBuffContext, SockAddrContext, TracePointContext},
 };
 use aya_log_ebpf::info;
-use pasu_ebpf_common::DropEvent;
+use pasu_ebpf_common::{
+    CFG_CGROUP, CFG_EXEC_FILENAME, CFG_FORK_CHILD_PID, CFG_SLOTS, DropEvent, OBS_CONNECT, OBS_EXEC,
+    ObsEvent, ProcInfo,
+};
 
 // default-deny allowlist. Destinations allowed to egress are injected from user
 // space (control plane); anything else is dropped. IPv4 keys are host-order u32;
@@ -202,6 +209,183 @@ fn report_drop(family: u8, addr: [u8; 16], protocol: u8, port: u16) {
         });
         slot.submit(0);
     }
+}
+
+// ---- Observation: what processes in the watched cgroup did. ----
+//
+// These programs decide nothing. A connect hook always returns 1 and the
+// packet filter above still makes the verdict, so a fault here loses a record
+// and never lets traffic through or holds it back.
+
+/// Records for user space. Larger than DROPS: every exec and connect is here.
+#[map]
+static OBSERVED: RingBuf = RingBuf::with_byte_size(512 * 1024, 0);
+
+/// Set by user space before the programs attach. See the `CFG_*` constants.
+#[map]
+static OBS_CONFIG: Array<u64> = Array::with_max_entries(CFG_SLOTS, 0);
+
+/// Processes seen starting, by process id.
+#[map]
+static PROCS: LruHashMap<u32, ProcInfo> = LruHashMap::with_max_entries(8192, 0);
+
+/// Records that did not fit in OBSERVED, per CPU.
+#[map]
+static OBS_LOST: PerCpuArray<u64> = PerCpuArray::with_max_entries(1, 0);
+
+/// Largest tracepoint field offset accepted from user space.
+const MAX_FIELD_OFFSET: u64 = 512;
+
+fn config(slot: u32) -> u64 {
+    OBS_CONFIG.get(slot).copied().unwrap_or(0)
+}
+
+/// Whether the current task is in the watched cgroup, and that cgroup's id.
+fn watched() -> Option<u64> {
+    let cgroup = unsafe { bpf_get_current_cgroup_id() };
+    (cgroup != 0 && cgroup == config(CFG_CGROUP)).then_some(cgroup)
+}
+
+fn count_lost() {
+    if let Some(lost) = OBS_LOST.get_ptr_mut(0) {
+        unsafe { *lost += 1 };
+    }
+}
+
+/// A child was created by a watched process. Remember when, and by whom.
+#[tracepoint]
+pub fn pasu_fork(ctx: TracePointContext) -> u32 {
+    if watched().is_none() {
+        return 0;
+    }
+    let offset = config(CFG_FORK_CHILD_PID);
+    if offset == 0 || offset > MAX_FIELD_OFFSET {
+        return 0;
+    }
+    let Ok(child) = (unsafe { ctx.read_at::<i32>(offset as usize) }) else {
+        return 0;
+    };
+    let parent = (bpf_get_current_pid_tgid() >> 32) as u32;
+    let parent_start_ns = unsafe { PROCS.get(&parent) }.map_or(0, |p| p.start_ns);
+    let info = ProcInfo {
+        start_ns: unsafe { bpf_ktime_get_boot_ns() },
+        parent_start_ns,
+        ppid: parent,
+        _pad: 0,
+    };
+    let _ = PROCS.insert(&(child as u32), &info, 0);
+    0
+}
+
+/// A watched process executed a program.
+#[tracepoint]
+pub fn pasu_exec(ctx: TracePointContext) -> u32 {
+    let Some(cgroup) = watched() else {
+        return 0;
+    };
+    let now = unsafe { bpf_ktime_get_boot_ns() };
+    let pid = (bpf_get_current_pid_tgid() >> 32) as u32;
+    // A process that entered the cgroup after it was forked is first seen here.
+    let info = match unsafe { PROCS.get(&pid) } {
+        Some(info) => *info,
+        None => {
+            let info = ProcInfo {
+                start_ns: now,
+                parent_start_ns: 0,
+                ppid: 0,
+                _pad: 0,
+            };
+            let _ = PROCS.insert(&pid, &info, 0);
+            info
+        }
+    };
+    let Some(mut slot) = OBSERVED.reserve::<ObsEvent>(0) else {
+        count_lost();
+        return 0;
+    };
+    let event = slot.as_mut_ptr();
+    unsafe {
+        (*event).kind = OBS_EXEC;
+        (*event).family = 0;
+        (*event).port = 0;
+        (*event).pid = pid;
+        (*event).ppid = info.ppid;
+        (*event).path_len = 0;
+        (*event).cgroup = cgroup;
+        (*event).at_ns = now;
+        (*event).start_ns = info.start_ns;
+        (*event).parent_start_ns = info.parent_start_ns;
+        (*event).addr = [0; 16];
+        // The record locates the filename by an offset in its low 16 bits.
+        let field = config(CFG_EXEC_FILENAME);
+        if field != 0 && field <= MAX_FIELD_OFFSET {
+            if let Ok(locator) = ctx.read_at::<u32>(field as usize) {
+                let source = (ctx.as_ptr() as *const u8).add((locator & 0xffff) as usize);
+                if let Ok(path) = bpf_probe_read_kernel_str_bytes(source, &mut (*event).path) {
+                    (*event).path_len = path.len() as u32;
+                }
+            }
+        }
+    }
+    slot.submit(0);
+    0
+}
+
+fn observe_connect(family: u8, addr: [u8; 16], port: u16) {
+    let cgroup = unsafe { bpf_get_current_cgroup_id() };
+    let pid = (bpf_get_current_pid_tgid() >> 32) as u32;
+    let info = unsafe { PROCS.get(&pid) };
+    let Some(mut slot) = OBSERVED.reserve::<ObsEvent>(0) else {
+        count_lost();
+        return;
+    };
+    let event = slot.as_mut_ptr();
+    unsafe {
+        (*event).kind = OBS_CONNECT;
+        (*event).family = family;
+        (*event).port = port;
+        (*event).pid = pid;
+        (*event).ppid = info.map_or(0, |p| p.ppid);
+        (*event).path_len = 0;
+        (*event).cgroup = cgroup;
+        (*event).at_ns = bpf_ktime_get_boot_ns();
+        (*event).start_ns = info.map_or(0, |p| p.start_ns);
+        (*event).parent_start_ns = info.map_or(0, |p| p.parent_start_ns);
+        (*event).addr = addr;
+    }
+    slot.submit(0);
+}
+
+/// An IPv4 connection attempt. Always permitted here: the packet filter decides.
+#[cgroup_sock_addr(connect4)]
+pub fn pasu_connect4(ctx: SockAddrContext) -> i32 {
+    let (ip, port) = unsafe { ((*ctx.sock_addr).user_ip4, (*ctx.sock_addr).user_port) };
+    let mut addr = [0u8; 16];
+    let bytes = ip.to_ne_bytes();
+    addr[0] = bytes[0];
+    addr[1] = bytes[1];
+    addr[2] = bytes[2];
+    addr[3] = bytes[3];
+    observe_connect(4, addr, u16::from_be(port as u16));
+    1
+}
+
+/// An IPv6 connection attempt. Always permitted here: the packet filter decides.
+#[cgroup_sock_addr(connect6)]
+pub fn pasu_connect6(ctx: SockAddrContext) -> i32 {
+    let mut addr = [0u8; 16];
+    let mut word = 0;
+    while word < 4 {
+        let bytes = unsafe { (*ctx.sock_addr).user_ip6[word] }.to_ne_bytes();
+        addr[word * 4] = bytes[0];
+        addr[word * 4 + 1] = bytes[1];
+        addr[word * 4 + 2] = bytes[2];
+        addr[word * 4 + 3] = bytes[3];
+        word += 1;
+    }
+    let port = unsafe { (*ctx.sock_addr).user_port };
+    observe_connect(6, addr, u16::from_be(port as u16));
+    1
 }
 
 #[cfg(not(test))]

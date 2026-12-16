@@ -24,7 +24,7 @@ use std::path::PathBuf;
 
 use anyhow::Context as _;
 use clap::Parser;
-use pasu_egress::guard::{Guard, GuardConfig};
+use pasu_egress::guard::{Guard, GuardConfig, Observations};
 use pasu_rules::Ruleset;
 
 #[derive(Debug, Parser)]
@@ -95,6 +95,7 @@ fn lower(args: &RunArgs, cgroup_path: PathBuf) -> anyhow::Result<GuardConfig> {
         admin_socket: args.admin_socket.clone(),
         // 커널이 막은 것을 stderr JSONL 로 남긴다(프록시와 같은 형식).
         audit: Some(std::sync::Arc::new(JsonlSink::new(std::io::stderr()))),
+        observe: None,
     })
 }
 
@@ -134,25 +135,41 @@ async fn run(args: RunArgs) -> anyhow::Result<i32> {
         .with_context(|| format!("create cgroup {} (root? cgroup v2?)", cgroup.display()))?;
     println!("cgroup: {}", cgroup.display());
 
-    // Attach BEFORE the agent starts — from its first instruction it is guarded.
-    let cfg = lower(&args, cgroup.clone())?;
-    let guard = Guard::attach(cfg).await?;
-
-    // The start record is on disk before the command exists, so nothing the
-    // command does can precede its own run.
+    // The start record is on disk before the guard attaches and before the
+    // command exists, so nothing observed can precede its own run.
     let log = match &args.events {
         Some(path) => match records::RunLog::start(path, args.run_id.clone(), &cgroup) {
             Ok(log) => {
                 println!("run: {}", log.run());
-                Some(log)
+                Some(records::SharedLog::new(log))
             }
             Err(e) => {
-                drop(guard);
                 let _ = std::fs::remove_dir(&cgroup);
                 return Err(e);
             }
         },
         None => None,
+    };
+
+    // Attach BEFORE the agent starts — from its first instruction it is guarded.
+    let attached = async {
+        let mut cfg = lower(&args, cgroup.clone())?;
+        cfg.observe = log
+            .clone()
+            .map(|log| std::sync::Arc::new(log) as std::sync::Arc<dyn Observations>);
+        Guard::attach(cfg).await
+    }
+    .await;
+    let guard = match attached {
+        Ok(guard) => guard,
+        Err(e) => {
+            // Nothing ran: close the run that was announced.
+            if let Some(log) = &log {
+                let _ = log.end(&cgroup);
+            }
+            let _ = std::fs::remove_dir(&cgroup);
+            return Err(e);
+        }
     };
 
     // Spawn the agent into the guarded cgroup, then run the guard (DNS refresh +
@@ -163,6 +180,9 @@ async fn run(args: RunArgs) -> anyhow::Result<i32> {
         Ok(child) => child,
         Err(e) => {
             drop(guard);
+            if let Some(log) = &log {
+                let _ = log.end(&cgroup);
+            }
             let _ = std::fs::remove_dir(&cgroup);
             return Err(e);
         }
@@ -172,11 +192,16 @@ async fn run(args: RunArgs) -> anyhow::Result<i32> {
         child.wait()
     });
 
-    let status = tokio::select! {
-        _ = guard.hold(std::future::pending::<()>()) => unreachable!("hold never returns on a pending shutdown"),
-        r = wait => r??,
-    };
-    // guard dropped here (hold future dropped) -> eBPF detaches.
+    // The guard holds until the agent exits, then reads what the kernel
+    // recorded last before it detaches.
+    let mut exited = None;
+    guard
+        .hold(async {
+            exited = Some(wait.await);
+        })
+        .await?;
+    let status = exited.context("the guard stopped before the command exited")???;
+    // guard dropped here (hold returned) -> eBPF detaches.
     if let Some(log) = log {
         match log.end(&cgroup) {
             Ok(true) => {}

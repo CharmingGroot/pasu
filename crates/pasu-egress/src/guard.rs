@@ -12,8 +12,10 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::Context as _;
-use aya::maps::{HashMap as AyaHashMap, RingBuf};
-use aya::programs::{CgroupSkb, CgroupSkbAttachType, links::CgroupAttachMode};
+use aya::maps::{Array, HashMap as AyaHashMap, MapData, PerCpuArray, RingBuf};
+use aya::programs::{
+    CgroupSkb, CgroupSkbAttachType, CgroupSockAddr, TracePoint, links::CgroupAttachMode,
+};
 #[rustfmt::skip]
 use log::{debug, warn};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
@@ -22,7 +24,8 @@ use tokio::signal;
 use tokio::sync::{mpsc, oneshot};
 
 use pasu_core::{AuditRecord, AuditSink, Event, EventKind, Verdict};
-use pasu_ebpf_common::DropEvent;
+use pasu_ebpf_common::{CFG_CGROUP, CFG_EXEC_FILENAME, CFG_FORK_CHILD_PID, DropEvent};
+pub use pasu_ebpf_common::{OBS_CONNECT, OBS_EXEC, ObsEvent};
 
 use crate::admin::{self, Command, Status};
 
@@ -46,6 +49,138 @@ pub struct GuardConfig {
     /// 강제 계층이 아무 기록을 남기지 않으면 운영자는 "왜 못 나갔는지"를
     /// 감사 로그로 답할 수 없다. 협조 계층(proxy)은 이미 기록하고 있었다.
     pub audit: Option<Arc<dyn AuditSink>>,
+    /// Where process starts and connection attempts in the cgroup are
+    /// reported. None attaches no observation program.
+    pub observe: Option<Arc<dyn Observations>>,
+}
+
+/// Receives what the kernel saw processes in the guarded cgroup do.
+///
+/// Observation decides nothing. A record that is lost or arrives late never
+/// changes what the guard allows.
+pub trait Observations: Send + Sync {
+    /// One record, in the order the kernel wrote it.
+    fn observed(&self, event: &ObsEvent);
+    /// The kernel could not store this many records since the last call.
+    fn lost(&self, count: u64);
+}
+
+const TRACEFS: [&str; 2] = ["/sys/kernel/tracing", "/sys/kernel/debug/tracing"];
+
+/// The byte offset of `field` in a tracepoint record, from its tracefs
+/// `format` text. Layouts differ between kernel versions.
+fn field_offset(format: &str, field: &str) -> Option<u64> {
+    let line = format.lines().find(|line| {
+        line.split(';')
+            .next()
+            .is_some_and(|declaration| declaration.trim_end().ends_with(&format!(" {field}")))
+    })?;
+    let offset = line
+        .split(';')
+        .find_map(|part| part.trim().strip_prefix("offset:"))?;
+    offset.trim().parse().ok().filter(|offset| *offset != 0)
+}
+
+fn tracepoint_offset(event: &str, field: &str) -> anyhow::Result<u64> {
+    for root in TRACEFS {
+        let path = format!("{root}/events/sched/{event}/format");
+        if let Ok(text) = std::fs::read_to_string(&path) {
+            return field_offset(&text, field)
+                .with_context(|| format!("no field `{field}` in {path}"));
+        }
+    }
+    anyhow::bail!("cannot read the format of sched/{event} from tracefs")
+}
+
+/// Load and attach the observation programs for the cgroup at `cfg.cgroup_path`.
+fn attach_observation(ebpf: &mut aya::Ebpf, cfg: &GuardConfig) -> anyhow::Result<()> {
+    use std::os::unix::fs::MetadataExt as _;
+    // The kernel names a cgroup by the inode of its directory.
+    let cgroup_id = std::fs::metadata(&cfg.cgroup_path)
+        .with_context(|| format!("stat {}", cfg.cgroup_path.display()))?
+        .ino();
+    let mut config: Array<_, u64> = Array::try_from(
+        ebpf.map_mut("OBS_CONFIG")
+            .context("OBS_CONFIG map not found")?,
+    )?;
+    config.set(CFG_CGROUP, cgroup_id, 0)?;
+    config.set(
+        CFG_FORK_CHILD_PID,
+        tracepoint_offset("sched_process_fork", "child_pid")?,
+        0,
+    )?;
+    config.set(
+        CFG_EXEC_FILENAME,
+        tracepoint_offset("sched_process_exec", "filename")?,
+        0,
+    )?;
+
+    for (program, event) in [
+        ("pasu_fork", "sched_process_fork"),
+        ("pasu_exec", "sched_process_exec"),
+    ] {
+        let tracepoint: &mut TracePoint = ebpf
+            .program_mut(program)
+            .with_context(|| format!("program {program} not found"))?
+            .try_into()?;
+        tracepoint.load()?;
+        tracepoint.attach("sched", event)?;
+    }
+    for program in ["pasu_connect4", "pasu_connect6"] {
+        let cgroup = std::fs::File::open(&cfg.cgroup_path)
+            .with_context(|| format!("{}", cfg.cgroup_path.display()))?;
+        let connect: &mut CgroupSockAddr = ebpf
+            .program_mut(program)
+            .with_context(|| format!("program {program} not found"))?
+            .try_into()?;
+        connect.load()?;
+        connect.attach(cgroup, CgroupAttachMode::default())?;
+    }
+    Ok(())
+}
+
+/// The kernel's count of records it could not store, and who to tell.
+struct Losses {
+    counter: Option<PerCpuArray<MapData, u64>>,
+    reported: u64,
+    sink: Arc<dyn Observations>,
+}
+
+impl Losses {
+    fn report(&mut self) {
+        let total = self
+            .counter
+            .as_ref()
+            .and_then(|map| map.get(&0, 0).ok())
+            .map_or(0, |per_cpu| per_cpu.iter().sum::<u64>());
+        if total > self.reported {
+            self.sink.lost(total - self.reported);
+            self.reported = total;
+        }
+    }
+}
+
+/// Hand every waiting record to the sink.
+fn drain_observed(ring: &mut RingBuf<MapData>, sink: &dyn Observations) {
+    while let Some(item) = ring.next() {
+        if item.len() >= core::mem::size_of::<ObsEvent>() {
+            // SAFETY: the length was checked and ObsEvent is repr(C) plain
+            // data, so the bytes the kernel wrote can be read as one.
+            // read_unaligned handles alignment.
+            let event: ObsEvent = unsafe { core::ptr::read_unaligned(item.as_ptr().cast()) };
+            sink.observed(&event);
+        }
+    }
+}
+
+/// Register a map's file descriptor with the runtime for read readiness.
+fn async_fd<T: std::os::fd::AsRawFd>(inner: T) -> std::io::Result<tokio::io::unix::AsyncFd<T>> {
+    // SAFETY: the descriptor belongs to `inner`, which the AsyncFd owns for as
+    // long as the registration lives.
+    unsafe {
+        tokio::io::unix::AsyncFd::register_with_interest(inner, tokio::io::Interest::READABLE)
+    }
+    .map_err(std::io::Error::from)
 }
 
 impl std::fmt::Debug for GuardConfig {
@@ -58,6 +193,7 @@ impl std::fmt::Debug for GuardConfig {
             .field("refresh_secs", &self.refresh_secs)
             .field("admin_socket", &self.admin_socket)
             .field("audit", &self.audit.is_some())
+            .field("observe", &self.observe.is_some())
             .finish()
     }
 }
@@ -276,8 +412,7 @@ impl Guard {
         match aya_log::EbpfLogger::init(&mut ebpf) {
             Err(e) => warn!("failed to initialize eBPF logger: {e}"),
             Ok(logger) => {
-                let mut logger =
-                    tokio::io::unix::AsyncFd::with_interest(logger, tokio::io::Interest::READABLE)?;
+                let mut logger = async_fd(logger)?;
                 tokio::task::spawn(async move {
                     loop {
                         let mut guard = logger.readable_mut().await.unwrap();
@@ -313,6 +448,12 @@ impl Guard {
             CgroupSkbAttachType::Egress,
             CgroupAttachMode::default(),
         )?;
+
+        // Attached after the filter: observing a cgroup nothing guards would
+        // suggest protection that is not there.
+        if cfg.observe.is_some() {
+            attach_observation(&mut ebpf, &cfg).context("attach observation")?;
+        }
 
         // Optional admin socket. Keep a receiver even when disabled so the
         // select arm compiles; it just never fires.
@@ -356,7 +497,7 @@ impl Guard {
         let mut drops = match &audit {
             Some(_) => match self.ebpf.take_map("DROPS") {
                 Some(map) => match RingBuf::try_from(map) {
-                    Ok(rb) => match tokio::io::unix::AsyncFd::new(rb) {
+                    Ok(rb) => match async_fd(rb) {
                         Ok(fd) => Some(fd),
                         Err(e) => {
                             warn!("kernel drop audit disabled (async fd): {e}");
@@ -376,9 +517,44 @@ impl Guard {
             None => None,
         };
 
+        // The ring and the loss counter are separate so that the select arm
+        // can borrow the ring while the handler uses the counter.
+        let (mut observed, mut losses) = match self.cfg.observe.clone() {
+            Some(sink) => {
+                let ring = RingBuf::try_from(
+                    self.ebpf
+                        .take_map("OBSERVED")
+                        .context("OBSERVED map not found")?,
+                )?;
+                let counter = self
+                    .ebpf
+                    .take_map("OBS_LOST")
+                    .and_then(|map| PerCpuArray::try_from(map).ok());
+                let losses = Losses {
+                    counter,
+                    reported: 0,
+                    sink,
+                };
+                (Some(async_fd(ring)?), Some(losses))
+            }
+            None => (None, None),
+        };
+
         tokio::pin!(shutdown);
         loop {
             tokio::select! {
+                ready = async {
+                    match observed.as_mut() {
+                        Some(fd) => fd.readable_mut().await.ok(),
+                        None => std::future::pending().await,
+                    }
+                }, if observed.is_some() => {
+                    if let (Some(mut guard), Some(losses)) = (ready, losses.as_mut()) {
+                        drain_observed(guard.get_inner_mut(), losses.sink.as_ref());
+                        guard.clear_ready();
+                        losses.report();
+                    }
+                }
                 // 드롭 이벤트 배치를 읽어 감사로 남긴다.
                 ready = async {
                     match drops.as_mut() {
@@ -431,6 +607,11 @@ impl Guard {
                 _ = &mut shutdown => break,
             }
         }
+        // What the last processes did is still in the buffer.
+        if let (Some(fd), Some(losses)) = (observed.as_mut(), losses.as_mut()) {
+            drain_observed(fd.get_mut(), losses.sink.as_ref());
+            losses.report();
+        }
         if let Some(path) = &self.cfg.admin_socket {
             let _ = std::fs::remove_file(path);
         }
@@ -473,5 +654,38 @@ async fn shutdown_signal() {
     tokio::select! {
         () = ctrl_c => {}
         () = terminate => {}
+    }
+}
+
+#[cfg(test)]
+mod observation_tests {
+    use super::field_offset;
+
+    const OLD: &str = "\tfield:int common_pid;\toffset:4;\tsize:4;\tsigned:1;\n\
+\tfield:char parent_comm[16];\toffset:8;\tsize:16;\tsigned:0;\n\
+\tfield:pid_t parent_pid;\toffset:24;\tsize:4;\tsigned:1;\n\
+\tfield:char child_comm[16];\toffset:28;\tsize:16;\tsigned:0;\n\
+\tfield:pid_t child_pid;\toffset:44;\tsize:4;\tsigned:1;\n";
+    const NEW: &str = "\tfield:__data_loc char[] parent_comm;\toffset:8;\tsize:4;\tsigned:0;\n\
+\tfield:pid_t parent_pid;\toffset:12;\tsize:4;\tsigned:1;\n\
+\tfield:__data_loc char[] child_comm;\toffset:16;\tsize:4;\tsigned:0;\n\
+\tfield:pid_t child_pid;\toffset:20;\tsize:4;\tsigned:1;\n";
+
+    #[test]
+    fn the_child_pid_offset_follows_the_kernel_layout() {
+        assert_eq!(field_offset(OLD, "child_pid"), Some(44));
+        assert_eq!(field_offset(NEW, "child_pid"), Some(20));
+        assert_eq!(field_offset(NEW, "parent_pid"), Some(12));
+    }
+
+    #[test]
+    fn a_missing_or_similar_field_is_not_matched() {
+        assert_eq!(field_offset(NEW, "pid"), None);
+        assert_eq!(field_offset(NEW, "filename"), None);
+        assert_eq!(field_offset("", "child_pid"), None);
+        assert_eq!(
+            field_offset("\tfield:pid_t child_pid;\toffset:x;\n", "child_pid"),
+            None
+        );
     }
 }
