@@ -1,0 +1,65 @@
+# SQLite replay v1
+
+Use a dedicated local database in a private directory, one writer and one
+consumer. The host runs blocking calls outside the decision path. Open only
+trusted paths. The file is plaintext. The host supplies opaque evidence IDs.
+
+1. Validate observations. Append in a transaction keyed by (source, id).
+   Equal canonical records are duplicates. Report conflicts without replacing
+   data. Reuse of expired identities cannot be detected after eviction.
+2. Choose a positive row limit. Opening with a lower limit immediately evicts
+   older rows. This bounds retained records, not allocated file bytes. SQLite
+   can retain unused pages. A busy writer times out after 50 ms.
+3. Replay 1–256 records after the last durable cursor. Report any missing
+   prefix before processing the page. Persist explicit gap records when
+   available. Acknowledge only after processing. Repeat unacknowledged work
+   after restart. Consumers must tolerate at-least-once delivery.
+4. Treat storage errors as unknown coverage. Report write failures outside
+   the failed database. The journal cannot measure losses before ingestion.
+
+## SQLite compatibility
+
+Keep the workspace Rust 1.86 minimum. Both lockfiles select the bundled
+SQLite 3.54.1 source through `sqlite` 0.37.4. Before opening a file, reject
+linked SQLite versions below 3.54.0 because of
+[RUSTSEC-2026-0459](https://rustsec.org/advisories/RUSTSEC-2026-0459.html).
+Check the runtime version even when dependency scans pass. Preserve the v1
+schema, require valid UTF-8 and validate complete records before replay.
+Storage errors in this unpublished draft wrap `sqlite::Error`.
+
+## Offline audit import
+
+Use an immutable JSONL snapshot and an opaque batch ID (1–64 ASCII letters,
+digits, hyphens or underscores). Run the importer in a private directory with
+a trusted database path. Choose the same row limit as the live writer. Stop
+the writer before importing. Keep the original file for evidence.
+
+```bash
+cargo run --locked -p pasu-journal --example import_audit -- journal.db audit.jsonl batch01 10000
+```
+
+- Input must contain only four-field guard decisions. Limit each row to
+  64 KiB and the file to 64 MiB. Split larger snapshots into distinct batches.
+- The importer reserves the source prefix `legacy:`. It stores the batch,
+  line number, verdict and SHA-256 digest of the row without line terminators.
+  Treat the digest as sensitive. The database cannot recover the original
+  layer, subject or reason. Never supply secrets in batch names.
+- Replay distinguishes `Record::Legacy` from `Record::Observation`. Historical
+  decisions have no run identity or timestamp. Keep them out of host attribution.
+- Each batch commits atomically. Invalid input, read failures, insufficient
+  space and conflicting content trigger rollback. Use `open_for_import` to
+  avoid eviction on open. Exact retries are idempotent while all rows remain.
+  After complete eviction the same batch is treated as new.
+
+## Background delivery
+
+Call `Journal::worker` with a capacity between 1 and 4096. Submit validated
+observations using `submit`. Expose `stats` independently of SQLite. Failed
+writes and rejected submissions indicate unknown coverage. Drain via `finish`
+on shutdown outside the decision path. Counters are volatile and successful
+queue insertion does not imply a durable write. The production guard has no
+automatic journal wiring. No default build requires SQLite.
+
+Run `cargo test --locked --manifest-path SPEC/guard-replay/Cargo.toml` to
+check real guard decisions with a full and disconnected test handoff. This
+test-only application keeps the two contract packages independent.

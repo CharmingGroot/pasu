@@ -1,6 +1,7 @@
 [workspace]
 resolver = "2"
 members = [
+    "crates/pasu-journal",
     "crates/pasu-events",
     "crates/pasu-core",
     "crates/pasu-rules",
@@ -53,6 +54,7 @@ pasu-core = { version = "0.3.0", path = "crates/pasu-core" }
 pasu-ebpf = { version = "0.3.0", path = "crates/pasu-ebpf" }
 pasu-ebpf-common = { version = "0.3.0", path = "crates/pasu-ebpf-common" }
 pasu-egress = { version = "0.3.0", path = "crates/pasu-egress" }
+pasu-events = { version = "0.3.0", path = "crates/pasu-events" }
 pasu-inspect-pii-kr = { version = "0.3.0", path = "crates/pasu-inspect-pii-kr" }
 pasu-inspect-presidio = { version = "0.3.0", path = "crates/pasu-inspect-presidio" }
 pasu-pii-kr = { version = "0.3.0", path = "crates/pasu-pii-kr" }
