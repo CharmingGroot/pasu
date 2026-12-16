@@ -55,6 +55,15 @@ struct RunArgs {
     /// The run identifier for --events. A random one is generated if omitted.
     #[clap(long, requires = "events")]
     run_id: Option<String>,
+    /// Store every kernel drop, with the time it happened, in this journal
+    /// database. The file is created if missing. One guard per file.
+    #[clap(long, value_name = "PATH")]
+    #[cfg(feature = "journal")]
+    journal: Option<PathBuf>,
+    /// The most records the journal keeps. Older ones are removed first.
+    #[clap(long, default_value_t = 100_000)]
+    #[cfg(feature = "journal")]
+    journal_limit: u32,
     /// The agent command to guard (everything after `--`).
     #[clap(last = true, required = true)]
     command: Vec<String>,
@@ -97,6 +106,38 @@ fn lower(args: &RunArgs, cgroup_path: PathBuf) -> anyhow::Result<GuardConfig> {
         audit: Some(std::sync::Arc::new(JsonlSink::new(std::io::stderr()))),
         observe: None,
     })
+}
+
+/// Add the journal the operator asked for to the guard's sinks. Opened before
+/// the guard attaches: a guard told to keep a journal that silently keeps
+/// none would mislead its operator.
+#[cfg(feature = "journal")]
+fn open_journal(
+    path: Option<&std::path::Path>,
+    limit: u32,
+    source: &str,
+    cfg: &mut GuardConfig,
+) -> anyhow::Result<Option<std::sync::Arc<pasu_audit::JournalSink>>> {
+    let Some(path) = path else {
+        return Ok(None);
+    };
+    let (sink, journal) = pasu_audit::add_journal(cfg.audit.take(), path, limit, source)
+        .with_context(|| format!("open journal {}", path.display()))?;
+    cfg.audit = Some(sink);
+    println!("journal: {} (at most {limit} records)", path.display());
+    Ok(Some(journal))
+}
+
+/// Write what is still queued and report the totals.
+#[cfg(feature = "journal")]
+fn close_journal(journal: Option<std::sync::Arc<pasu_audit::JournalSink>>) {
+    if let Some(stats) = journal.and_then(|sink| sink.finish()) {
+        println!(
+            "journal stored {} record(s), lost {}",
+            stats.stored,
+            stats.failed + stats.dropped
+        );
+    }
 }
 
 /// The dedicated cgroup for this run (unique per pasu pid).
@@ -188,9 +229,20 @@ async fn run(args: RunArgs) -> anyhow::Result<i32> {
         None => None,
     };
 
+    #[cfg(feature = "journal")]
+    let mut journal = None;
     // Attach BEFORE the agent starts — from its first instruction it is guarded.
     let attached = async {
         let mut cfg = lower(&args, cgroup.clone())?;
+        #[cfg(feature = "journal")]
+        {
+            journal = open_journal(
+                args.journal.as_deref(),
+                args.journal_limit,
+                "pasu-run",
+                &mut cfg,
+            )?;
+        }
         cfg.observe = log
             .clone()
             .map(|log| std::sync::Arc::new(log) as std::sync::Arc<dyn Observations>);
@@ -240,6 +292,8 @@ async fn run(args: RunArgs) -> anyhow::Result<i32> {
         .await?;
     let status = exited.context("the guard stopped before the command exited")???;
     // guard dropped here (hold returned) -> eBPF detaches.
+    #[cfg(feature = "journal")]
+    close_journal(journal);
     if let Some(log) = log {
         match log.end(&cgroup) {
             Ok(true) => {}
@@ -293,6 +347,10 @@ mod tests {
             admin_socket: None,
             events: None,
             run_id: None,
+            #[cfg(feature = "journal")]
+            journal: None,
+            #[cfg(feature = "journal")]
+            journal_limit: 1,
             command: vec!["true".into()],
         }
     }

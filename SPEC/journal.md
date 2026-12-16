@@ -64,7 +64,7 @@ queue insertion does not imply a durable write. No default build requires SQLite
 `pasu-audit` with the `journal` feature provides `JournalSink`, an `AuditSink`
 that stamps each decision with the time and submits it to a worker. Build
 `pasu-proxy` with its `journal` feature and pass `--journal <path>` to use it.
-The Linux guards are not wired yet.
+`pasu run` and `pasu-daemon` take the same option with their `journal` feature and store kernel drops.
 
 - The record holds the verdict, the time, the tool name or destination and the
   SHA-256 of the four-field JSONL line. The reason is left out. Join on the

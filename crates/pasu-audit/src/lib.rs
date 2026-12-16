@@ -19,7 +19,7 @@
 #[cfg(feature = "journal")]
 pub mod journal;
 #[cfg(feature = "journal")]
-pub use journal::{JournalError, JournalSink};
+pub use journal::{add_journal, JournalError, JournalSink};
 #[cfg(feature = "otel")]
 pub mod otel;
 #[cfg(feature = "otel")]
@@ -68,6 +68,17 @@ impl<W: Write + Send> AuditSink for JsonlSink<W> {
         };
         if let Ok(line) = serde_json::to_string(record) {
             let _ = writeln!(w, "{line}");
+        }
+    }
+}
+
+/// Hands each record to several sinks, in order.
+pub struct Tee(pub Vec<std::sync::Arc<dyn AuditSink>>);
+
+impl AuditSink for Tee {
+    fn record(&self, record: &AuditRecord) {
+        for sink in &self.0 {
+            sink.record(record);
         }
     }
 }
@@ -128,6 +139,19 @@ mod tests {
         assert!(lines[0].contains("\"subject\":\"rm_rf\""));
         assert!(lines[1].contains("\"verdict\":\"allow\""));
         assert!(lines[1].contains("api.openai.com:443"));
+    }
+
+    #[test]
+    fn tee_hands_every_record_to_every_sink() {
+        let (a, b) = (
+            std::sync::Arc::new(MemorySink::default()),
+            std::sync::Arc::new(MemorySink::default()),
+        );
+        let tee = Tee(vec![a.clone(), b.clone()]);
+        tee.record(&tool_deny());
+        tee.record(&egress_allow());
+        assert_eq!(a.records().len(), 2);
+        assert_eq!(b.records()[1].subject, "api.openai.com:443");
     }
 
     #[test]

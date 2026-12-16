@@ -37,6 +37,15 @@ struct Opt {
     /// allow/deny). Omit to disable.
     #[clap(long)]
     admin_socket: Option<std::path::PathBuf>,
+    /// Store every kernel drop, with the time it happened, in this journal
+    /// database. The file is created if missing. One guard per file.
+    #[clap(long, value_name = "PATH")]
+    #[cfg(feature = "journal")]
+    journal: Option<std::path::PathBuf>,
+    /// The most records the journal keeps. Older ones are removed first.
+    #[clap(long, default_value_t = 100_000)]
+    #[cfg(feature = "journal")]
+    journal_limit: u32,
 }
 
 /// Load the ruleset from exactly one of `--policy <file>` or `--policy-dir
@@ -57,6 +66,38 @@ fn load_ruleset(opt: &Opt) -> anyhow::Result<Ruleset> {
         }
         (Some(_), Some(_)) => anyhow::bail!("use only one of --policy or --policy-dir"),
         (None, None) => anyhow::bail!("provide --policy <file> or --policy-dir <dir>"),
+    }
+}
+
+/// Add the journal the operator asked for to the guard's sinks. Opened before
+/// the guard attaches: a guard told to keep a journal that silently keeps
+/// none would mislead its operator.
+#[cfg(feature = "journal")]
+fn open_journal(
+    path: Option<&std::path::Path>,
+    limit: u32,
+    source: &str,
+    cfg: &mut GuardConfig,
+) -> anyhow::Result<Option<std::sync::Arc<pasu_audit::JournalSink>>> {
+    let Some(path) = path else {
+        return Ok(None);
+    };
+    let (sink, journal) = pasu_audit::add_journal(cfg.audit.take(), path, limit, source)
+        .with_context(|| format!("open journal {}", path.display()))?;
+    cfg.audit = Some(sink);
+    println!("journal: {} (at most {limit} records)", path.display());
+    Ok(Some(journal))
+}
+
+/// Write what is still queued and report the totals.
+#[cfg(feature = "journal")]
+fn close_journal(journal: Option<std::sync::Arc<pasu_audit::JournalSink>>) {
+    if let Some(stats) = journal.and_then(|sink| sink.finish()) {
+        println!(
+            "journal stored {} record(s), lost {}",
+            stats.stored,
+            stats.failed + stats.dropped
+        );
     }
 }
 
@@ -101,8 +142,22 @@ fn load(opt: Opt) -> anyhow::Result<GuardConfig> {
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     env_logger::init();
-    let cfg = load(Opt::parse())?;
-    guard::run(cfg).await
+    let opt = Opt::parse();
+    #[cfg(feature = "journal")]
+    let (journal_path, journal_limit) = (opt.journal.clone(), opt.journal_limit);
+    #[allow(unused_mut)]
+    let mut cfg = load(opt)?;
+    #[cfg(feature = "journal")]
+    let journal = open_journal(
+        journal_path.as_deref(),
+        journal_limit,
+        "pasu-daemon",
+        &mut cfg,
+    )?;
+    let served = guard::run(cfg).await;
+    #[cfg(feature = "journal")]
+    close_journal(journal);
+    served
 }
 
 #[cfg(test)]
@@ -130,6 +185,10 @@ mod tests {
             cgroup_path: "/sys/fs/cgroup/pasu-agent".into(),
             refresh_secs: 30,
             admin_socket: None,
+            #[cfg(feature = "journal")]
+            journal: None,
+            #[cfg(feature = "journal")]
+            journal_limit: 1,
         }
     }
 
@@ -190,6 +249,10 @@ mod tests {
             cgroup_path: "/sys/fs/cgroup/pasu-agent".into(),
             refresh_secs: 30,
             admin_socket: None,
+            #[cfg(feature = "journal")]
+            journal: None,
+            #[cfg(feature = "journal")]
+            journal_limit: 1,
         };
         let cfg = load(o).unwrap();
         let mut ips = cfg.allow.clone();
@@ -211,6 +274,10 @@ mod tests {
             cgroup_path: "/sys/fs/cgroup/pasu-agent".into(),
             refresh_secs: 30,
             admin_socket: None,
+            #[cfg(feature = "journal")]
+            journal: None,
+            #[cfg(feature = "journal")]
+            journal_limit: 1,
         };
         assert!(load(o).is_err());
     }

@@ -360,3 +360,56 @@ fn the_command_inherits_the_run_as_a_resource_attribute() {
         "service.name=agent,pasu.run.id=run-otel"
     );
 }
+
+/// A dropped connection is stored in the journal, and the totals are reported
+/// when the run ends.
+#[cfg(feature = "journal")]
+#[test]
+fn a_kernel_drop_is_stored_in_the_journal() {
+    if should_skip() {
+        return;
+    }
+    let policy = write_policy("rules.yaml", POLICY);
+    let journal = std::env::temp_dir().join("pasu-run-e2e/journal.db");
+    let _ = std::fs::remove_file(&journal);
+    let output = Command::new(PASU_BIN)
+        .arg("run")
+        .arg("--policy")
+        .arg(&policy)
+        .arg("--journal")
+        .arg(&journal)
+        .args(["--", "bash", "-c"])
+        .arg(format!(
+            "timeout 2 bash -c 'exec 3<>/dev/tcp/{DENIED_IP}/443'; true"
+        ))
+        .output()
+        .expect("spawn pasu run");
+    assert!(output.status.success());
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let totals = stdout
+        .lines()
+        .find(|line| line.starts_with("journal stored "))
+        .unwrap_or_else(|| panic!("no journal totals in: {stdout}"));
+    assert!(totals.ends_with("lost 0"), "{totals}");
+    assert_ne!(
+        totals, "journal stored 0 record(s), lost 0",
+        "the drop was not stored"
+    );
+    assert!(journal.exists());
+
+    // A path that cannot hold a journal stops the run before the command.
+    let marker = std::env::temp_dir().join("pasu-run-e2e/should-not-exist-journal");
+    let _ = std::fs::remove_file(&marker);
+    let refused = Command::new(PASU_BIN)
+        .arg("run")
+        .arg("--policy")
+        .arg(&policy)
+        .arg("--journal")
+        .arg(std::env::temp_dir())
+        .args(["--", "touch"])
+        .arg(&marker)
+        .status()
+        .expect("spawn pasu run");
+    assert!(!refused.success());
+    assert!(!marker.exists(), "the command must not start");
+}
