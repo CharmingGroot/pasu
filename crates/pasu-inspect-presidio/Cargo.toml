@@ -5,6 +5,13 @@ description = "Read Microsoft Presidio recognizer YAML as a pasu Inspector, repo
 keywords = ["pii", "presidio", "privacy", "llm", "guardrail"]
 categories = ["text-processing"]
 readme = "README.md"
+include = [
+    "/src/**/*.rs",
+    "/tests/**/*.rs",
+    "/tests/fixtures/*.yaml",
+    "/README.md",
+    "/LICENSE",
+]
 edition.workspace = true
 license.workspace = true
 repository.workspace = true

@@ -1,6 +1,18 @@
 [package]
 name = "pasu-ui"
 version = "0.2.0"
+description = "Web console for pasu: approve or deny held agent actions and review audit records"
+keywords = ["agent", "approval", "guardrail", "security", "audit"]
+readme = "README.md"
+include = [
+    "/src/**/*.rs",
+    "/src/console.css",
+    "/src/mark.svg",
+    "/tests/**/*.rs",
+    "/examples/**/*.rs",
+    "/README.md",
+    "/LICENSE",
+]
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
@@ -13,7 +25,7 @@ serde_json = { workspace = true }
 yaml_serde.workspace = true
 # The UI access token. The OS CSPRNG, nothing seeded in-process.
 getrandom = "0.3"
-axum = "0.7"
+axum = "0.8"
 tokio = { workspace = true, features = [
     "rt-multi-thread",
     "macros",

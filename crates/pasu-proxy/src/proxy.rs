@@ -43,7 +43,7 @@ where
     let limit = state.judge.options.max_request_bytes;
     Router::new()
         .route("/", any(forward::<E, A>))
-        .route("/*rest", any(forward::<E, A>))
+        .route("/{*rest}", any(forward::<E, A>))
         .layer(DefaultBodyLimit::max(limit))
         .with_state(state)
 }

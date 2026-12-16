@@ -21,6 +21,9 @@ All notable changes to pasu are documented here. The format follows
   a wildcard arm, and a rule engine must deny there. `pasu-rules` denies a kind it
   does not support even when the policy default is `allow`.
   ([#139](https://github.com/CharmingGroot/pasu/issues/139))
+- `pasu-ui` and `pasu-proxy` expose axum 0.8 routers. A host that merges them
+  needs axum 0.8, where path parameters are written `{name}` instead of `:name`.
+  ([#126](https://github.com/CharmingGroot/pasu/issues/126))
 
 ### Added
 

@@ -1,6 +1,6 @@
 //! Turn parsed tool calls into a policy decision via the pasu-core [`Guard`].
 //!
-//! Each proposed tool call becomes an [`Event::ToolCall`]; the [`Guard`]
+//! Each proposed tool call becomes an [`EventKind::ToolCall`]; the [`Guard`]
 //! evaluates it (policy → audit → HITL, fail-closed). The strongest verdict
 //! wins (deny > allow) so one denied call blocks the response.
 //!

@@ -47,6 +47,13 @@ jobs:
 
       - name: test
         run: cargo test
+      # docs.rs builds these pages from the published crates.
+      - name: docs
+        env:
+          RUSTDOCFLAGS: -D warnings
+        run: |
+          cargo doc --locked --no-deps
+          cargo doc --locked --no-deps -p pasu-audit --features otel
       # optional OTLP verdict export (feature-gated; keeps the default build pure)
       - name: otel feature (build + unit)
         run: cargo test -p pasu-audit --features otel
@@ -142,22 +149,39 @@ jobs:
       - name: build (포터블 crate)
         run: cargo build --locked
 
-  # Only the crates prepared for crates.io. This job verifies and never publishes.
+  # Every crate published to crates.io. This job verifies and never publishes.
   package:
     name: crates.io package contents
     runs-on: ubuntu-latest
+    env:
+      TEST_TOOLCHAIN: 1.86.0
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@1.86.0
+      # Packaging crates that depend on each other needs cargo 1.90 or later.
+      - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-      - name: pasu-core
-        run: packaging/check-crate.sh pasu-core
+      - name: crates without feature combinations
+        run: |
+          for crate in pasu-core pasu-events pasu-rules pasu-ui pasu-inspect-pii-kr pasu-inspect-presidio; do
+            echo "::group::$crate"
+            packaging/check-crate.sh "$crate"
+            echo "::endgroup::"
+          done
       - name: pasu-pii-kr
         run: |
           packaging/check-crate.sh pasu-pii-kr
           packaging/check-crate.sh pasu-pii-kr --no-default-features
           packaging/check-crate.sh pasu-pii-kr --no-default-features --features ko
           packaging/check-crate.sh pasu-pii-kr --no-default-features --features yaml
+      - name: pasu-audit
+        run: |
+          packaging/check-crate.sh pasu-audit
+          packaging/check-crate.sh pasu-audit --features otel
+      - name: pasu-proxy
+        run: |
+          packaging/check-crate.sh pasu-proxy
+          packaging/check-crate.sh pasu-proxy --no-default-features --lib
 
   supply-chain:
     name: cargo-deny (advisories · licenses · sources)

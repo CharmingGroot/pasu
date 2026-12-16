@@ -20,6 +20,10 @@ use std::path::{Path, PathBuf};
 use pasu_core::{Event, EventKind, RuleEngine, Verdict};
 use serde::Deserialize;
 
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+struct ReadmeExamples;
+
 /// What to do when a rule matches (or as the ruleset default).
 #[derive(Debug, Clone, Copy, Deserialize)]
 #[serde(rename_all = "lowercase")]

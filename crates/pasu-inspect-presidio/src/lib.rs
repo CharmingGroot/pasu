@@ -75,6 +75,10 @@ use pasu_core::{Finding, Inspector};
 use regex::Regex;
 use serde::Deserialize;
 
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+struct ReadmeExamples;
+
 /// A rule set read from Presidio recognizer YAML.
 #[derive(Debug)]
 pub struct PresidioRules {

@@ -6,7 +6,7 @@
 //!     a file, a pipe to a SIEM).
 //!   - [`MemorySink`] — collects records in memory (tests, or a UI buffer).
 //!
-//!   - [`OtelSink`]   — export each record as an OpenTelemetry span (OTLP),
+//!   - `OtelSink`     — export each record as an OpenTelemetry span (OTLP),
 //!     behind the `otel` feature. pasu exports to your standard observability
 //!     stack rather than growing its own dashboard.
 //!
@@ -25,6 +25,10 @@ use std::io::Write;
 use std::sync::Mutex;
 
 use pasu_core::{AuditRecord, AuditSink};
+
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+struct ReadmeExamples;
 
 /// Writes each audit record as one JSON line (JSONL) to `W`.
 pub struct JsonlSink<W: Write + Send> {

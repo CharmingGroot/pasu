@@ -17,10 +17,20 @@ format, and says so.
 use pasu_core::Inspector;
 use pasu_inspect_presidio::Import;
 
-let rules = Import { min_score: 0.5 }.read(&yaml, "presidio")?;
+let yaml = r#"
+recognizers:
+  - name: "SSN recognizer"
+    supported_entity: "US_SSN"
+    patterns:
+      - name: "ssn"
+        regex: "\\b\\d{3}-\\d{2}-\\d{4}\\b"
+        score: 0.85
+"#;
+let rules = Import { min_score: 0.5 }.read(yaml, "presidio")?;
 for finding in rules.inspect("the number is 123-45-6789") {
     println!("{} at {:?}", finding.rule, finding.span);
 }
+# Ok::<(), pasu_inspect_presidio::Error>(())
 ```
 
 From `pasu-proxy`, with no code:
@@ -64,13 +74,12 @@ no allowlist can enumerate the sentences a person may write.
 `Finding` holds the inspector, the rule id and a span. Not the matched text — a
 block message that quotes what it caught is the leak it was meant to stop.
 
-## Tested against the real file
+## Tested against a mixed file
 
-Three of the tests run against `example_recognizers.yaml` from
-microsoft/presidio, vendored verbatim, rather than a document written here. The
-shipped file is refused for its `0.01` zip-code pattern; its deny-list recognizer
-imports and matches; and lowering the threshold admits the weak one, so the knob
-is not decorative.
+Three of the tests load a whole recognizer file instead of one recognizer. The
+file is written for this crate in the published format and copies no Presidio
+rules. A strict read refuses it for its `0.01` zip-code pattern, its deny list
+imports and matches, and a lower threshold admits the weak pattern.
 
 ## License
 

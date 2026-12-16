@@ -29,7 +29,7 @@ gateway — can take the adapter without taking the proxy.
 An inspector for a scanner this repository has never heard of is the same three
 lines of surface:
 
-```rust
+```rust,ignore
 impl Inspector for MyScanner {
     fn name(&self) -> &str { "my-scanner" }
     fn inspect(&self, text: &str) -> Vec<Finding> { … }

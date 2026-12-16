@@ -25,7 +25,7 @@ use pasu_proxy::{Judge, Provider};
 use pasu_rules::RulesetEngine;
 use serde_json::json;
 
-const PRODUCTION_RULES: &str = include_str!("../../../deploy/rules.yaml");
+const PRODUCTION_RULES: &str = include_str!("production-rules.yaml");
 const RRN: &str = "900101-1234567";
 
 type TestJudge = Judge<RulesetEngine, pasu_core::DenyAll>;
