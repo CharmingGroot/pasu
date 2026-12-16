@@ -14,7 +14,7 @@
 
 use std::collections::BTreeMap;
 
-use pasu_events::{Clock, Event, Kind, Process, Quality, Scope, Time, VERSION};
+use pasu_events::{Clock, Event, Kind, Process, Quality, Scope, Target, Time, VERSION};
 
 /// The machine and boot every record of one host shares.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -37,7 +37,7 @@ pub enum Action {
 }
 
 /// One record as the host read it, before any run is known.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Raw {
     /// Position in the host's stream. Unique per source within one boot.
     pub sequence: u64,
@@ -49,6 +49,10 @@ pub struct Raw {
     pub pid: u32,
     /// Boot-clock time the process started, when the host tracked it.
     pub process_start_ns: Option<u64>,
+    /// The process that started this one, when the host tracked it.
+    pub parent: Option<Process>,
+    /// The executable, the opened path or the destination.
+    pub target: Option<Target>,
     /// Boot-clock time of the action.
     pub at_ns: u64,
     /// False when the host knows the record may be incomplete, as with a
@@ -186,6 +190,9 @@ impl Observer {
             process: None,
             claimed_run: None,
             verdict: None,
+            parent: None,
+            target: None,
+            cause: None,
         }
     }
 
@@ -216,8 +223,18 @@ impl Observer {
                     pid: raw.pid,
                     start_ns,
                 });
+                // A parent that started after its child is not its parent.
+                event.parent = raw
+                    .parent
+                    .filter(|parent| parent.pid != 0 && parent.start_ns <= start_ns);
             }
             _ => event.quality = Quality::Partial,
+        }
+        event.target = raw.target.clone();
+        if event.validate().is_err() {
+            // A path the contract refuses is dropped, and the record says so.
+            event.target = None;
+            event.quality = Quality::Partial;
         }
         if !raw.complete {
             event.quality = Quality::Partial;

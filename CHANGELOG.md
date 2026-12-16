@@ -6,6 +6,14 @@ All notable changes to pasu are documented here. The format follows
 
 ## [Unreleased]
 
+### Breaking
+
+- **`pasu-events` wire version 2.** `Event` gains `parent`, `target` and `cause`,
+  so code that builds one with a struct literal must set them. `target` names a
+  tool, a path or an endpoint; arguments and reason text stay out. Version 1
+  records still decode and keep their bytes.
+  ([#152](https://github.com/CharmingGroot/pasu/issues/152))
+
 ### Added
 
 - **`pasu-journal`**, an opt-in SQLite store for `pasu-events` records with a
@@ -15,8 +23,8 @@ All notable changes to pasu are documented here. The format follows
   ([#118](https://github.com/CharmingGroot/pasu/issues/118))
 - **Decisions can be kept with their time.** `pasu-audit` gains a `journal`
   feature with `JournalSink`, and `pasu-proxy` built with its `journal` feature
-  takes `--journal <path>`. The record holds the verdict, the time and a digest
-  of the JSONL line. A lost write never changes a verdict and is reported as a
+  takes `--journal <path>`. The record holds the verdict, the time, the tool
+  name or destination and a digest of the JSONL line. A lost write never changes a verdict and is reported as a
   gap record. ([#148](https://github.com/CharmingGroot/pasu/issues/148))
 - **`pasu-observe`** binds host records to one sandbox run. A launcher reports
   each cgroup's lifetime, and a process start, file access or connection is

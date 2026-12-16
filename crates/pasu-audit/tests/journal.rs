@@ -7,8 +7,8 @@ use std::sync::Arc;
 use std::task::{Context, Poll, Waker};
 
 use pasu_audit::JournalSink;
-use pasu_core::{Approver, AuditRecord, Event, EventKind, Guard, RuleEngine, Verdict};
-use pasu_events::{Kind, Quality};
+use pasu_core::{Approver, AuditRecord, AuditSink, Event, EventKind, Guard, RuleEngine, Verdict};
+use pasu_events::{Kind, Quality, Target};
 use pasu_journal::{Journal, Record};
 use sha2::{Digest, Sha256};
 
@@ -86,6 +86,12 @@ fn decisions_are_replayed_in_order_after_a_restart() {
         assert!(!format!("{event:?}").contains("synthetic-secret"));
         assert!(!format!("{event:?}").contains("moves money"));
     }
+    let targets: Vec<_> = stored.iter().map(|e| e.target.clone()).collect();
+    let named = |name: &str| Some(Target::Tool(name.into()));
+    assert_eq!(
+        targets,
+        [named("read"), named("rm"), named("pay"), named("pay")]
+    );
     let line = serde_json::to_string(&AuditRecord::new(
         "app",
         &tool("rm"),
@@ -173,6 +179,36 @@ fn lost_records_never_change_a_verdict_and_are_reported_as_a_gap() {
     let last = last.unwrap();
     assert_eq!(last.kind, Kind::Decision);
     assert_eq!(last.verdict, Some(pasu_events::Verdict::Deny));
+}
+
+#[test]
+fn an_egress_decision_names_the_endpoint_and_a_bad_subject_is_kept_without_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("journal.db");
+    let sink = JournalSink::open(&path, 100, "pasu-test").unwrap();
+    let egress = |host: &str| Event {
+        kind: EventKind::Egress {
+            host: host.into(),
+            port: 443,
+        },
+    };
+    let record = |layer: &str, event: &Event| AuditRecord::new(layer, event, &Verdict::Allow);
+    sink.record(&record("egress", &egress("api.example.com")));
+    sink.record(&record("egress", &egress("2001:db8::1")));
+    sink.record(&record("app", &tool("bad\u{7}name")));
+    sink.finish().unwrap();
+
+    let stored = observations(&path);
+    let endpoint = |host: &str| {
+        Some(Target::Endpoint {
+            host: host.into(),
+            port: 443,
+        })
+    };
+    assert_eq!(stored[0].target, endpoint("api.example.com"));
+    assert_eq!(stored[1].target, endpoint("2001:db8::1"));
+    assert_eq!(stored[2].target, None);
+    assert_eq!(stored[2].kind, Kind::Decision);
 }
 
 #[test]

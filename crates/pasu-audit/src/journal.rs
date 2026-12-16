@@ -4,10 +4,10 @@
 //! log file cannot be placed among other observations. This sink stamps both
 //! when the guard decides and stores a `pasu-events` record.
 //!
-//! The record carries the verdict, the time and the SHA-256 of the JSONL line
-//! this crate writes for the same decision. It does not carry the tool name,
-//! the host or the reason: version 1 of the event contract has no field for
-//! them. Use the digest to find the line in a JSONL sink.
+//! The record carries the verdict, the time, the tool name or destination and
+//! the SHA-256 of the JSONL line this crate writes for the same decision. It
+//! does not carry the reason, which may quote policy text. Use the digest to
+//! find the line in a JSONL sink.
 //!
 //! **Storage is not on the guard's critical path.** `record` never waits for
 //! the database. A full queue or a failed write loses the record, never the
@@ -20,7 +20,7 @@ use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use pasu_core::{AuditRecord, AuditSink, VerdictKind};
-use pasu_events::{Clock, Event, Kind, Quality, Time, Verdict, VERSION};
+use pasu_events::{Clock, Event, Kind, Quality, Target, Time, Verdict, VERSION};
 use pasu_journal::{Journal, Stats, Submit, Worker};
 use sha2::{Digest, Sha256};
 
@@ -120,6 +120,9 @@ impl JournalSink {
             process: None,
             claimed_run: None,
             verdict,
+            parent: None,
+            target: None,
+            cause: None,
         }
     }
 }
@@ -135,7 +138,13 @@ impl AuditSink for JournalSink {
             VerdictKind::Ask => Verdict::Ask,
         };
         let evidence = format!("sha256:{:x}", Sha256::digest(line.as_bytes()));
-        let decision = self.event(Kind::Decision, Quality::Observed, Some(verdict), evidence);
+        let mut decision = self.event(Kind::Decision, Quality::Observed, Some(verdict), evidence);
+        decision.target = target(record);
+        if decision.validate().is_err() {
+            // A subject the contract refuses, such as one with control
+            // characters, is stored without it rather than lost.
+            decision.target = None;
+        }
         let Ok(guard) = self.worker.lock() else {
             return;
         };
@@ -161,6 +170,19 @@ impl AuditSink for JournalSink {
         }
         worker.submit(decision);
     }
+}
+
+/// What was judged. An egress subject is `host:port`; anything else is a
+/// tool name.
+fn target(record: &AuditRecord) -> Option<Target> {
+    if record.layer.contains("egress") {
+        let (host, port) = record.subject.rsplit_once(':')?;
+        return Some(Target::Endpoint {
+            host: host.to_string(),
+            port: port.parse().ok()?,
+        });
+    }
+    Some(Target::Tool(record.subject.clone()))
 }
 
 fn now_ns() -> u64 {

@@ -6,8 +6,13 @@ use serde::{Deserialize, Serialize};
 
 /// Maximum size of one JSON observation, in bytes.
 pub const MAX_BYTES: usize = 64 * 1024;
-/// Supported wire format.
-pub const VERSION: u16 = 1;
+/// The wire format new records use.
+pub const VERSION: u16 = 2;
+/// The oldest wire format still decoded. Version 1 has no `parent`, `target`
+/// or `cause`.
+pub const MIN_VERSION: u16 = 1;
+/// Longest path in a [`Target`], in bytes.
+pub const MAX_PATH_BYTES: usize = 4096;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Error {
@@ -47,6 +52,27 @@ pub struct Scope {
 pub struct Process {
     pub pid: u32,
     pub start_ns: u64,
+}
+
+/// What an action was aimed at. Names and addresses only: never arguments,
+/// prompts, response bodies or the text of a reason.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum Target {
+    /// A tool, by the name the model asked for.
+    Tool(String),
+    /// A file or an executable, by path.
+    Path(String),
+    /// A network destination. `host` is an address literal or a name.
+    Endpoint { host: String, port: u16 },
+}
+
+/// Another record, by its identity.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Reference {
+    pub source: String,
+    pub id: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -100,10 +126,34 @@ pub struct Event {
     pub claimed_run: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub verdict: Option<Verdict>,
+    /// The process that started this one. Version 2.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent: Option<Process>,
+    /// What the action was aimed at. Version 2.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target: Option<Target>,
+    /// The record this one answers, such as the request a decision judged.
+    /// A claim by the producer, not proof of causation. Version 2.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cause: Option<Reference>,
+}
+
+fn valid_text(s: &str, limit: usize) -> bool {
+    !s.trim().is_empty() && s.len() <= limit && !s.chars().any(char::is_control)
 }
 
 fn valid_id(s: &str) -> bool {
-    !s.trim().is_empty() && s.len() <= 256 && !s.chars().any(char::is_control)
+    valid_text(s, 256)
+}
+
+impl Target {
+    fn valid(&self) -> bool {
+        match self {
+            Self::Tool(name) => valid_id(name),
+            Self::Path(path) => valid_text(path, MAX_PATH_BYTES),
+            Self::Endpoint { host, .. } => valid_id(host),
+        }
+    }
 }
 
 impl Event {
@@ -117,8 +167,25 @@ impl Event {
     }
 
     pub fn validate(&self) -> Result<(), Error> {
-        if self.version != VERSION {
+        if !(MIN_VERSION..=VERSION).contains(&self.version) {
             return Err(Error::UnsupportedVersion(self.version));
+        }
+        if self.version == 1
+            && (self.parent.is_some() || self.target.is_some() || self.cause.is_some())
+        {
+            return Err(Error::InvalidFields);
+        }
+        if self.target.as_ref().is_some_and(|t| !t.valid())
+            || self
+                .cause
+                .as_ref()
+                .is_some_and(|c| !valid_id(&c.source) || !valid_id(&c.id))
+            || self.parent.is_some_and(|parent| {
+                self.process
+                    .is_none_or(|child| parent.pid == 0 || parent.start_ns > child.start_ns)
+            })
+        {
+            return Err(Error::InvalidFields);
         }
         for time in [self.occurred, self.collected] {
             if time.precision_ns == 0 || time.ns.checked_add(time.precision_ns).is_none() {
@@ -223,6 +290,7 @@ impl Event {
         let mut event = Self::decode(line)?;
         event.scope = None;
         event.process = None;
+        event.parent = None;
         event.validate()?;
         Ok(event)
     }

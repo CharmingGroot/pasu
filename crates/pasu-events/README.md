@@ -7,10 +7,11 @@ a guard, database, collector or kernel privileges.
 ```rust
 use pasu_events::{Event, Kind};
 
-let record = r#"{"version":1,"source":"agent","id":"request-8","evidence":"log:8",
+let record = r#"{"version":2,"source":"agent","id":"request-8","evidence":"log:8",
     "occurred":{"clock":"unix","ns":100,"precision_ns":1},
     "collected":{"clock":"unix","ns":110,"precision_ns":1},
-    "quality":"observed","kind":"tool_request","claimed_run":"a"}"#;
+    "quality":"observed","kind":"tool_request","claimed_run":"a",
+    "target":{"tool":"read_file"}}"#;
 let event = Event::from_application(record)?;
 assert_eq!(event.kind, Kind::ToolRequest);
 assert!(event.scope.is_none());

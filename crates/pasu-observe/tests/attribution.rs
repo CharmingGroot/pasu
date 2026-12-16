@@ -1,7 +1,9 @@
 //! Two sandboxes run at once on one host. Every record carries the run it
 //! really belongs to, and the result is compared with that answer sheet.
 
-use pasu_events::{attribute, Attribution, Clock, Event, Kind, Quality, Run, Time};
+use pasu_events::{
+    attribute, Attribution, Clock, Event, Kind, Process, Quality, Run, Target, Time,
+};
 use pasu_observe::{Action, Error, Host, Lifetimes, Observer, Raw};
 
 const CGROUP_A: u64 = 41;
@@ -32,6 +34,8 @@ fn raw(sequence: u64, action: Action, cgroup: u64, pid: u32, start: u64, at_ns: 
         cgroup,
         pid,
         process_start_ns: Some(start),
+        parent: None,
+        target: None,
         at_ns,
         complete: true,
     }
@@ -191,6 +195,42 @@ fn a_record_outside_every_lifetime_names_no_cgroup() {
     assert!(event.scope.is_none());
     assert!(event.process.is_none());
     event.validate().unwrap();
+}
+
+#[test]
+fn a_record_keeps_its_parent_and_target_only_when_they_are_plausible() {
+    let observer = observer();
+    let Scenario { lifetimes, .. } = scenario();
+    let parent = |start_ns| Some(Process { pid: 650, start_ns });
+    let mut exec = raw(1, Action::Exec, CGROUP_A, 700, 1001, 1001);
+    exec.parent = parent(1000);
+    exec.target = Some(Target::Path("/usr/bin/curl".into()));
+    let event = observer.observe(&exec, &lifetimes, collected());
+    assert_eq!(event.parent, parent(1000));
+    assert_eq!(event.target, exec.target);
+    assert_eq!(event.quality, Quality::Observed);
+
+    exec.parent = parent(5000);
+    let event = observer.observe(&exec, &lifetimes, collected());
+    assert_eq!(event.parent, None, "a parent cannot start after its child");
+
+    exec.target = Some(Target::Path("bad\npath".into()));
+    let event = observer.observe(&exec, &lifetimes, collected());
+    event.validate().unwrap();
+    assert_eq!(event.target, None);
+    assert_eq!(event.quality, Quality::Partial);
+
+    // Outside every lifetime the target stays, the process identity does not.
+    let mut stray = raw(7, Action::Connect, CGROUP_A, 700, 1001, 2500);
+    stray.parent = parent(1000);
+    stray.target = Some(Target::Endpoint {
+        host: "203.0.113.9".into(),
+        port: 443,
+    });
+    let event = observer.observe(&stray, &lifetimes, collected());
+    event.validate().unwrap();
+    assert_eq!(event.parent, None);
+    assert!(event.scope.is_none());
 }
 
 #[test]

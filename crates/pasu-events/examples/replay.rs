@@ -58,7 +58,7 @@ fn only_exact_legacy_records_can_fall_back() {
         classify(&legacy.replace("\"policy\"", "null")),
         Some("legacy deny unattributed")
     );
-    assert_eq!(classify(&legacy.replace("{", "{\"version\":2,")), None);
+    assert_eq!(classify(&legacy.replace("{", "{\"version\":3,")), None);
     assert_eq!(
         classify(&legacy.replace(",\"reason\":\"policy\"", "")),
         None

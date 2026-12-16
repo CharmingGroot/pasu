@@ -66,9 +66,9 @@ that stamps each decision with the time and submits it to a worker. Build
 `pasu-proxy` with its `journal` feature and pass `--journal <path>` to use it.
 The Linux guards are not wired yet.
 
-- The record holds the verdict, the time and the SHA-256 of the four-field
-  JSONL line. Version 1 of the event contract has no field for the tool name,
-  host or reason. Join on the digest with a JSONL sink to recover them.
+- The record holds the verdict, the time, the tool name or destination and the
+  SHA-256 of the four-field JSONL line. The reason is left out. Join on the
+  digest with a JSONL sink to recover it.
 - A lost record never changes a verdict. The next accepted record follows a
   `gap` record whose evidence is `lost:<count>`.
 - An approval takes two decision records, `ask` and the answer.
