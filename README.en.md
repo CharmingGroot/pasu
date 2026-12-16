@@ -53,9 +53,27 @@ cargo run --locked -p pasu-proxy --bin pasu-proxy -- \
   --listen 127.0.0.1:8788 --ui 127.0.0.1:8789
 ```
 
-Point the agent's API base URL at `http://127.0.0.1:8788/v1`. This example forwards real requests to OpenAI. Set `--upstream` to your internal model endpoint for a private deployment. Use the approval UI only in a trusted environment. An absent reviewer or a timeout results in denial.
+Point the agent's API base URL at `http://127.0.0.1:8788/v1`. This example forwards real requests to OpenAI. Set `--upstream` to your internal model endpoint for a private deployment. The approval UI prints a URL with an access token once at startup. Keep that line away from the agent, since anyone who opens it can approve requests. An absent reviewer or a timeout results in denial.
 
-The proxy supports OpenAI-compatible, Anthropic and Gemini formats. It buffers SSE responses before checking tool calls. Unsupported or unreadable request bodies may escape inspection.
+The proxy supports OpenAI-compatible, Anthropic and Gemini formats. It buffers SSE responses before checking tool calls.
+
+- An endpoint the format does not name, such as embeddings or files, is refused. Use `--passthrough-path` to forward one without inspection.
+- A completion response that cannot be read is refused. With an inspector on, an unreadable prompt is refused as well.
+- `--max-request-bytes` (32 MiB) and `--max-response-bytes` (64 MiB) limit what the proxy buffers.
+
+### Attach to an existing gateway
+
+Envoy-based gateways and LiteLLM can call pasu for the same decisions. The gateway keeps carrying the traffic.
+
+```sh
+# Envoy, Envoy Gateway or agentgateway over ext_proc
+pasu-proxy --frontend ext-proc --listen 0.0.0.0:8791 --policy deploy/rules.yaml
+
+# LiteLLM guardrail
+pasu-proxy --frontend litellm --listen 127.0.0.1:8790 --policy deploy/rules.yaml
+```
+
+Send the request and response bodies to pasu and keep the gateway's failure mode closed. LiteLLM needs the supplied guardrail to hold streamed responses. See [integrations](integrations/README.md) for configurations and measured limits.
 
 ### Linux egress policy
 

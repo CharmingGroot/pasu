@@ -17,7 +17,7 @@ use axum::{
     Json, Router,
 };
 use pasu_core::{Guard, VerdictKind};
-use pasu_proxy::{router, Provider, ProxyState};
+use pasu_proxy::{router, Judge, Provider, ProxyState};
 use pasu_rules::RulesetEngine;
 use pasu_ui::{AuditFeed, UiApprover};
 use tower::ServiceExt;
@@ -74,17 +74,20 @@ fn proxy_with_timeout(
     let approvals = approver.state();
     let feed = AuditFeed::new(8);
     let state = Arc::new(ProxyState {
-        guard: Guard::with_approver(
-            RulesetEngine::from_yaml(RULES).expect("ruleset"),
-            approver,
-            "llm-proxy",
-        )
-        .with_sink(Arc::new(feed.clone())),
+        judge: Judge {
+            guard: Guard::with_approver(
+                RulesetEngine::from_yaml(RULES).expect("ruleset"),
+                approver,
+                "llm-proxy",
+            )
+            .with_sink(Arc::new(feed.clone())),
+            provider: Arc::new(Provider::OpenAi),
+            inspectors: Vec::new(),
+            redaction: Default::default(),
+            options: Default::default(),
+        },
         client: reqwest::Client::new(),
         upstream_base,
-        provider: Arc::new(Provider::OpenAi),
-        inspectors: Vec::new(),
-        redaction: Default::default(),
     });
     (router(state), approvals, feed)
 }

@@ -53,9 +53,27 @@ cargo run --locked -p pasu-proxy --bin pasu-proxy -- \
   --listen 127.0.0.1:8788 --ui 127.0.0.1:8789
 ```
 
-에이전트의 API 기본 주소를 `http://127.0.0.1:8788/v1`로 지정합니다. 이 예제는 실제 요청을 OpenAI로 전달합니다. 내부 모델을 사용하려면 `--upstream`을 변경합니다. 승인 화면은 신뢰하는 환경에서만 사용하세요. 승인자가 없거나 대기 시간이 지나면 요청은 거부됩니다.
+에이전트의 API 기본 주소를 `http://127.0.0.1:8788/v1`로 지정합니다. 이 예제는 실제 요청을 OpenAI로 전달합니다. 내부 모델을 사용하려면 `--upstream`을 변경합니다. 승인 화면은 시작할 때 접근 토큰이 포함된 URL을 한 번 출력합니다. URL을 연 사람은 누구나 승인할 수 있으므로 에이전트가 출력을 읽지 못하게 하세요. 승인자가 없거나 대기 시간이 지나면 요청은 거부됩니다.
 
-OpenAI 호환, Anthropic, Gemini 형식을 지원합니다. SSE 응답은 전체 스트림을 모은 뒤 도구 호출을 검사합니다. 지원하지 않는 요청이나 파싱할 수 없는 본문은 검사 범위에서 빠질 수 있습니다.
+OpenAI 호환, Anthropic, Gemini 형식을 지원합니다. SSE 응답은 전체 스트림을 모은 뒤 도구 호출을 검사합니다.
+
+- 임베딩이나 파일처럼 형식에 정의되지 않은 경로는 거부합니다. 검사 없이 전달할 경로는 `--passthrough-path`로 지정합니다.
+- 해석할 수 없는 모델 응답은 거부합니다. 검사기를 켜면 해석할 수 없는 프롬프트도 거부합니다.
+- 프록시가 모으는 본문 크기는 `--max-request-bytes`(32 MiB)와 `--max-response-bytes`(64 MiB)로 제한합니다.
+
+### 기존 게이트웨이에 연결
+
+Envoy 계열 게이트웨이와 LiteLLM에서 같은 판정을 호출할 수 있습니다. 트래픽은 기존 게이트웨이가 계속 전달합니다.
+
+```sh
+# Envoy, Envoy Gateway, agentgateway의 ext_proc
+pasu-proxy --frontend ext-proc --listen 0.0.0.0:8791 --policy deploy/rules.yaml
+
+# LiteLLM 가드레일
+pasu-proxy --frontend litellm --listen 127.0.0.1:8790 --policy deploy/rules.yaml
+```
+
+요청과 응답 본문을 pasu에 전달하고 게이트웨이의 장애 처리 방식은 차단으로 유지하세요. LiteLLM의 스트리밍 응답을 보류하려면 제공하는 가드레일을 사용해야 합니다. 설정과 측정한 제한은 [연동 문서](integrations/README.md)에 있습니다.
 
 ### Linux 송신 정책
 

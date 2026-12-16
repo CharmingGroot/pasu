@@ -57,6 +57,10 @@ echo 'allow 192.0.2.9' | socat - UNIX-CONNECT:/run/pasu.sock
 echo 'deny 192.0.2.9' | socat - UNIX-CONNECT:/run/pasu.sock
 ```
 
+The console prints a URL carrying an access token at startup. Open it once to
+sign in. Requests without the token are refused. Keep the startup output away
+from the guarded agent, which could otherwise approve its own requests.
+
 The console provides approvals at `/` and recent decisions at `/audit`.
 The optional `/egress` page requires a host that mounts an
 [`EgressUi`](../crates/pasu-ui/src/dashboard.rs) with an admin client.

@@ -11,7 +11,7 @@
     "normal": ["pasu-core", "pasu-rules", "pasu-ui"],
     "optional": ["pasu-inspect-pii-kr", "pasu-inspect-presidio"],
     "dev": ["pasu-inspect-pii-kr"],
-    "default": ["pii-kr", "presidio"]
+    "default": ["ext-proc", "pii-kr", "presidio"]
   },
   "pasu-ebpf-common": {"portable": false},
   "pasu-ebpf": {"portable": false, "normal": ["pasu-ebpf-common"]},
