@@ -40,7 +40,7 @@ async fn may_run(tool: &str, arguments: &str) -> bool {
 
 | Trait | Implement it to | Requirement |
 | --- | --- | --- |
-| `RuleEngine` | Judge one event | Return `Deny` when the engine cannot decide. |
+| `RuleEngine` | Judge one event | Return `Deny` when the engine cannot decide, including for an unknown `EventKind`. |
 | `Approver` | Resolve `Ask` with a human | Return `false` on a timeout, closed channel or error. |
 | `AuditSink` | Store decisions | Never block. Handle write failures inside the sink. |
 | `Inspector` | Find sensitive text | Return spans and rule names, never the matched value. |
@@ -54,6 +54,7 @@ async fn may_run(tool: &str, arguments: &str) -> bool {
   `ask` before the approver answers, and the answer is not recorded.
 - The audit subject is the tool name or `host:port`. Tool arguments are excluded.
 - `set_enabled(false)` allows every action without evaluation or an audit record.
+- `EventKind` is non-exhaustive. Give every `match` a wildcard arm that denies.
 - The `redact` module replaces findings with a fixed placeholder such as
   `[REDACTED:card]`. Every rule is blocked unless the policy selects redaction.
 

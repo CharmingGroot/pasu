@@ -41,7 +41,36 @@ pub struct Event {
 }
 
 /// The kind of action, with the fields each layer needs to judge it.
+///
+/// New kinds may be added in a compatible release, so a `match` outside this
+/// crate needs a wildcard arm. A rule engine must deny there: the action is one
+/// its policy has never considered.
+///
+/// ```
+/// use pasu_core::{EventKind, Verdict};
+///
+/// fn judge(kind: &EventKind) -> Verdict {
+///     match kind {
+///         EventKind::ToolCall { .. } | EventKind::Egress { .. } => Verdict::Allow,
+///         _ => Verdict::Deny("unsupported event kind".into()),
+///     }
+/// }
+/// ```
+///
+/// Omitting the wildcard does not compile:
+///
+/// ```compile_fail,E0004
+/// use pasu_core::EventKind;
+///
+/// fn label(kind: &EventKind) -> &'static str {
+///     match kind {
+///         EventKind::ToolCall { .. } => "tool",
+///         EventKind::Egress { .. } => "egress",
+///     }
+/// }
+/// ```
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub enum EventKind {
     /// LLM-API proxy (parsed tool_call) — a tool call.
     ToolCall {
@@ -62,7 +91,8 @@ pub enum EventKind {
 /// Rule engine interface. The initial implementation borrows Falco rules
 /// (pasu-rules). Swappable later for OPA / a custom DSL — callers see only this trait.
 pub trait RuleEngine {
-    /// Judge one event against the ruleset.
+    /// Judge one event against the ruleset. Return [`Verdict::Deny`] for an
+    /// [`EventKind`] the engine does not handle, whatever its default action is.
     fn evaluate(&self, event: &Event) -> Verdict;
 }
 

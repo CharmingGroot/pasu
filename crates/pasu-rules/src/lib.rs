@@ -60,6 +60,8 @@ pub struct Rule {
     pub reason: Option<String>,
 }
 
+const UNSUPPORTED_KIND_REASON: &str = "event kind is not supported by this rule engine";
+
 fn default_action() -> Action {
     Action::Deny
 }
@@ -247,6 +249,7 @@ impl Match {
                 Some(h) => host == h,
                 None => false,
             },
+            _ => false,
         }
     }
 }
@@ -284,6 +287,14 @@ impl RulesetEngine {
 
 impl RuleEngine for RulesetEngine {
     fn evaluate(&self, event: &Event) -> Verdict {
+        // No rule can name a kind this engine does not know, so `default: allow`
+        // would let it through unreviewed.
+        if !matches!(
+            event.kind,
+            EventKind::ToolCall { .. } | EventKind::Egress { .. }
+        ) {
+            return Verdict::Deny(UNSUPPORTED_KIND_REASON.into());
+        }
         for rule in &self.ruleset.rules {
             if rule.matcher.matches(event) {
                 return rule.action.to_verdict(rule.reason.as_deref(), &rule.name);
