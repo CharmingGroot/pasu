@@ -182,6 +182,12 @@ both candidates for its cause.
 | One worker per request, started by a trusted broker | Yes | Confirmed | Confirmed as the worker of one call |
 
 `python3 SPEC/test_evidence.py` checks that the example keeps these properties.
+`pasu-correlation` computes these relations from records in memory. Its
+result names the rule version, the evidence of each relation, the calls it
+ruled out and whatever limits the result: a gap, a run without an end, a
+conflict or a record limit. The same records give the same result in any
+order, with duplicates or in overlapping pages.
+
 The controls that an analysis must pass are built in
 [#166](https://github.com/CharmingGroot/pasu/issues/166). Relations and incidents are
 computed in [#120](https://github.com/CharmingGroot/pasu/issues/120) and shown in

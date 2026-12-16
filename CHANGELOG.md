@@ -71,6 +71,11 @@ All notable changes to pasu are documented here. The format follows
 - **A run identifier inherited from an outer run is always removed** from the
   resource attributes of the command, also when the new identifier cannot be
   written in that format. ([#155](https://github.com/CharmingGroot/pasu/issues/155))
+- **`pasu-correlation`, unpublished.** Computes per-run relations from
+  `pasu-events` records: observed process, file and connection edges, run
+  membership, call references and the candidates for the cause of an action.
+  A cause is confirmed only inside a worker lifetime recorded by a trusted
+  broker. ([#120](https://github.com/CharmingGroot/pasu/issues/120))
 
 ## [0.3.0] - 2026-12-16
 

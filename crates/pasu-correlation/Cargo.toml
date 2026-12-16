@@ -1,0 +1,15 @@
+[package]
+name = "pasu-correlation"
+version.workspace = true
+publish = false
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Per-run relations between pasu-events records, with the evidence for each"
+
+[dependencies]
+pasu-events.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true

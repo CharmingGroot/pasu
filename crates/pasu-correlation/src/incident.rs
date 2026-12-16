@@ -1,0 +1,434 @@
+//! What can be said about the records of one run, and on what evidence.
+//!
+//! Everything here is inferred from records. Each relation names the records
+//! it rests on, the reason for its level and the calls it ruled out.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use pasu_events::{attribute, Attribution, Clock, Event, Kind, Run, TOOL_CALL};
+
+use crate::topology::Graph;
+use crate::{Key, Level, Note, Trust};
+
+/// A tool call. A call identifier is unique within one run at most, so the
+/// run the application claimed is part of the name.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Call {
+    pub run: String,
+    pub id: String,
+}
+
+impl std::fmt::Display for Call {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}/{}", self.run, self.id)
+    }
+}
+
+/// Why a relation has its level.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Reason {
+    /// One observed record, fully inside one launcher lifetime.
+    Contained,
+    /// Inside one lifetime, but the record is partial, the lifetime has no
+    /// end, or the two touch at a boundary.
+    NotFullyBounded,
+    /// Records were lost in an interval that contains this one.
+    Gap(Key),
+    /// No single launcher lifetime matches.
+    NoLifetime,
+    /// Inside the lifetime of a worker a broker recorded. The key is the
+    /// broker's start record.
+    Worker(Key),
+    /// The application claimed these calls for the run. The records do not
+    /// say which of them, if any, acted.
+    ClaimedForRun,
+    /// No call was claimed for the run.
+    NoCall,
+}
+
+/// Whether a host record belongs to the run.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Membership {
+    pub record: Key,
+    pub level: Level,
+    pub reason: Reason,
+}
+
+/// Records that carry the same call identifier. A reference, never a cause.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Reference {
+    pub call: Call,
+    /// Application requests that claim the call for this run.
+    pub requests: Vec<Key>,
+    /// Guard decisions that carry the identifier. Empty when the identifier
+    /// is claimed for more than one run: a decision names no run.
+    pub decisions: Vec<Key>,
+}
+
+/// How far the records support naming a call as the cause of an action.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CauseLevel {
+    /// The run of the action is unknown.
+    Unknown,
+    /// The run is known and no call was claimed for it.
+    None,
+    /// Each listed call may have caused the action. So may none of them.
+    Candidate,
+    /// The acting process was inside the worker of this one call.
+    Confirmed,
+}
+
+/// A call that is not a candidate, and why.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Excluded {
+    pub call: Call,
+    pub why: Exclusion,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Exclusion {
+    /// The application claimed the call for another recorded run.
+    OtherRun,
+    /// The application claimed the call for a run no launcher recorded.
+    UnrecordedRun,
+    /// A broker recorded a worker for the call, and the action was outside it.
+    OutsideWorker,
+}
+
+/// Which call, if any, caused one file open or connection attempt.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Cause {
+    pub action: Key,
+    pub level: CauseLevel,
+    /// Ordered. One call when confirmed.
+    pub calls: Vec<Call>,
+    pub reason: Reason,
+    /// The records the calls come from: requests, or a broker's start record.
+    pub evidence: Vec<Key>,
+    /// Ordered. Calls seen in the input that are not candidates.
+    pub excluded: Vec<Excluded>,
+}
+
+/// The records and relations of one run.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Incident {
+    pub run: String,
+    /// False when the run has no end record, records were lost during it, or
+    /// the input was cut at a limit.
+    pub complete: bool,
+    pub graph: Graph,
+    /// Ordered by record.
+    pub memberships: Vec<Membership>,
+    /// Ordered by call.
+    pub references: Vec<Reference>,
+    /// Ordered by action.
+    pub causes: Vec<Cause>,
+}
+
+fn is_host_record(event: &Event) -> bool {
+    matches!(
+        event.kind,
+        Kind::ProcessStart | Kind::FileAccess | Kind::ConnectAttempt | Kind::Transfer
+    ) && event.scope.is_some()
+}
+
+fn is_action(event: &Event) -> bool {
+    matches!(event.kind, Kind::FileAccess | Kind::ConnectAttempt)
+}
+
+fn call_id(event: &Event) -> Option<&str> {
+    event
+        .cause
+        .as_ref()
+        .filter(|c| c.source == TOOL_CALL)
+        .map(|c| c.id.as_str())
+}
+
+/// Lifetimes that the listed sources recorded, each with its start record.
+fn lifetimes<'a>(
+    records: &[&'a Event],
+    sources: &[&str],
+    notes: &mut Vec<Note>,
+) -> Vec<(Run, &'a Event)> {
+    let from = |event: &Event, kind| event.kind == kind && sources.contains(&event.source.as_str());
+    let mut found = Vec::new();
+    for start in records.iter().filter(|e| from(e, Kind::RunStart)) {
+        let mut ends = records.iter().filter(|e| {
+            from(e, Kind::RunEnd) && e.source == start.source && e.scope == start.scope
+        });
+        let end = ends.next();
+        let lifetime = match (end, ends.next()) {
+            // Two ends for one scope: the lifetime is not known.
+            (_, Some(_)) => None,
+            (end, None) => Run::from_launcher(start, end.copied()).ok(),
+        };
+        match lifetime {
+            Some(run) => found.push((run, *start)),
+            None => notes.push(Note::UnusableLifetime(Key::of(start))),
+        }
+    }
+    found
+}
+
+fn lowered(attribution: Attribution<'_>, gap: Option<&Key>) -> (Level, Reason, Option<String>) {
+    match (attribution, gap) {
+        (Attribution::Unknown, _) => (Level::Unknown, Reason::NoLifetime, None),
+        (Attribution::Confirmed(run) | Attribution::Candidate(run), Some(gap)) => {
+            (Level::Candidate, Reason::Gap(gap.clone()), Some(run.into()))
+        }
+        (Attribution::Confirmed(run), None) => {
+            (Level::Confirmed, Reason::Contained, Some(run.into()))
+        }
+        (Attribution::Candidate(run), None) => {
+            (Level::Candidate, Reason::NotFullyBounded, Some(run.into()))
+        }
+    }
+}
+
+pub(crate) fn build(records: &[&Event], trust: Trust<'_>) -> (Vec<Incident>, Vec<Key>, Vec<Note>) {
+    let mut notes = Vec::new();
+    let mut runs: Vec<Run> = lifetimes(records, trust.launchers, &mut notes)
+        .into_iter()
+        .map(|(run, _)| run)
+        .collect();
+    // An identifier recorded for two lifetimes names neither.
+    let mut seen = BTreeMap::<String, u32>::new();
+    for run in &runs {
+        *seen.entry(run.id.clone()).or_default() += 1;
+    }
+    for (id, _) in seen.iter().filter(|(_, n)| **n > 1) {
+        notes.push(Note::AmbiguousRun(id.clone()));
+    }
+    runs.retain(|run| seen[&run.id] == 1);
+    runs.sort_by(|a, b| a.id.cmp(&b.id));
+
+    // Workers: a broker lifetime that names a recorded run and one call.
+    struct Worker {
+        lifetime: Run,
+        call: Call,
+        start: Key,
+    }
+    let mut workers = Vec::new();
+    for (mut lifetime, start) in lifetimes(records, trust.brokers, &mut notes) {
+        let (Some(id), true) = (call_id(start), runs.iter().any(|r| r.id == lifetime.id)) else {
+            notes.push(Note::UnusableLifetime(Key::of(start)));
+            continue;
+        };
+        let call = Call {
+            run: lifetime.id.clone(),
+            id: id.to_string(),
+        };
+        // `attribute` needs one lifetime per identifier.
+        lifetime.id = Key::of(start).to_string();
+        workers.push(Worker {
+            lifetime,
+            call,
+            start: Key::of(start),
+        });
+    }
+    let worker_lifetimes: Vec<Run> = workers.iter().map(|w| w.lifetime.clone()).collect();
+
+    let gaps: Vec<&Event> = records
+        .iter()
+        .copied()
+        .filter(|e| e.kind == Kind::Gap)
+        .collect();
+    for gap in &gaps {
+        notes.push(Note::Gap(Key::of(gap)));
+    }
+    let gap_over = |event: &Event| {
+        gaps.iter()
+            .find(|gap| {
+                gap.source == event.source
+                    && gap.occurred.clock == Clock::Boot
+                    && event.occurred.clock == Clock::Boot
+                    && gap.occurred.ns <= event.occurred.ns
+                    && event.occurred.ns < gap.occurred.ns + gap.occurred.precision_ns
+            })
+            .map(|gap| Key::of(gap))
+    };
+
+    // Calls, by the run the application claimed.
+    let mut claimed: BTreeMap<Call, Vec<Key>> = BTreeMap::new();
+    for request in records.iter().filter(|e| e.kind == Kind::ToolRequest) {
+        if let (Some(id), Some(run)) = (call_id(request), request.claimed_run.as_ref()) {
+            let call = Call {
+                run: run.clone(),
+                id: id.to_string(),
+            };
+            claimed.entry(call).or_default().push(Key::of(request));
+        }
+    }
+    let recorded = |run: &str| runs.iter().any(|r| r.id == run);
+    for call in claimed.keys().filter(|call| !recorded(&call.run)) {
+        notes.push(Note::UnrecordedRun(call.run.clone()));
+    }
+    let mut runs_of_id: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
+    for call in claimed.keys() {
+        runs_of_id.entry(&call.id).or_default().insert(&call.run);
+    }
+    for (id, _) in runs_of_id.iter().filter(|(_, runs)| runs.len() > 1) {
+        notes.push(Note::AmbiguousCall((*id).to_string()));
+    }
+
+    struct Found<'a> {
+        event: &'a Event,
+        membership: Membership,
+        cause: Option<Cause>,
+    }
+    let mut per_run: BTreeMap<String, Vec<Found<'_>>> = BTreeMap::new();
+    let mut unattributed = Vec::new();
+    for event in records.iter().copied().filter(|e| is_host_record(e)) {
+        let record = Key::of(event);
+        let gap = gap_over(event);
+        let worker = match attribute(event, &worker_lifetimes) {
+            Attribution::Confirmed(id) => workers.iter().find(|w| w.lifetime.id == id),
+            _ => None,
+        };
+        let (level, reason, run, cause) = if let (Some(worker), None) = (worker, &gap) {
+            let cause = Cause {
+                action: record.clone(),
+                level: CauseLevel::Confirmed,
+                calls: vec![worker.call.clone()],
+                reason: Reason::Worker(worker.start.clone()),
+                evidence: vec![worker.start.clone()],
+                excluded: Vec::new(),
+            };
+            (
+                Level::Confirmed,
+                Reason::Worker(worker.start.clone()),
+                Some(worker.call.run.clone()),
+                Some(cause),
+            )
+        } else if let Some(worker) = worker {
+            // Inside a worker, with records lost around it: the worker is a
+            // candidate and so is its run.
+            let gap = gap.clone().expect("a gap lowered this branch");
+            let cause = Cause {
+                action: record.clone(),
+                level: CauseLevel::Candidate,
+                calls: vec![worker.call.clone()],
+                reason: Reason::Gap(gap.clone()),
+                evidence: vec![worker.start.clone()],
+                excluded: Vec::new(),
+            };
+            (
+                Level::Candidate,
+                Reason::Gap(gap),
+                Some(worker.call.run.clone()),
+                Some(cause),
+            )
+        } else {
+            let (level, reason, run) = lowered(attribute(event, &runs), gap.as_ref());
+            (level, reason, run, None)
+        };
+        let Some(run) = run else {
+            unattributed.push(record);
+            continue;
+        };
+        let cause = match cause {
+            // A cause is stated for what a process did, not for its start.
+            _ if !is_action(event) => None,
+            Some(cause) => Some(cause),
+            None => {
+                let calls: Vec<&Call> = claimed.keys().filter(|call| call.run == run).collect();
+                let has_worker = |call: &Call| workers.iter().any(|w| w.call == *call);
+                let candidates: Vec<Call> = calls
+                    .iter()
+                    .filter(|call| !has_worker(call))
+                    .map(|call| (*call).clone())
+                    .collect();
+                let excluded = claimed
+                    .keys()
+                    .filter(|call| !candidates.contains(call))
+                    .map(|call| Excluded {
+                        call: call.clone(),
+                        why: if call.run == run {
+                            Exclusion::OutsideWorker
+                        } else if recorded(&call.run) {
+                            Exclusion::OtherRun
+                        } else {
+                            Exclusion::UnrecordedRun
+                        },
+                    })
+                    .collect();
+                let evidence = candidates
+                    .iter()
+                    .flat_map(|call| claimed[call].iter().cloned())
+                    .collect();
+                Some(Cause {
+                    action: record.clone(),
+                    level: if candidates.is_empty() {
+                        CauseLevel::None
+                    } else {
+                        CauseLevel::Candidate
+                    },
+                    reason: if candidates.is_empty() {
+                        Reason::NoCall
+                    } else {
+                        Reason::ClaimedForRun
+                    },
+                    calls: candidates,
+                    evidence,
+                    excluded,
+                })
+            }
+        };
+        per_run.entry(run).or_default().push(Found {
+            event,
+            membership: Membership {
+                record,
+                level,
+                reason,
+            },
+            cause,
+        });
+    }
+
+    let decisions: Vec<&Event> = records
+        .iter()
+        .copied()
+        .filter(|e| e.kind == Kind::Decision)
+        .collect();
+    let incidents = runs
+        .iter()
+        .map(|run| {
+            let found = per_run.remove(&run.id).unwrap_or_default();
+            let host: Vec<&Event> = found.iter().map(|f| f.event).collect();
+            let open = run.end_ns.is_none();
+            if open {
+                notes.push(Note::OpenRun(run.id.clone()));
+            }
+            let lost = found
+                .iter()
+                .any(|f| matches!(f.membership.reason, Reason::Gap(_)));
+            let references = claimed
+                .iter()
+                .filter(|(call, _)| call.run == run.id)
+                .map(|(call, requests)| Reference {
+                    call: call.clone(),
+                    requests: requests.clone(),
+                    decisions: if runs_of_id[call.id.as_str()].len() == 1 {
+                        decisions
+                            .iter()
+                            .filter(|d| call_id(d) == Some(call.id.as_str()))
+                            .map(|d| Key::of(d))
+                            .collect()
+                    } else {
+                        Vec::new()
+                    },
+                })
+                .collect();
+            Incident {
+                run: run.id.clone(),
+                complete: !open && !lost,
+                graph: Graph::of(&host),
+                memberships: found.iter().map(|f| f.membership.clone()).collect(),
+                references,
+                causes: found.into_iter().filter_map(|f| f.cause).collect(),
+            }
+        })
+        .collect();
+    unattributed.sort();
+    (incidents, unattributed, notes)
+}

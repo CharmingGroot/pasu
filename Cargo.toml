@@ -4,6 +4,7 @@ members = [
     "crates/pasu-journal",
     "crates/pasu-events",
     "crates/pasu-observe",
+    "crates/pasu-correlation",
     "crates/pasu-core",
     "crates/pasu-rules",
     "crates/pasu-ui",

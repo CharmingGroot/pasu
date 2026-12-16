@@ -2,6 +2,7 @@
   "pasu-journal": {"portable": false, "normal": ["pasu-events"]},
   "pasu-events": {"portable": false},
   "pasu-observe": {"portable": false, "normal": ["pasu-events"]},
+  "pasu-correlation": {"portable": false, "normal": ["pasu-events"]},
   "pasu-core": {},
   "pasu-audit": {"normal": ["pasu-core"], "optional": ["pasu-events", "pasu-journal"]},
   "pasu-rules": {"normal": ["pasu-core"]},

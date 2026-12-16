@@ -1469,6 +1469,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "pasu-correlation"
+version = "0.3.0"
+dependencies = [
+ "pasu-events",
+ "serde_json",
+]
+
+[[package]]
 name = "pasu-daemon"
 version = "0.3.0"
 dependencies = [

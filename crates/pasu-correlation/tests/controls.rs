@@ -1,0 +1,261 @@
+//! The attribution controls, scored against this crate.
+//!
+//! The analysis receives the records of `SPEC/controls/inputs`. The answer
+//! keys are read by the scorer only.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::PathBuf;
+
+use pasu_correlation::{analyze, Analysis, CauseLevel, Level, Limits, Note, Trust};
+use pasu_events::Event;
+use serde_json::Value;
+
+include!("../../../SPEC/controls/scorer.rs");
+
+const TRUST: Trust<'static> = Trust {
+    launchers: &["pasu.run"],
+    brokers: &["pasu.broker"],
+};
+
+fn run(records: &[Event]) -> Analysis {
+    analyze(records, TRUST, Limits::default())
+}
+
+/// The findings of an analysis in the form the scorer reads.
+fn findings(records: &[Event]) -> Findings {
+    let mut findings = Findings::new();
+    for incident in run(records).incidents {
+        for cause in incident.causes {
+            let membership = incident
+                .memberships
+                .iter()
+                .find(|m| m.record == cause.action)
+                .expect("every action has a membership");
+            let run_level = match membership.level {
+                Level::Confirmed => "confirmed",
+                Level::Candidate => "candidate",
+                Level::Unknown => "unknown",
+            };
+            let cause_level = match cause.level {
+                CauseLevel::Confirmed => "confirmed",
+                CauseLevel::Candidate => "candidate",
+                CauseLevel::Unknown => "unknown",
+                CauseLevel::None => "none",
+            };
+            let calls = cause.calls.iter().map(ToString::to_string).collect();
+            findings.insert(
+                cause.action.to_string(),
+                Finding {
+                    run: (run_level.into(), Some(incident.run.clone())),
+                    cause: (cause_level.into(), calls),
+                },
+            );
+        }
+    }
+    findings
+}
+
+#[test]
+fn runs_are_confirmed_and_no_call_is_misattributed() {
+    for control in controls() {
+        assert_eq!(
+            findings(&control.records),
+            expected(&control.answers),
+            "{}",
+            control.name
+        );
+    }
+    assert_eq!(
+        total(findings),
+        Score {
+            run_true_positives: 11,
+            run_misattributions: 0,
+            call_misattributions: 0,
+            missed_candidates: 0,
+            unexpected: 0,
+        }
+    );
+}
+
+#[test]
+fn the_result_does_not_depend_on_order_duplicates_or_paging() {
+    for control in controls() {
+        let whole = run(&control.records);
+        let mut reversed = control.records.clone();
+        reversed.reverse();
+        assert_eq!(run(&reversed), whole, "{} reversed", control.name);
+
+        let mut doubled = control.records.clone();
+        doubled.extend(control.records.iter().cloned());
+        assert_eq!(run(&doubled), whole, "{} duplicated", control.name);
+
+        // Pages that overlap, delivered back to front.
+        let mut paged = Vec::new();
+        for page in control.records.chunks(3).rev() {
+            paged.extend(page.iter().cloned());
+            paged.extend(page.iter().take(1).cloned());
+        }
+        assert_eq!(run(&paged), whole, "{} paged", control.name);
+    }
+}
+
+#[test]
+fn every_relation_names_its_evidence_and_the_rules() {
+    for control in controls() {
+        let analysis = run(&control.records);
+        assert_eq!(analysis.rules, pasu_correlation::RULES);
+        let known: BTreeSet<String> = control
+            .records
+            .iter()
+            .map(|e| format!("{}/{}", e.source, e.id))
+            .collect();
+        for incident in &analysis.incidents {
+            for cause in &incident.causes {
+                assert!(known.contains(&cause.action.to_string()));
+                assert_eq!(cause.calls.is_empty(), cause.evidence.is_empty());
+                for record in &cause.evidence {
+                    assert!(known.contains(&record.to_string()), "{}", control.name);
+                }
+                // A call is a candidate or it is excluded, never both.
+                for excluded in &cause.excluded {
+                    assert!(!cause.calls.contains(&excluded.call), "{}", control.name);
+                }
+            }
+            for reference in &incident.references {
+                assert!(!reference.requests.is_empty());
+            }
+        }
+    }
+}
+
+fn control(name: &str) -> Control {
+    controls()
+        .into_iter()
+        .find(|c| c.name == format!("{name}.json"))
+        .expect(name)
+}
+
+#[test]
+fn a_call_identifier_in_two_runs_attaches_decisions_to_neither() {
+    let analysis = run(&control("call-identifier-reused-across-runs").records);
+    assert!(analysis
+        .notes
+        .contains(&Note::AmbiguousCall("call_x".into())));
+    for incident in &analysis.incidents {
+        assert!(incident.references.iter().all(|r| r.decisions.is_empty()));
+        // Each run keeps its own call and rules out the other run's.
+        let cause = &incident.causes[0];
+        assert_eq!(cause.calls.len(), 1);
+        assert_eq!(cause.calls[0].run, incident.run);
+        assert_eq!(cause.excluded.len(), 1);
+    }
+}
+
+#[test]
+fn an_approval_with_no_action_produces_a_reference_and_no_cause() {
+    let analysis = run(&control("approved-and-not-executed").records);
+    let incident = &analysis.incidents[0];
+    assert!(incident.causes.is_empty());
+    assert_eq!(incident.references.len(), 1);
+    assert_eq!(incident.references[0].decisions.len(), 1);
+    assert!(analysis.complete());
+}
+
+#[test]
+fn what_limits_a_result_is_reported() {
+    let gap = run(&control("gap-over-the-action").records);
+    assert!(!gap.complete() && !gap.incidents[0].complete);
+    let open = run(&control("run-without-an-end-record").records);
+    assert_eq!(open.notes, [Note::OpenRun("run-1".into())]);
+    let forged = run(&control("forged-application-run").records);
+    assert!(forged.notes.contains(&Note::UnrecordedRun("run-9".into())));
+
+    // Past the limit, the result says so and no incident is complete.
+    let records = control("positive-two-runs-one-destination").records;
+    let cut = analyze(&records, TRUST, Limits { records: 5 });
+    assert!(cut.notes.contains(&Note::Truncated {
+        read: 5,
+        left_out: records.len() - 5
+    }));
+    assert!(!cut.complete());
+    assert!(cut.incidents.iter().all(|incident| !incident.complete));
+}
+
+#[test]
+fn two_records_under_one_identity_are_both_set_aside() {
+    let mut records = control("positive-two-runs-one-destination").records;
+    let mut forged = records.last().unwrap().clone();
+    forged.evidence = "another".into();
+    let key = pasu_correlation::Key::of(&forged);
+    records.push(forged);
+    let analysis = run(&records);
+    assert_eq!(analysis.notes, [Note::Conflict(key.clone())]);
+    let actions: Vec<_> = analysis
+        .incidents
+        .iter()
+        .flat_map(|incident| &incident.causes)
+        .map(|cause| &cause.action)
+        .collect();
+    assert!(!actions.contains(&&key));
+}
+
+#[test]
+fn an_untrusted_source_defines_no_lifetime() {
+    let records = control("positive-dedicated-workers").records;
+    // Without a trusted broker the worker records are an application's
+    // claim: nothing is confirmed for a call.
+    let analysis = analyze(
+        &records,
+        Trust {
+            launchers: &["pasu.run"],
+            brokers: &[],
+        },
+        Limits::default(),
+    );
+    let confirmed = analysis
+        .incidents
+        .iter()
+        .flat_map(|incident| &incident.causes)
+        .filter(|cause| cause.level == CauseLevel::Confirmed)
+        .count();
+    assert_eq!(confirmed, 0);
+    // And with no trusted launcher there is no run at all.
+    let nothing = analyze(&records, Trust::default(), Limits::default());
+    assert!(nothing.incidents.is_empty());
+    assert_eq!(nothing.unattributed.len(), 4);
+}
+
+#[test]
+fn a_reused_pid_gives_each_run_its_own_process_and_edge() {
+    use pasu_correlation::Edge;
+    let analysis = run(&control("process-identifier-reused").records);
+    let graphs: Vec<_> = analysis.incidents.iter().map(|i| &i.graph).collect();
+    assert_eq!(graphs.len(), 2);
+    for graph in &graphs {
+        assert_eq!(graph.processes.len(), 1);
+        assert_eq!(graph.processes[0].pid, 700);
+        assert!(matches!(
+            graph.edges.as_slice(),
+            [Edge::Connected { process, .. }] if *process == graph.processes[0]
+        ));
+    }
+    assert_ne!(graphs[0].processes[0], graphs[1].processes[0]);
+}
+
+#[test]
+fn a_run_identifier_recorded_twice_names_no_run() {
+    let mut records = control("positive-two-runs-one-destination").records;
+    for record in &mut records {
+        if record.source == "pasu.run" {
+            record.claimed_run = Some("same".into());
+        }
+    }
+    let analysis = run(&records);
+    assert!(analysis.notes.contains(&Note::AmbiguousRun("same".into())));
+    assert!(analysis.incidents.is_empty());
+    assert_eq!(
+        analysis.unattributed.len(),
+        4,
+        "host records stay unattributed"
+    );
+}
