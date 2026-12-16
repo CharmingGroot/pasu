@@ -218,6 +218,25 @@ jobs:
           packaging/check-crate.sh pasu-proxy
           packaging/check-crate.sh pasu-proxy --no-default-features --lib
 
+  # Which jobs a pull request would need if only the affected ones ran. It
+  # reports and decides nothing: every job above and below still runs.
+  affected:
+    name: affected crates (report only)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - run: python3 -B SPEC/test_affected.py -v
+      - name: Planned selection
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          python3 -B SPEC/affected.py --metadata --event "$EVENT" --base "$BASE" --head "${HEAD:-HEAD}" \
+            | tee -a "$GITHUB_STEP_SUMMARY"
+
   supply-chain:
     name: cargo-deny (advisories · licenses · sources)
     runs-on: ubuntu-latest

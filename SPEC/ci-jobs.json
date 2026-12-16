@@ -1,0 +1,129 @@
+{
+  "always": ["supply-chain"],
+  "partial": {
+    "check": "formatting and the SPEC checks run on every pull request"
+  },
+  "docs": [
+    "AGENTS.md",
+    "CHANGELOG.md",
+    "CLAUDE.md",
+    "CODE_OF_CONDUCT.md",
+    "CONTRIBUTING.md",
+    "LICENSE",
+    "README.en.md",
+    "README.md",
+    "SECURITY.md",
+    "docs/**"
+  ],
+  "shared": [
+    ".cargo/**",
+    ".github/**",
+    "Cargo.lock",
+    "Cargo.toml",
+    "SPEC/*.py",
+    "SPEC/ci-jobs.json",
+    "SPEC/dependencies.json",
+    "crates/*/Cargo.toml",
+    "crates/*/build.rs",
+    "deny.toml",
+    "packaging/**",
+    "rust-toolchain",
+    "rust-toolchain.toml"
+  ],
+  "conservative": ["pasu-core"],
+  "jobs": {
+    "check": {
+      "crates": [
+        "pasu-analyze",
+        "pasu-audit",
+        "pasu-core",
+        "pasu-correlation",
+        "pasu-events",
+        "pasu-inspect-pii-kr",
+        "pasu-inspect-presidio",
+        "pasu-journal",
+        "pasu-observe",
+        "pasu-pii-kr",
+        "pasu-proxy",
+        "pasu-rules",
+        "pasu-ui"
+      ],
+      "features": "defaults; pasu-audit journal, otel; pasu-proxy journal, no defaults, pii-kr only, presidio only",
+      "inputs": ["SPEC/**"],
+      "produces": "none"
+    },
+    "ebpf": {
+      "crates": ["pasu-cli", "pasu-daemon", "pasu-egress"],
+      "features": "defaults; pasu-cli journal, pasu-daemon journal",
+      "inputs": [],
+      "produces": "none"
+    },
+    "ebpf-e2e": {
+      "crates": ["pasu-cli", "pasu-egress"],
+      "features": "defaults",
+      "inputs": [],
+      "produces": "none"
+    },
+    "envoy-e2e": {
+      "crates": ["pasu-proxy"],
+      "features": "defaults",
+      "inputs": ["deploy/rules.yaml", "tests/e2e/envoy/**"],
+      "produces": "none"
+    },
+    "msrv": {
+      "crates": [
+        "pasu-audit",
+        "pasu-core",
+        "pasu-events",
+        "pasu-inspect-pii-kr",
+        "pasu-inspect-presidio",
+        "pasu-journal",
+        "pasu-pii-kr",
+        "pasu-proxy",
+        "pasu-rules",
+        "pasu-ui"
+      ],
+      "features": "defaults",
+      "inputs": [],
+      "produces": "none"
+    },
+    "package:plain": {
+      "crates": [
+        "pasu-core",
+        "pasu-events",
+        "pasu-inspect-pii-kr",
+        "pasu-inspect-presidio",
+        "pasu-journal",
+        "pasu-rules",
+        "pasu-ui"
+      ],
+      "features": "defaults",
+      "inputs": [],
+      "produces": "none"
+    },
+    "package:pii-kr": {
+      "crates": ["pasu-pii-kr"],
+      "features": "defaults; none; ko; yaml",
+      "inputs": [],
+      "produces": "none"
+    },
+    "package:audit": {
+      "crates": ["pasu-audit"],
+      "features": "defaults; otel; journal",
+      "inputs": [],
+      "produces": "none"
+    },
+    "package:proxy": {
+      "crates": ["pasu-proxy"],
+      "features": "defaults; library without defaults",
+      "inputs": [],
+      "produces": "none"
+    },
+    "supply-chain": {
+      "crates": [],
+      "features": "none",
+      "inputs": [],
+      "produces": "none"
+    }
+  }
+}
