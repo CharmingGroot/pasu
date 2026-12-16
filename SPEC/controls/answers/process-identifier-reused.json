@@ -1,0 +1,37 @@
+{
+  "actions": {
+    "pasu.ebpf/boot-1:connect:3000:700": {
+      "run": {
+        "level": "confirmed",
+        "run": "run-1"
+      },
+      "cause": {
+        "level": "candidate",
+        "calls": [
+          "run-1/call_a"
+        ]
+      }
+    },
+    "pasu.ebpf/boot-1:connect:7000:700": {
+      "run": {
+        "level": "confirmed",
+        "run": "run-2"
+      },
+      "cause": {
+        "level": "candidate",
+        "calls": [
+          "run-2/call_b"
+        ]
+      }
+    }
+  },
+  "answer_keys": [
+    {
+      "name": "each process served its own run",
+      "performed_for": {
+        "pasu.ebpf/boot-1:connect:3000:700": "run-1/call_a",
+        "pasu.ebpf/boot-1:connect:7000:700": "run-2/call_b"
+      }
+    }
+  ]
+}

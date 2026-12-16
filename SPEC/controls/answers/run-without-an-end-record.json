@@ -1,0 +1,24 @@
+{
+  "actions": {
+    "pasu.ebpf/boot-1:connect:3500:700": {
+      "run": {
+        "level": "candidate",
+        "run": "run-1"
+      },
+      "cause": {
+        "level": "candidate",
+        "calls": [
+          "run-1/call_a"
+        ]
+      }
+    }
+  },
+  "answer_keys": [
+    {
+      "name": "the call connected",
+      "performed_for": {
+        "pasu.ebpf/boot-1:connect:3500:700": "run-1/call_a"
+      }
+    }
+  ]
+}

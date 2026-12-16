@@ -1,0 +1,147 @@
+{
+  "description": "The launcher recorded no end, because a process outlived the command.",
+  "records": [
+    {
+      "version": 2,
+      "source": "pasu.run",
+      "id": "boot-1:4101:1000:start",
+      "evidence": "pasu.run:boot-1:4101:1000:start",
+      "occurred": {
+        "clock": "boot",
+        "ns": 1000,
+        "precision_ns": 1
+      },
+      "collected": {
+        "clock": "unix",
+        "ns": 1800000060000000000,
+        "precision_ns": 1000
+      },
+      "quality": "observed",
+      "kind": "run_start",
+      "scope": {
+        "host": "host-1",
+        "boot": "boot-1",
+        "cgroup": 4101,
+        "generation": 1000
+      },
+      "claimed_run": "run-1"
+    },
+    {
+      "version": 2,
+      "source": "pasu.ebpf",
+      "id": "boot-1:exec:1200:700",
+      "evidence": "pasu.ebpf:boot-1:exec:1200:700",
+      "occurred": {
+        "clock": "boot",
+        "ns": 1200,
+        "precision_ns": 1
+      },
+      "collected": {
+        "clock": "unix",
+        "ns": 1800000060000000000,
+        "precision_ns": 1000
+      },
+      "quality": "observed",
+      "kind": "process_start",
+      "scope": {
+        "host": "host-1",
+        "boot": "boot-1",
+        "cgroup": 4101,
+        "generation": 1000
+      },
+      "process": {
+        "pid": 700,
+        "start_ns": 1200
+      },
+      "target": {
+        "path": "/usr/bin/tool-server"
+      }
+    },
+    {
+      "version": 2,
+      "source": "app.otlp",
+      "id": "trace-run-1:call_a",
+      "evidence": "app.otlp:trace-run-1:call_a",
+      "occurred": {
+        "clock": "unix",
+        "ns": 1800000002000000000,
+        "precision_ns": 3000000000
+      },
+      "collected": {
+        "clock": "unix",
+        "ns": 1800000060000000000,
+        "precision_ns": 1000
+      },
+      "quality": "observed",
+      "kind": "tool_request",
+      "claimed_run": "run-1",
+      "target": {
+        "tool": "read_file"
+      },
+      "cause": {
+        "source": "gen_ai.tool.call",
+        "id": "call_a"
+      }
+    },
+    {
+      "version": 2,
+      "source": "pasu-proxy",
+      "id": "1-0",
+      "evidence": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+      "occurred": {
+        "clock": "unix",
+        "ns": 1800000002000000100,
+        "precision_ns": 1000
+      },
+      "collected": {
+        "clock": "unix",
+        "ns": 1800000060000000000,
+        "precision_ns": 1000
+      },
+      "quality": "observed",
+      "kind": "decision",
+      "verdict": "allow",
+      "target": {
+        "tool": "read_file"
+      },
+      "cause": {
+        "source": "gen_ai.tool.call",
+        "id": "call_a"
+      }
+    },
+    {
+      "version": 2,
+      "source": "pasu.ebpf",
+      "id": "boot-1:connect:3500:700",
+      "evidence": "pasu.ebpf:boot-1:connect:3500:700",
+      "occurred": {
+        "clock": "boot",
+        "ns": 3500,
+        "precision_ns": 1
+      },
+      "collected": {
+        "clock": "unix",
+        "ns": 1800000060000000000,
+        "precision_ns": 1000
+      },
+      "quality": "observed",
+      "kind": "connect_attempt",
+      "scope": {
+        "host": "host-1",
+        "boot": "boot-1",
+        "cgroup": 4101,
+        "generation": 1000
+      },
+      "process": {
+        "pid": 700,
+        "start_ns": 1200
+      },
+      "target": {
+        "endpoint": {
+          "host": "203.0.113.9",
+          "port": 443
+        }
+      }
+    }
+  ]
+}
