@@ -11,7 +11,3 @@ description = "Turn host records into pasu-events observations bound to one sand
 [dependencies]
 pasu-events.workspace = true
 serde_json.workspace = true
-
-[dev-dependencies]
-pasu-journal.workspace = true
-tempfile = "3"

@@ -1564,9 +1564,7 @@ name = "pasu-observe"
 version = "0.3.0"
 dependencies = [
  "pasu-events",
- "pasu-journal",
  "serde_json",
- "tempfile",
 ]
 
 [[package]]
