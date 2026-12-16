@@ -193,6 +193,13 @@ that stamps each decision with the time and submits it to a worker. Build
   side by side and the hash chain covers each as it was stored.
 - One database takes one writer. Give each guard process its own file.
 
+Run `cargo test --locked --manifest-path SPEC/approval-compat/Cargo.toml` to
+check the approval path end to end: a guard, the approval console, a journal
+behind a tee and the replay that reads it back. It also compiles an approver
+and a sink written before approvals had a request key, and compares what they
+decide and write now with what they did. Like the check below it is a
+test-only application outside every package's dependency graph.
+
 Run `cargo test --locked --manifest-path SPEC/guard-replay/Cargo.toml` to
 check real guard decisions with a full and disconnected test handoff. This
 test-only application keeps the two contract packages independent.
