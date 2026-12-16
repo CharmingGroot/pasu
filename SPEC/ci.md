@@ -30,17 +30,22 @@ Change the workflow and the table together.
 
    | Condition | Examples |
    | --- | --- |
-   | A shared file changed | Root manifest and lock file, a crate manifest or build script, `.github/`, `SPEC/*.py`, `SPEC/dependencies.json`, `SPEC/ci-jobs.json`, `packaging/`, `deny.toml`, toolchain files |
+   | A shared file changed | Root manifest and lock file, a crate manifest or build script, `.github/`, `SPEC/*.py`, `SPEC/dependencies.json`, `SPEC/ci-jobs.json`, `packaging/`, `deny.toml`, toolchain files, the root `LICENSE` every package ships, `deploy/rules.yaml` that the proxy's tests and package read through a link, and the fixtures under `SPEC/controls/`, `SPEC/examples/`, `SPEC/experiments/` and `SPEC/vectors/` |
    | A path nothing accounts for | Anything outside the crates, the job inputs and the listed documents |
    | The workspace changed shape | A member added or removed, a crate directory the graph does not list |
-   | An input could not be read | No common ancestor, a failed diff, an unreadable graph |
+   | An input could not be read | No common ancestor, a failed diff, a diff whose last field is cut short, an unreadable graph |
    | The graph differs from the manifests | Any difference `check_dependencies.py` reports |
-   | The table is incomplete | A member no job reaches, a job naming a stranger |
+   | The table is incomplete | A member no job reaches, a job naming a stranger, a job the workflow has and the table lacks or the other way round, a workflow that cannot be read |
    | A crate listed under `conservative` changed | `pasu-core` |
    | The event is not a pull request | Pushes to `main` and `release/**` |
 
 6. The listed documents select nothing because no job reads them. A document
-   a test reads or a package ships is not listed.
+   a test reads or a package ships is not listed: the root `LICENSE` is
+   compared with every package's copy, so it is a shared file.
+7. A selection is applied only after `test_affected.py` passed in the same
+   run. That check compares the table with the workflow; the selection
+   function repeats the comparison of the job names and runs everything when
+   they differ.
 
 ## Jobs
 
@@ -49,7 +54,7 @@ Change the workflow and the table together.
 | `check` | The default members, and `pasu-events`, `pasu-journal`, `pasu-observe`, `pasu-correlation`, `pasu-analyze`, `pasu-integrity` | `SPEC/**` |
 | `ebpf` | `pasu-egress`, `pasu-daemon`, `pasu-cli` | |
 | `ebpf-e2e` | `pasu-egress`, `pasu-cli` | |
-| `envoy-e2e` | `pasu-proxy` | `tests/e2e/envoy/**`, `deploy/rules.yaml` |
+| `envoy-e2e` | `pasu-proxy` | `tests/e2e/envoy/**` |
 | `msrv` | The default members, `pasu-events`, `pasu-journal`, `pasu-integrity` | |
 | `package` | One group each: `plain`, `pii-kr`, `audit`, `proxy` | |
 | `supply-chain` | None. Always runs | |

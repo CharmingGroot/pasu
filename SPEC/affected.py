@@ -10,6 +10,7 @@ from dataclasses import dataclass, field
 import fnmatch
 import json
 from pathlib import Path
+import re
 import subprocess
 import sys
 
@@ -17,6 +18,10 @@ SPEC = Path(__file__).resolve().parent
 ROOT = SPEC.parent
 EDGES = ("normal", "optional", "build", "dev")
 PULL_REQUEST = "pull_request"
+"""The job that prints the selection. It is in the workflow and not in the
+table, which plans the others."""
+REPORT_JOB = "affected"
+WORKFLOW = ROOT / ".github" / "workflows" / "ci.yml"
 
 
 @dataclass
@@ -112,7 +117,30 @@ def table_problems(table, graph):
 UNSET = object()
 
 
-def select(paths, base, head, table, event=PULL_REQUEST, graph_errors=(), tip=UNSET):
+def workflow_jobs(text):
+    """The jobs a workflow file defines, with one name per matrix group in
+    the form the job table uses, or None when the text is not understood."""
+    parts = text.split("\njobs:\n", 1)
+    if len(parts) != 2:
+        return None
+    found = set()
+    for block in re.split(r"\n(?=  [A-Za-z][\w-]*:\n)", "\n" + parts[1]):
+        head = re.match(r"\n?  ([A-Za-z][\w-]*):\n", block)
+        if not head:
+            continue
+        groups = re.search(r"\n      matrix:\n        group: \[([^\]\n]+)\]", block)
+        if "matrix:" in block and not groups:
+            return None
+        if groups:
+            found.update(f"{head.group(1)}:{g.strip()}" for g in groups.group(1).split(","))
+        else:
+            found.add(head.group(1))
+    return found or None
+
+
+def select(
+    paths, base, head, table, event=PULL_REQUEST, graph_errors=(), tip=UNSET, workflow=UNSET
+):
     """Decide the jobs for one change.
 
     `paths` holds every path the change touches, with both the old and the
@@ -122,6 +150,10 @@ def select(paths, base, head, table, event=PULL_REQUEST, graph_errors=(), tip=UN
     `tip` is the graph at the tip of the target branch, which the change is
     combined with when it is tested and merged. Left out, it is taken to be
     `base`.
+    `workflow` is the set of jobs the workflow file defines, as
+    `workflow_jobs` returns it. A table that does not list exactly those
+    jobs cannot say which of them to leave out. Left out, the table is taken
+    to match.
     """
     if tip is UNSET:
         tip = base
@@ -139,6 +171,14 @@ def select(paths, base, head, table, event=PULL_REQUEST, graph_errors=(), tip=UN
     reasons.extend(f"graph differs from the manifests: {error}" for error in graph_errors)
     if head is not None:
         reasons.extend(f"job table: {problem}" for problem in table_problems(table, head))
+    if workflow is not UNSET:
+        # The reporting job itself is not one the table plans.
+        listed = set(jobs) | {REPORT_JOB}
+        if workflow is None:
+            reasons.append("job table: the workflow could not be read")
+        elif workflow != listed:
+            differ = ", ".join(sorted(workflow ^ listed))
+            reasons.append(f"job table: it and the workflow differ in {differ}")
 
     changed, inputs = set(), {}
     for path in sorted(set(paths or ())):
@@ -191,9 +231,14 @@ def select(paths, base, head, table, event=PULL_REQUEST, graph_errors=(), tip=UN
 def parse_name_status(raw):
     """Paths from `git diff -z --name-status -M`, or None when the output is
     not in that form. A move or a copy yields both of its paths."""
+    if raw == "":
+        return []
+    # Every field ends with a NUL. Output that does not was cut short, and
+    # what the missing part named is not known.
+    if not raw.endswith("\0"):
+        return None
     fields = raw.split("\0")
-    if fields and fields[-1] == "":
-        fields.pop()
+    fields.pop()
     paths, index = [], 0
     while index < len(fields):
         status = fields[index]
@@ -283,8 +328,19 @@ def main(argv):
             errors = check_dependencies.check(check_dependencies.metadata())
         except (OSError, subprocess.CalledProcessError, json.JSONDecodeError) as error:
             errors = [f"cargo metadata failed: {error}"]
+    try:
+        workflow = workflow_jobs(WORKFLOW.read_text(encoding="utf-8"))
+    except OSError:
+        workflow = None
     selection = select(
-        paths, base, head, table, event=args.event, graph_errors=errors, tip=tip
+        paths,
+        base,
+        head,
+        table,
+        event=args.event,
+        graph_errors=errors,
+        tip=tip,
+        workflow=workflow,
     )
     if args.json:
         print(json.dumps(selection.__dict__, indent=2, sort_keys=True))
