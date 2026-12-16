@@ -1,5 +1,7 @@
-name: Publish pasu-events
+name: Publish crates
 
+# One stable tag publishes every package in SPEC/registry.py at that version.
+# The first version of a new package is published by hand: SPEC/publishing.md.
 on:
   push:
     tags: ["v*.*.*"]
@@ -8,26 +10,31 @@ permissions:
   contents: read
 
 concurrency:
-  group: pasu-events-publish
+  group: crates-io-publish
   cancel-in-progress: false
 
 jobs:
   verify:
-    if: github.repository == 'CharmingGroot/pasu' && vars.PASU_EVENTS_TRUSTED == 'true'
+    if: github.repository == 'CharmingGroot/pasu' && vars.CRATES_IO_TRUSTED == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           fetch-depth: 0
-      - name: Require a main commit and matching stable version
+      # Publishing packages that depend on each other needs cargo 1.90 or later.
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - name: Require a main commit and matching stable versions
         run: |
           git merge-base --is-ancestor "$GITHUB_SHA" refs/remotes/origin/main
-          python3 -B SPEC/registry.py
-      - name: Verify package
+          python3 -B SPEC/registry.py check
+      - name: Verify packages
         run: |
+          cargo test --locked
           cargo test --locked -p pasu-events --all-targets
-          cargo package --locked -p pasu-events
+          selected=$(python3 -B SPEC/registry.py check)
+          read -ra packages <<<"$selected"
+          cargo package --locked "${packages[@]}"
 
   publish:
     needs: verify
@@ -40,8 +47,20 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      # Rerunning this job after a failure publishes only what is still missing.
+      - name: Find packages without this version
+        id: pending
+        run: |
+          packages=$(python3 -B SPEC/registry.py pending)
+          echo "packages=$packages" | tee -a "$GITHUB_OUTPUT"
       - uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
+        if: steps.pending.outputs.packages != ''
         id: auth
-      - run: cargo publish --locked --registry crates-io -p pasu-events
+      - if: steps.pending.outputs.packages != ''
         env:
           CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
+          PACKAGES: ${{ steps.pending.outputs.packages }}
+        run: |
+          read -ra packages <<<"$PACKAGES"
+          cargo publish --locked --registry crates-io "${packages[@]}"
