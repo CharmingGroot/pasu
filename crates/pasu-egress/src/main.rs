@@ -93,6 +93,7 @@ impl From<Config> for GuardConfig {
             // 받을 수 있도록 stderr JSONL 로 낸다.
             audit: Some(std::sync::Arc::new(JsonlSink::new(std::io::stderr()))),
             observe: None,
+            watch_paths: Vec::new(),
         }
     }
 }

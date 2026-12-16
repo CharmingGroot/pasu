@@ -136,6 +136,7 @@ fn load(opt: Opt) -> anyhow::Result<GuardConfig> {
         admin_socket: opt.admin_socket,
         audit: Some(std::sync::Arc::new(JsonlSink::new(std::io::stderr()))),
         observe: None,
+        watch_paths: Vec::new(),
     })
 }
 

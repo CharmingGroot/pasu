@@ -52,6 +52,11 @@ struct RunArgs {
     /// JSON lines. Keep it where the guarded command cannot write.
     #[clap(long, value_name = "PATH")]
     events: Option<PathBuf>,
+    /// Report opens of paths that begin with this absolute prefix to --events.
+    /// Repeatable, up to 8 prefixes of at most 60 bytes. The path is compared
+    /// as the command wrote it: relative paths and links are not resolved.
+    #[clap(long, value_name = "PREFIX", requires = "events")]
+    watch_path: Vec<String>,
     /// The run identifier for --events. A random one is generated if omitted.
     #[clap(long, requires = "events")]
     run_id: Option<String>,
@@ -105,6 +110,7 @@ fn lower(args: &RunArgs, cgroup_path: PathBuf) -> anyhow::Result<GuardConfig> {
         // 커널이 막은 것을 stderr JSONL 로 남긴다(프록시와 같은 형식).
         audit: Some(std::sync::Arc::new(JsonlSink::new(std::io::stderr()))),
         observe: None,
+        watch_paths: Vec::new(),
     })
 }
 
@@ -243,6 +249,7 @@ async fn run(args: RunArgs) -> anyhow::Result<i32> {
                 &mut cfg,
             )?;
         }
+        cfg.watch_paths = args.watch_path.clone();
         cfg.observe = log
             .clone()
             .map(|log| std::sync::Arc::new(log) as std::sync::Arc<dyn Observations>);
@@ -346,6 +353,7 @@ mod tests {
             refresh_secs: 30,
             admin_socket: None,
             events: None,
+            watch_path: Vec::new(),
             run_id: None,
             #[cfg(feature = "journal")]
             journal: None,

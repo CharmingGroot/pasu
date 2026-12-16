@@ -33,7 +33,7 @@ cargo run --locked -p pasu-ui --example ui_demo
 | Linux cgroup의 송신 제한 | `pasu run`, `pasu-daemon` | 0.3.0 |
 | 프롬프트의 개인정보 검사와 마스킹 | 프록시의 검사기 | 0.3.0 |
 | 시각을 포함한 판정 기록의 저장과 재생 | `pasu-proxy --journal` | 개발 중 |
-| 실행별 프로그램 실행과 연결 시도 기록 | `pasu run --events` | 개발 중 |
+| 실행별 프로그램 실행, 연결 시도와 지정 경로의 파일 열기 기록 | `pasu run --events` | 개발 중 |
 | 요청과 행위의 연결, 위험 점수 | | [계획](https://github.com/CharmingGroot/pasu/milestones) |
 | OpenTelemetry GenAI 규약에 따른 수신과 송신 | | [계획](https://github.com/CharmingGroot/pasu/issues/155) |
 
@@ -99,10 +99,11 @@ IP 주소는 직접 등록하고 정확한 도메인 이름은 주기적으로 �
 
 ## 실행 기록
 
-`--events`를 지정하면 실행의 시작과 종료, 그 사이에 cgroup 안에서 실행한 프로그램과 연결 시도를 JSON 행으로 기록합니다. 기록 파일은 가드된 명령이 쓸 수 없는 위치에 두세요.
+`--events`를 지정하면 실행의 시작과 종료, 그 사이에 cgroup 안에서 실행한 프로그램과 연결 시도를 JSON 행으로 기록합니다. `--watch-path`로 지정한 경로 아래의 파일 열기도 함께 기록합니다. 기록 파일은 가드된 명령이 쓸 수 없는 위치에 두세요.
 
 ```sh
-sudo pasu run --policy deploy/rules.yaml --events /var/log/pasu/run.jsonl -- ./agent
+sudo pasu run --policy deploy/rules.yaml --events /var/log/pasu/run.jsonl \
+  --watch-path /etc/ --watch-path /home/agent/.ssh/ -- ./agent
 ```
 
 ```json
@@ -112,7 +113,7 @@ sudo pasu run --policy deploy/rules.yaml --events /var/log/pasu/run.jsonl -- ./a
 {"kind":"run_end","claimed_run":"…"}
 ```
 
-예시는 일부 필드만 표시했습니다. 두 실행을 동시에 수행해도 각 기록은 자신의 cgroup과 수명 구간에만 연결됩니다. 구간 밖의 기록은 실행에 연결하지 않고 확인 불가로 표시합니다. 저장하지 못한 기록의 건수는 공백 기록에 포함합니다. 프로세스가 종료하지 않은 실행에는 종료 기록을 생략합니다.
+예시는 일부 필드만 표시했습니다. 두 실행을 동시에 수행해도 각 기록은 자신의 cgroup과 수명 구간에만 연결됩니다. 구간 밖의 기록은 실행에 연결하지 않고 확인 불가로 표시합니다. 저장하지 못한 기록의 건수는 공백 기록에 포함합니다. 프로세스가 종료하지 않은 실행에는 종료 기록을 생략합니다. 파일 열기는 명령이 전달한 경로 문자열로 비교하므로 상대 경로와 링크를 거친 접근은 기록되지 않을 수 있습니다.
 
 ## 요청 검사와 마스킹
 

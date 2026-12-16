@@ -17,7 +17,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::Context as _;
-use pasu_egress::guard::{OBS_CONNECT, OBS_EXEC, ObsEvent, Observations};
+use pasu_egress::guard::{OBS_CONNECT, OBS_EXEC, OBS_OPEN, ObsEvent, Observations};
 use pasu_events::{Clock, Event, Process, Target, Time};
 use pasu_observe::{Action, Host, Lifetimes, Observer, Raw};
 
@@ -89,15 +89,14 @@ impl Observations for SharedLog {
 /// The host record for one kernel record, or None for a kind this version
 /// does not know.
 fn raw(event: &ObsEvent, sequence: u64) -> Option<Raw> {
+    let path = || {
+        let len = (event.path_len as usize).min(event.path.len());
+        let path = String::from_utf8_lossy(&event.path[..len]).into_owned();
+        (!path.is_empty()).then_some(Target::Path(path))
+    };
     let (action, target) = match event.kind {
-        OBS_EXEC => {
-            let len = (event.path_len as usize).min(event.path.len());
-            let path = String::from_utf8_lossy(&event.path[..len]).into_owned();
-            (
-                Action::Exec,
-                (!path.is_empty()).then_some(Target::Path(path)),
-            )
-        }
+        OBS_EXEC => (Action::Exec, path()),
+        OBS_OPEN => (Action::FileAccess, path()),
         OBS_CONNECT => {
             let host = match event.family {
                 4 => Ipv4Addr::new(event.addr[0], event.addr[1], event.addr[2], event.addr[3])
@@ -125,7 +124,9 @@ fn raw(event: &ObsEvent, sequence: u64) -> Option<Raw> {
         }),
         target,
         at_ns: event.at_ns,
-        complete: true,
+        // An open is reported by the path the process passed, before the
+        // kernel resolved it. The file reached may differ.
+        complete: event.kind != OBS_OPEN,
     })
 }
 
@@ -390,11 +391,12 @@ mod tests {
         log.observed(&kernel(OBS_CONNECT, id + 1, now + 2)); // another cgroup
         log.observed(&kernel(OBS_CONNECT, id, 5)); // before the run began
         log.observed(&kernel(99, id, now + 3)); // unknown kind: skipped
+        log.observed(&kernel(OBS_OPEN, id, now + 4));
         log.lost(7);
         assert!(log.end(&cgroup).unwrap());
 
         let written = records(&path);
-        assert_eq!(written.len(), 7, "{written:?}");
+        assert_eq!(written.len(), 8, "{written:?}");
         let run = Run::from_launcher(&written[0], written.last()).unwrap();
         let runs = [run];
         assert_eq!(written[1].kind, Kind::ProcessStart);
@@ -423,10 +425,21 @@ mod tests {
             assert!(stray.scope.is_none());
             assert_eq!(attribute(stray, &runs), Attribution::Unknown);
         }
-        assert_eq!(written[5].kind, Kind::Gap);
-        assert_eq!(written[5].evidence, "lost:7");
+        // A file open names the path as written, so it is only a candidate.
+        assert_eq!(written[5].kind, Kind::FileAccess);
+        assert_eq!(written[5].quality, Quality::Partial);
+        assert_eq!(
+            written[5].target,
+            Some(Target::Path("/usr/bin/curl".into()))
+        );
+        assert_eq!(
+            attribute(&written[5], &runs),
+            Attribution::Candidate("run-k")
+        );
+        assert_eq!(written[6].kind, Kind::Gap);
+        assert_eq!(written[6].evidence, "lost:7");
         let ids: std::collections::BTreeSet<_> = written.iter().map(|e| e.id.clone()).collect();
-        assert_eq!(ids.len(), 7);
+        assert_eq!(ids.len(), 8);
     }
 
     #[test]

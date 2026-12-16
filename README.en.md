@@ -33,7 +33,7 @@ The demo uses a mock socket. Adding or removing an IP leaves the host network po
 | Restrict egress for a Linux cgroup | `pasu run`, `pasu-daemon` | 0.3.0 |
 | Inspect and redact personal data in prompts | Proxy inspectors | 0.3.0 |
 | Store and replay decisions with their time | `pasu-proxy --journal` | In development |
-| Record programs executed and connections attempted per run | `pasu run --events` | In development |
+| Record programs executed, connections attempted and opens of watched paths per run | `pasu run --events` | In development |
 | Linking requests to actions, risk scoring | | [Planned](https://github.com/CharmingGroot/pasu/milestones) |
 | OpenTelemetry GenAI conventions, in and out | | [Planned](https://github.com/CharmingGroot/pasu/issues/155) |
 
@@ -99,10 +99,11 @@ The guard installs literal IPs and periodically resolves exact domain names. The
 
 ## Run records
 
-With `--events`, pasu writes the start and end of the run and, between them, each program executed and each connection attempted in its cgroup, as JSON lines. Keep the file where the guarded command cannot write.
+With `--events`, pasu writes the start and end of the run and, between them, each program executed and each connection attempted in its cgroup, as JSON lines. `--watch-path` adds opens of files under a prefix. Keep the file where the guarded command cannot write.
 
 ```sh
-sudo pasu run --policy deploy/rules.yaml --events /var/log/pasu/run.jsonl -- ./agent
+sudo pasu run --policy deploy/rules.yaml --events /var/log/pasu/run.jsonl \
+  --watch-path /etc/ --watch-path /home/agent/.ssh/ -- ./agent
 ```
 
 ```json
@@ -112,7 +113,7 @@ sudo pasu run --policy deploy/rules.yaml --events /var/log/pasu/run.jsonl -- ./a
 {"kind":"run_end","claimed_run":"…"}
 ```
 
-The example shows some of the fields. Two runs at once stay apart: a record is bound to a run only inside that run's cgroup and lifetime. A record outside every lifetime is kept without a run and marked unknown. Records the kernel could not store are counted in a gap record. A run that leaves a process behind gets no end record.
+The example shows some of the fields. Two runs at once stay apart: a record is bound to a run only inside that run's cgroup and lifetime. A record outside every lifetime is kept without a run and marked unknown. Records the kernel could not store are counted in a gap record. A run that leaves a process behind gets no end record. An open is compared by the path the command passed, so access through a relative path or a link can be missed.
 
 ## Request inspection and redaction
 

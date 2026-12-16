@@ -413,3 +413,100 @@ fn a_kernel_drop_is_stored_in_the_journal() {
     assert!(!refused.success());
     assert!(!marker.exists(), "the command must not start");
 }
+
+/// Only opens under a watched prefix are reported, with the path as written.
+#[test]
+fn opens_under_a_watched_path_are_recorded_and_others_are_not() {
+    use pasu_events::{Attribution, Kind, Quality, Run, Target, attribute};
+    if should_skip() {
+        return;
+    }
+    let dir = std::env::temp_dir().join("pasu-run-e2e");
+    let events = dir.join("events-files.jsonl");
+    let secret = dir.join("watched/secret.txt");
+    let other = dir.join("unwatched.txt");
+    std::fs::create_dir_all(secret.parent().unwrap()).expect("create dir");
+    std::fs::write(&secret, "synthetic").expect("write");
+    std::fs::write(&other, "synthetic").expect("write");
+    let _ = std::fs::remove_file(&events);
+    let prefix = format!("{}/", secret.parent().unwrap().display());
+    // The shell opens the redirect target itself, so the attempt on a missing
+    // file reaches the kernel whatever `cat` does.
+    let script = format!(
+        "cat {} {} >/dev/null; (: < {}/missing) 2>/dev/null; true",
+        other.display(),
+        secret.display(),
+        secret.parent().unwrap().display()
+    );
+    let policy = write_policy("rules.yaml", POLICY);
+    let status = Command::new(PASU_BIN)
+        .arg("run")
+        .arg("--policy")
+        .arg(&policy)
+        .arg("--events")
+        .arg(&events)
+        .args(["--run-id", "run-files", "--watch-path", &prefix])
+        .args(["--", "bash", "-c", &script])
+        .status()
+        .expect("spawn pasu run");
+    assert!(status.success());
+
+    let written = events_in(&events);
+    let of = |kind| {
+        written
+            .iter()
+            .find(|e| e.kind == kind)
+            .expect("launcher record")
+    };
+    let run = Run::from_launcher(of(Kind::RunStart), Some(of(Kind::RunEnd))).expect("a run");
+    let opened: Vec<_> = written
+        .iter()
+        .filter(|e| e.kind == Kind::FileAccess)
+        .collect();
+    let paths: Vec<_> = opened
+        .iter()
+        .filter_map(|e| match &e.target {
+            Some(Target::Path(path)) => Some(path.clone()),
+            _ => None,
+        })
+        .collect();
+    // The attempt on a missing file is an attempt too. The unwatched file is absent.
+    assert_eq!(
+        paths,
+        [secret.display().to_string(), format!("{prefix}missing")],
+        "{written:?}"
+    );
+    for event in opened {
+        assert_eq!(event.quality, Quality::Partial);
+        assert_eq!(
+            attribute(event, std::slice::from_ref(&run)),
+            Attribution::Candidate("run-files")
+        );
+    }
+    assert!(written.iter().all(|e| e.kind != Kind::Gap), "{written:?}");
+}
+
+/// A watch list the kernel cannot hold stops the run before the command.
+#[test]
+fn an_unusable_watch_path_fails_closed() {
+    if should_skip() {
+        return;
+    }
+    let policy = write_policy("rules.yaml", POLICY);
+    let dir = std::env::temp_dir().join("pasu-run-e2e");
+    let marker = dir.join("should-not-exist-watch");
+    let _ = std::fs::remove_file(&marker);
+    let status = Command::new(PASU_BIN)
+        .arg("run")
+        .arg("--policy")
+        .arg(&policy)
+        .arg("--events")
+        .arg(dir.join("events-bad-watch.jsonl"))
+        .args(["--watch-path", "relative/path"])
+        .args(["--", "touch"])
+        .arg(&marker)
+        .status()
+        .expect("spawn pasu run");
+    assert!(!status.success());
+    assert!(!marker.exists(), "the command must not start");
+}
