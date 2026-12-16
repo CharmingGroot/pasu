@@ -96,3 +96,96 @@ independently. No runtime plugin loading or automatic enforcement is proposed.
 - Keep original severity, risk, attribution confidence and coverage separate.
   Replay the same evidence once per version. Compare candidate weights on a
   separate period. Promotion requires approval and a rollback record.
+
+## Evidence levels
+
+A record says what one source saw. It does not say why it happened. The
+relations below are kept apart, and a weaker one is never promoted by adding
+time proximity or a matching identifier. Tracked in [#165](https://github.com/CharmingGroot/pasu/issues/165).
+
+### What each record establishes
+
+| Fact | Record kind | Source | Trusted party | Identifier scope | Time domain | No longer holds when |
+| --- | --- | --- | --- | --- | --- | --- |
+| A tool was requested | `tool_request` | Application span | The application, as a claim | Call identifier, unique at most within one provider conversation | Unix, application clock | The exporter is not authenticated, or the identifier appears in two runs |
+| A call was judged or approved | `decision` | Guard journal | The guard process | Guard session and sequence. The call identifier is a copied label | Unix, at the decision | A gap covers the interval, or the label is missing |
+| A run started or ended | `run_start`, `run_end` | Launcher | The launcher | Host, boot, cgroup, generation | Boot clock | The end record is missing, or the cgroup is seen outside its lifetime |
+| A process started | `process_start` | Kernel exec tracepoint | The kernel reader | Host, boot, PID, start time | Boot clock | A gap covers the interval, or the start time is unknown |
+| A file open was attempted | `file_access` | Kernel system call exit | The kernel reader | Same as the process | Boot clock | The path was relative or a link, or the call bypassed `openat` |
+| A connection was attempted | `connect_attempt` | Cgroup connect hook | The kernel reader | Same as the process | Boot clock | A gap covers the interval |
+| Egress was refused | `decision` with `deny` | Kernel egress filter | The kernel reader | Destination only. No process | Unix, when pasu read it | Repeats inside the suppression window |
+| A result | `transfer` | None in this version | — | — | — | Always: not observed |
+
+- An approval is not an execution. A `decision` with `allow` says the guard
+  let a call through, not that anything ran.
+- An open attempt is not a successful open, and neither is a read. The path
+  is the argument the process passed.
+- A connection attempt is not a completed connection or a transfer.
+- A refused packet names a destination and no process.
+
+### Relations
+
+| Relation | Between | Confirmed by | Otherwise |
+| --- | --- | --- | --- |
+| Run membership | A host record and a run | The scope and lifetime rule of [observations](events.md): one observed, fully contained match | Candidate for an open end, partial quality or a boundary overlap. Unknown for a conflict, a missing scope or incomparable clocks |
+| Call reference match | Two records that carry the same `cause` | Nothing. It is a reference | A reference within one run. Unknown when the identifier appears in more than one run |
+| Dedicated worker membership | A process and the worker started for one request | A trusted broker record that names the request, the worker cgroup and its generation, with the process inside that lifetime ([#167](https://github.com/CharmingGroot/pasu/issues/167)) | Not available. A wrapper around a shared server does not establish it |
+| Cause of an action | A host record and one tool call | Dedicated worker membership of the acting process. It then means the worker of that call acted, not that the user intended the effect | Candidate when the run holds the call. Unknown when the run is unknown |
+
+Rules that hold for every relation:
+
+- The same call identifier on a request and a decision is a reference. It
+  joins the two records and proves nothing about a system call.
+- Time proximity selects no cause. The nearest approval is one candidate among
+  all calls open in the run.
+- A chain of candidates is a candidate. Two candidate links never make a
+  confirmed one.
+- One visible call does not confirm it as the cause: a background task in the
+  same process can perform the same action.
+- A gap in the interval lowers every relation over it to candidate at most,
+  since the lost records could name another actor.
+- Whether a relation can be confirmed at all depends on the deployment.
+  Passive observation of an unchanged agent confirms run membership only.
+  Confirming the cause of an action needs a tool executor that can be
+  configured to start one worker per request. Agent source is never changed.
+
+### Verdicts under conflict, loss and partial observation
+
+| Situation | Run membership | Call reference | Cause of an action |
+| --- | --- | --- | --- |
+| Complete records, one run, one call open | Confirmed | Reference | Candidate |
+| Complete records, one run, two calls open | Confirmed | Reference for each | Candidate for both |
+| Same call identifier in two runs | Confirmed for host records | Unknown | Unknown across runs. Candidate inside each run |
+| Approved, and no host record follows | Confirmed for the run records | Reference | None. Nothing ran that was observed |
+| Gap record overlapping the action | Candidate | Reference | Candidate at most |
+| No end record for the run | Candidate | Reference | Candidate |
+| Application names a run the launcher never recorded | Unknown | Reference | Unknown |
+| Request and host clocks cannot be compared | By scope only | Reference | Candidate. Order is not used |
+| Path recorded as passed, not resolved | Candidate. Quality belongs to the whole record, so a partial path lowers its membership too | — | Candidate |
+| Process inside a dedicated worker lifetime | Confirmed | Reference | Confirmed as that worker's action |
+
+### Counterexample: a shared worker
+
+[`examples/shared-worker.json`](examples/shared-worker.json) holds one run in
+which calls A and B to the same tool are both approved and one worker process
+opens a watched file once. Two answer keys are given. In the first, the worker
+opened the file while serving A. In the second, while serving B. The records
+are the same bytes under both keys, so no analysis of these records can tell
+them apart. The expected output is identical for both: the open is a
+candidate member of the run, because its path is partial, and A and B are
+both candidates for its cause.
+
+| Example | Records differ between answer keys | Run membership of the action | Cause |
+| --- | --- | --- | --- |
+| Shared worker, calls A and B | No | Candidate, partial path | Candidate: A and B |
+| Two runs contacting one destination | — | Confirmed per run, by cgroup | Candidate inside each run. Never across runs |
+| One worker per request, started by a trusted broker | Yes | Confirmed | Confirmed as the worker of one call |
+
+`python3 SPEC/test_evidence.py` checks that the example keeps these properties.
+The controls that an analysis must pass are built in
+[#166](https://github.com/CharmingGroot/pasu/issues/166). Relations and incidents are
+computed in [#120](https://github.com/CharmingGroot/pasu/issues/120) and shown in
+[#149](https://github.com/CharmingGroot/pasu/issues/149). Approver identity is
+recorded in [#159](https://github.com/CharmingGroot/pasu/issues/159), and scoring in
+[#121](https://github.com/CharmingGroot/pasu/issues/121) uses verdicts and never
+raises a relation.
