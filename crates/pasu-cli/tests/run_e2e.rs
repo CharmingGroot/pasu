@@ -333,3 +333,30 @@ fn kernel_records_of_concurrent_runs_are_never_mixed() {
             .is_none_or(|scope| runs.iter().any(|r| &r.scope == scope))
     }));
 }
+
+/// The guarded command inherits the run identifier, so the spans an agent
+/// exports can be joined with what the kernel saw.
+#[test]
+fn the_command_inherits_the_run_as_a_resource_attribute() {
+    if should_skip() {
+        return;
+    }
+    let dir = std::env::temp_dir().join("pasu-run-e2e");
+    let events = dir.join("events-otel.jsonl");
+    let seen = dir.join("otel-env");
+    let _ = std::fs::remove_file(&events);
+    let _ = std::fs::remove_file(&seen);
+    let script = format!(
+        "printf %s \"$OTEL_RESOURCE_ATTRIBUTES\" > {}",
+        seen.display()
+    );
+    let status = pasu_run_recorded(&events, Some("run-otel"), &["bash", "-c", &script])
+        .env("OTEL_RESOURCE_ATTRIBUTES", "service.name=agent")
+        .status()
+        .expect("spawn");
+    assert!(status.success());
+    assert_eq!(
+        std::fs::read_to_string(&seen).expect("the command wrote its environment"),
+        "service.name=agent,pasu.run.id=run-otel"
+    );
+}

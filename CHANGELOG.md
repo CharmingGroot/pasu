@@ -39,6 +39,12 @@ All notable changes to pasu are documented here. The format follows
   process, its parent, the path or the destination. Records from two runs at
   once are bound to their own run. Lost records are written as a gap.
   ([#119](https://github.com/CharmingGroot/pasu/issues/119))
+- **Tool executions from OpenTelemetry GenAI spans.** `pasu_observe::genai`
+  converts `execute_tool` spans in OTLP/JSON to tool request records, following
+  release 0.1.0 of the GenAI conventions. Arguments and results are never read.
+  `pasu run --events` passes the run identifier to the command as the
+  `pasu.run.id` resource attribute.
+  ([#155](https://github.com/CharmingGroot/pasu/issues/155))
 
 ## [0.3.0] - 2026-12-16
 

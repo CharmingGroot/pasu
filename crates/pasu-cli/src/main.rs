@@ -104,15 +104,52 @@ fn run_cgroup(root: &std::path::Path) -> PathBuf {
     root.join(format!("pasu-run-{}", std::process::id()))
 }
 
+const OTEL_RESOURCE_ATTRIBUTES: &str = "OTEL_RESOURCE_ATTRIBUTES";
+
+/// `OTEL_RESOURCE_ATTRIBUTES` with this run added, keeping what was set.
+///
+/// None when the identifier would need escaping in the `key=value,…` format:
+/// a mangled claim is worse than no claim.
+fn resource_attributes(existing: Option<&str>, run: &str) -> Option<String> {
+    let plain = !run.is_empty()
+        && run
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b':'));
+    if !plain {
+        return None;
+    }
+    let claim = format!("{}={run}", pasu_observe::genai::RUN_ATTRIBUTE);
+    // Drop an earlier claim: the last run to wrap the command is the one it is in.
+    let kept: Vec<&str> = existing
+        .unwrap_or("")
+        .split(',')
+        .map(str::trim)
+        .filter(|pair| !pair.is_empty())
+        .filter(|pair| pair.split('=').next() != Some(pasu_observe::genai::RUN_ATTRIBUTE))
+        .collect();
+    Some(
+        kept.into_iter()
+            .chain([claim.as_str()])
+            .collect::<Vec<_>>()
+            .join(","),
+    )
+}
+
 /// Spawn `command` with the child placed into `cgroup` before exec, so its
 /// very first syscall is already guarded.
 fn spawn_in_cgroup(
     command: &[String],
     cgroup: &std::path::Path,
+    run: Option<&str>,
 ) -> anyhow::Result<std::process::Child> {
     let procs = cgroup.join("cgroup.procs");
     let mut cmd = std::process::Command::new(&command[0]);
     cmd.args(&command[1..]);
+    // An agent that exports OpenTelemetry spans then labels them with this run.
+    let existing = std::env::var(OTEL_RESOURCE_ATTRIBUTES).ok();
+    if let Some(value) = run.and_then(|run| resource_attributes(existing.as_deref(), run)) {
+        cmd.env(OTEL_RESOURCE_ATTRIBUTES, value);
+    }
     // SAFETY: pre_exec 의 클로저는 fork 와 exec 사이에서 돌므로 async-signal-safe
     // 해야 한다. 여기서 하는 일은 getpid 와 이미 열려 있는 경로에 대한 write 뿐이고,
     // 힙 할당이나 락을 잡지 않는다. 자식이 스스로 cgroup 에 들어가야 하는 이유는
@@ -176,7 +213,8 @@ async fn run(args: RunArgs) -> anyhow::Result<i32> {
     // admin) concurrently until the agent exits. Keeping the guard in this task
     // (not tokio::spawn) avoids requiring the eBPF handle to be `Send`; when the
     // agent finishes, the `hold` future is dropped, detaching the program.
-    let child = match spawn_in_cgroup(&args.command, &cgroup) {
+    let run_id = log.as_ref().and_then(records::SharedLog::run);
+    let child = match spawn_in_cgroup(&args.command, &cgroup, run_id.as_deref()) {
         Ok(child) => child,
         Err(e) => {
             drop(guard);
@@ -256,6 +294,27 @@ mod tests {
             events: None,
             run_id: None,
             command: vec!["true".into()],
+        }
+    }
+
+    #[test]
+    fn the_run_is_added_to_the_resource_attributes_the_command_inherits() {
+        let key = pasu_observe::genai::RUN_ATTRIBUTE;
+        assert_eq!(
+            resource_attributes(None, "run-a"),
+            Some(format!("{key}=run-a"))
+        );
+        assert_eq!(
+            resource_attributes(Some("service.name=agent, team=x"), "run-a"),
+            Some(format!("service.name=agent,team=x,{key}=run-a"))
+        );
+        // A claim inherited from an outer run is replaced, not duplicated.
+        assert_eq!(
+            resource_attributes(Some(&format!("{key}=outer,service.name=agent")), "inner"),
+            Some(format!("service.name=agent,{key}=inner"))
+        );
+        for unsafe_id in ["", "a,b", "a=b", "a b", "a%2Cb"] {
+            assert_eq!(resource_attributes(None, unsafe_id), None, "{unsafe_id:?}");
         }
     }
 

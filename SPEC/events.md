@@ -31,3 +31,27 @@ is an explicit workspace selection. Its wire version is independent of SemVer.
   application constructor strips `parent` with the rest of the host identity.
 - The replay example recognizes four-field audit decisions without assigning
   a run or inventing time. A failed replay has no path to change a verdict.
+
+## OpenTelemetry GenAI spans
+
+`pasu_observe::genai` reads `execute_tool` spans from an OTLP/JSON trace export.
+It follows release 0.1.0 of
+[semantic-conventions-genai](https://github.com/open-telemetry/semantic-conventions-genai/blob/v0.1.0/docs/gen-ai/execute-tool.md),
+whose conventions are in development. Change the attribute names and this
+section together when raising the version.
+
+| Record field | Span value |
+| --- | --- |
+| `kind` | `tool_request`, for spans whose `gen_ai.operation.name` is `execute_tool` |
+| `id`, `evidence` | Trace and span identifiers |
+| `occurred` | Start time on the Unix clock. The precision is the span duration |
+| `target` | `gen_ai.tool.name` |
+| `cause` | Source `gen_ai.tool.call` and the value of `gen_ai.tool.call.id` |
+| `claimed_run` | Resource attribute `pasu.run.id` |
+
+- `gen_ai.tool.call.arguments` and `gen_ai.tool.call.result` are never read.
+- Only registry names are read. A span that uses another spelling keeps its
+  tool name and loses the fields it misnamed.
+- The spans come from the application, so they carry no scope or process and
+  the run is a claim. `pasu run --events` sets `pasu.run.id` for the command
+  through `OTEL_RESOURCE_ATTRIBUTES`.

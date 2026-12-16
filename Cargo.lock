@@ -1563,6 +1563,7 @@ name = "pasu-observe"
 version = "0.3.0"
 dependencies = [
  "pasu-events",
+ "serde_json",
 ]
 
 [[package]]
