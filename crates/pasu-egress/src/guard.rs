@@ -4,6 +4,15 @@
 //!
 //! Extracted from the `pasu-egress` binary so composition roots (the binary,
 //! `pasu-daemon`) can run the same guard from different policy sources.
+//!
+//! This module owns the order of things: what is loaded, attached and
+//! released, and when. The parts live in private modules. [`filter`] keeps
+//! the allowlist and records refusals, [`observation`] attaches and reads the
+//! observation programs, and [`control`] serves the admin socket.
+
+mod control;
+mod filter;
+mod observation;
 
 use std::future::Future;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
@@ -12,28 +21,23 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::Context as _;
-use aya::maps::{Array, HashMap as AyaHashMap, MapData, PerCpuArray, RingBuf};
-use aya::programs::{
-    CgroupSkb, CgroupSkbAttachType, CgroupSockAddr, RawTracePoint, TracePoint,
-    links::CgroupAttachMode,
-};
-#[rustfmt::skip]
+use aya::maps::{PerCpuArray, RingBuf};
+use aya::programs::{CgroupSkb, CgroupSkbAttachType, links::CgroupAttachMode};
 use log::{debug, warn};
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::UnixListener;
 use tokio::signal;
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::mpsc;
 
-use pasu_core::{AuditRecord, AuditSink, Event, EventKind, Verdict};
-use pasu_ebpf_common::{
-    CFG_CGROUP, CFG_EXEC_FILENAME, CFG_FORK_CHILD_PID, CFG_NR_OPENAT, CFG_NR_OPENAT2,
-    CFG_REGS_ARG1, CFG_REGS_NR, DropEvent, WatchPath,
-};
+use pasu_core::AuditSink;
 pub use pasu_ebpf_common::{
     OBS_CONNECT, OBS_EXEC, OBS_OPEN, ObsEvent, WATCH_PATHS_MAX, WATCH_PREFIX_MAX,
 };
 
-use crate::admin::{self, Command, Status};
+use crate::admin::{Command, Status};
+use control::serve_admin;
+use filter::{allow_insert, allow_list, allow_remove, drain_drops, refresh_domains};
+pub use observation::Observations;
+use observation::{Losses, attach_observation, drain_observed};
 
 /// Everything the guard needs to run: where to attach and what to allow.
 pub struct GuardConfig {
@@ -64,221 +68,6 @@ pub struct GuardConfig {
     pub watch_paths: Vec<String>,
 }
 
-/// Receives what the kernel saw processes in the guarded cgroup do.
-///
-/// Observation decides nothing. A record that is lost or arrives late never
-/// changes what the guard allows.
-pub trait Observations: Send + Sync {
-    /// One record, in the order the kernel wrote it.
-    fn observed(&self, event: &ObsEvent);
-    /// The kernel could not store this many records since the last call.
-    fn lost(&self, count: u64);
-}
-
-const TRACEFS: [&str; 2] = ["/sys/kernel/tracing", "/sys/kernel/debug/tracing"];
-
-/// The byte offset of `field` in a tracepoint record, from its tracefs
-/// `format` text. Layouts differ between kernel versions.
-fn field_offset(format: &str, field: &str) -> Option<u64> {
-    let line = format.lines().find(|line| {
-        line.split(';')
-            .next()
-            .is_some_and(|declaration| declaration.trim_end().ends_with(&format!(" {field}")))
-    })?;
-    let offset = line
-        .split(';')
-        .find_map(|part| part.trim().strip_prefix("offset:"))?;
-    offset.trim().parse().ok().filter(|offset| *offset != 0)
-}
-
-fn tracepoint_offset(category: &str, event: &str, field: &str) -> anyhow::Result<u64> {
-    for root in TRACEFS {
-        let path = format!("{root}/events/{category}/{event}/format");
-        if let Ok(text) = std::fs::read_to_string(&path) {
-            return field_offset(&text, field)
-                .with_context(|| format!("no field `{field}` in {path}"));
-        }
-    }
-    anyhow::bail!("cannot read the format of {category}/{event} from tracefs")
-}
-
-/// Load and attach the observation programs for the cgroup at `cfg.cgroup_path`.
-fn attach_observation(ebpf: &mut aya::Ebpf, cfg: &GuardConfig) -> anyhow::Result<()> {
-    use std::os::unix::fs::MetadataExt as _;
-    // The kernel names a cgroup by the inode of its directory.
-    let cgroup_id = std::fs::metadata(&cfg.cgroup_path)
-        .with_context(|| format!("stat {}", cfg.cgroup_path.display()))?
-        .ino();
-    let mut config: Array<_, u64> = Array::try_from(
-        ebpf.map_mut("OBS_CONFIG")
-            .context("OBS_CONFIG map not found")?,
-    )?;
-    config.set(CFG_CGROUP, cgroup_id, 0)?;
-    config.set(
-        CFG_FORK_CHILD_PID,
-        tracepoint_offset("sched", "sched_process_fork", "child_pid")?,
-        0,
-    )?;
-    config.set(
-        CFG_EXEC_FILENAME,
-        tracepoint_offset("sched", "sched_process_exec", "filename")?,
-        0,
-    )?;
-
-    for (program, event) in [
-        ("pasu_fork", "sched_process_fork"),
-        ("pasu_exec", "sched_process_exec"),
-    ] {
-        let tracepoint: &mut TracePoint = ebpf
-            .program_mut(program)
-            .with_context(|| format!("program {program} not found"))?
-            .try_into()?;
-        tracepoint.load()?;
-        tracepoint.attach("sched", event)?;
-    }
-    attach_file_observation(ebpf, &cfg.watch_paths)?;
-    for program in ["pasu_connect4", "pasu_connect6"] {
-        let cgroup = std::fs::File::open(&cfg.cgroup_path)
-            .with_context(|| format!("{}", cfg.cgroup_path.display()))?;
-        let connect: &mut CgroupSockAddr = ebpf
-            .program_mut(program)
-            .with_context(|| format!("program {program} not found"))?
-            .try_into()?;
-        connect.load()?;
-        connect.attach(cgroup, CgroupAttachMode::default())?;
-    }
-    Ok(())
-}
-
-/// The watch list as the kernel program reads it.
-///
-/// A prefix the kernel cannot hold is an error: a path the operator asked to
-/// watch and that silently is not watched would be reported as never opened.
-fn watch_list(paths: &[String]) -> anyhow::Result<Vec<WatchPath>> {
-    anyhow::ensure!(
-        paths.len() <= WATCH_PATHS_MAX as usize,
-        "at most {WATCH_PATHS_MAX} paths can be watched"
-    );
-    paths
-        .iter()
-        .map(|path| {
-            let bytes = path.as_bytes();
-            anyhow::ensure!(
-                path.starts_with('/'),
-                "watched path `{path}` is not absolute"
-            );
-            anyhow::ensure!(
-                bytes.len() <= WATCH_PREFIX_MAX,
-                "watched path `{path}` is longer than {WATCH_PREFIX_MAX} bytes"
-            );
-            let mut prefix = [0u8; WATCH_PREFIX_MAX];
-            prefix[..bytes.len()].copy_from_slice(bytes);
-            Ok(WatchPath {
-                len: bytes.len() as u32,
-                prefix,
-            })
-        })
-        .collect()
-}
-
-/// Where the saved user registers keep the system call number and the second
-/// system call argument, in bytes. The layout is part of each architecture's
-/// user ABI. The number is read as 32 bits.
-fn saved_registers() -> anyhow::Result<(u64, u64)> {
-    if cfg!(all(target_arch = "x86_64", target_endian = "little")) {
-        // struct pt_regs: orig_ax, si.
-        Ok((120, 104))
-    } else if cfg!(all(target_arch = "aarch64", target_endian = "little")) {
-        // struct pt_regs: syscallno after the 272 bytes of user_pt_regs and
-        // orig_x0, regs[1].
-        Ok((280, 8))
-    } else {
-        anyhow::bail!("watching file opens is not supported on this architecture")
-    }
-}
-
-/// Report opens under the watched prefixes. Nothing attaches for an empty list.
-fn attach_file_observation(ebpf: &mut aya::Ebpf, paths: &[String]) -> anyhow::Result<()> {
-    let list = watch_list(paths)?;
-    if list.is_empty() {
-        return Ok(());
-    }
-    let mut watched: Array<_, WatchPath> = Array::try_from(
-        ebpf.map_mut("WATCH_PATHS")
-            .context("WATCH_PATHS map not found")?,
-    )?;
-    for (slot, entry) in list.iter().enumerate() {
-        watched.set(slot as u32, *entry, 0)?;
-    }
-    let (regs_nr, regs_arg1) = saved_registers()?;
-    let mut config: Array<_, u64> = Array::try_from(
-        ebpf.map_mut("OBS_CONFIG")
-            .context("OBS_CONFIG map not found")?,
-    )?;
-    // Stored plus one: an unset slot is zero and matches nothing.
-    for (slot, value) in [
-        (CFG_NR_OPENAT, libc::SYS_openat as u64),
-        (CFG_NR_OPENAT2, libc::SYS_openat2 as u64),
-        (CFG_REGS_NR, regs_nr),
-        (CFG_REGS_ARG1, regs_arg1),
-    ] {
-        config.set(slot, value + 1, 0)?;
-    }
-    let exit: &mut RawTracePoint = ebpf
-        .program_mut("pasu_sys_exit")
-        .context("program pasu_sys_exit not found")?
-        .try_into()?;
-    exit.load()?;
-    exit.attach("sys_exit")?;
-    Ok(())
-}
-
-/// The kernel's count of records it could not store, and who to tell.
-struct Losses {
-    counter: Option<PerCpuArray<MapData, u64>>,
-    reported: u64,
-    sink: Arc<dyn Observations>,
-}
-
-impl Losses {
-    fn report(&mut self) {
-        let total = self
-            .counter
-            .as_ref()
-            .and_then(|map| map.get(&0, 0).ok())
-            .map_or(0, |per_cpu| per_cpu.iter().sum::<u64>());
-        if total > self.reported {
-            self.sink.lost(total - self.reported);
-            self.reported = total;
-        }
-    }
-}
-
-/// Record every waiting kernel drop.
-fn drain_drops(ring: &mut RingBuf<MapData>, sink: &dyn AuditSink) {
-    while let Some(item) = ring.next() {
-        if item.len() >= core::mem::size_of::<DropEvent>() {
-            // SAFETY: 길이를 확인했고 DropEvent 는 repr(C) Pod 이라 커널이 쓴
-            // 바이트를 그대로 읽어도 된다. 정렬은 read_unaligned 가 처리한다.
-            let event: DropEvent = unsafe { core::ptr::read_unaligned(item.as_ptr().cast()) };
-            record_drop(sink, &event);
-        }
-    }
-}
-
-/// Hand every waiting record to the sink.
-fn drain_observed(ring: &mut RingBuf<MapData>, sink: &dyn Observations) {
-    while let Some(item) = ring.next() {
-        if item.len() >= core::mem::size_of::<ObsEvent>() {
-            // SAFETY: the length was checked and ObsEvent is repr(C) plain
-            // data, so the bytes the kernel wrote can be read as one.
-            // read_unaligned handles alignment.
-            let event: ObsEvent = unsafe { core::ptr::read_unaligned(item.as_ptr().cast()) };
-            sink.observed(&event);
-        }
-    }
-}
-
 /// Register a map's file descriptor with the runtime for read readiness.
 fn async_fd<T: std::os::fd::AsRawFd>(inner: T) -> std::io::Result<tokio::io::unix::AsyncFd<T>> {
     // SAFETY: the descriptor belongs to `inner`, which the AsyncFd owns for as
@@ -302,191 +91,6 @@ impl std::fmt::Debug for GuardConfig {
             .field("observe", &self.observe.is_some())
             .finish()
     }
-}
-
-/// Resolve a domain to its IP addresses (best-effort; empty on failure). Both
-/// families — v4 goes to the ALLOW map, v6 to ALLOW6.
-async fn resolve(domain: &str) -> Vec<IpAddr> {
-    match tokio::net::lookup_host(format!("{domain}:443")).await {
-        Ok(addrs) => addrs.map(|sa| sa.ip()).collect(),
-        Err(e) => {
-            warn!("resolve {domain} failed: {e}");
-            Vec::new()
-        }
-    }
-}
-
-/// Resolve every domain and inject the resulting IPs into the ALLOW/ALLOW6 maps.
-async fn refresh_domains(ebpf: &mut aya::Ebpf, domains: &[String]) -> anyhow::Result<()> {
-    let mut ips = Vec::new();
-    for d in domains {
-        ips.extend(resolve(d).await);
-    }
-    for ip in ips {
-        allow_insert(ebpf, ip)?;
-    }
-    Ok(())
-}
-
-fn allow_insert(ebpf: &mut aya::Ebpf, ip: IpAddr) -> anyhow::Result<()> {
-    match ip {
-        IpAddr::V4(v4) => {
-            let mut allow: AyaHashMap<_, u32, u8> =
-                AyaHashMap::try_from(ebpf.map_mut("ALLOW").context("ALLOW map not found")?)?;
-            allow.insert(u32::from(v4), 1u8, 0)?;
-        }
-        IpAddr::V6(v6) => {
-            let mut allow: AyaHashMap<_, u128, u8> =
-                AyaHashMap::try_from(ebpf.map_mut("ALLOW6").context("ALLOW6 map not found")?)?;
-            allow.insert(u128::from(v6), 1u8, 0)?;
-        }
-    }
-    Ok(())
-}
-
-fn allow_remove(ebpf: &mut aya::Ebpf, ip: IpAddr) -> anyhow::Result<()> {
-    match ip {
-        IpAddr::V4(v4) => {
-            let mut allow: AyaHashMap<_, u32, u8> =
-                AyaHashMap::try_from(ebpf.map_mut("ALLOW").context("ALLOW map not found")?)?;
-            allow.remove(&u32::from(v4))?;
-        }
-        IpAddr::V6(v6) => {
-            let mut allow: AyaHashMap<_, u128, u8> =
-                AyaHashMap::try_from(ebpf.map_mut("ALLOW6").context("ALLOW6 map not found")?)?;
-            allow.remove(&u128::from(v6))?;
-        }
-    }
-    Ok(())
-}
-
-/// Read the current ALLOW + ALLOW6 map keys as sorted IP strings.
-fn allow_list(ebpf: &aya::Ebpf) -> Vec<String> {
-    let mut out: Vec<IpAddr> = Vec::new();
-    if let Some(map) = ebpf.map("ALLOW") {
-        if let Ok(allow) = <AyaHashMap<_, u32, u8>>::try_from(map) {
-            out.extend(
-                allow
-                    .keys()
-                    .filter_map(Result::ok)
-                    .map(|k| IpAddr::from(Ipv4Addr::from(k))),
-            );
-        }
-    }
-    if let Some(map) = ebpf.map("ALLOW6") {
-        if let Ok(allow) = <AyaHashMap<_, u128, u8>>::try_from(map) {
-            out.extend(
-                allow
-                    .keys()
-                    .filter_map(Result::ok)
-                    .map(|k| IpAddr::from(Ipv6Addr::from(k))),
-            );
-        }
-    }
-    out.sort();
-    out.into_iter().map(|ip| ip.to_string()).collect()
-}
-
-/// Accept connections on the admin socket and forward parsed requests to the
-/// guard loop over `tx`. One request/response per line.
-async fn serve_admin(listener: UnixListener, tx: mpsc::Sender<Command>) {
-    loop {
-        let Ok((stream, _)) = listener.accept().await else {
-            continue;
-        };
-        let tx = tx.clone();
-        tokio::spawn(async move {
-            let (read, mut write) = stream.into_split();
-            let mut lines = BufReader::new(read).lines();
-            while let Ok(Some(line)) = lines.next_line().await {
-                let reply = handle_line(&line, &tx).await;
-                if write
-                    .write_all(format!("{reply}\n").as_bytes())
-                    .await
-                    .is_err()
-                {
-                    break;
-                }
-            }
-        });
-    }
-}
-
-/// Turn one request line into a JSON reply (sending it through the guard loop).
-async fn handle_line(line: &str, tx: &mpsc::Sender<Command>) -> String {
-    let req = match admin::parse_request(line) {
-        Ok(r) => r,
-        Err(e) => return err_json(&e),
-    };
-    match req {
-        admin::Request::Status => {
-            let (rtx, rrx) = oneshot::channel();
-            if tx.send(Command::Status(rtx)).await.is_err() {
-                return err_json("guard is shutting down");
-            }
-            match rrx.await {
-                Ok(status) => {
-                    serde_json::to_string(&status).unwrap_or_else(|e| err_json(&e.to_string()))
-                }
-                Err(_) => err_json("no reply from guard"),
-            }
-        }
-        admin::Request::Allow(ip) | admin::Request::Deny(ip) => {
-            let (rtx, rrx) = oneshot::channel();
-            let cmd = if matches!(req, admin::Request::Allow(_)) {
-                Command::Allow(ip, rtx)
-            } else {
-                Command::Deny(ip, rtx)
-            };
-            if tx.send(cmd).await.is_err() {
-                return err_json("guard is shutting down");
-            }
-            match rrx.await {
-                Ok(Ok(())) => "{\"ok\":true}".to_string(),
-                Ok(Err(e)) => err_json(&e),
-                Err(_) => err_json("no reply from guard"),
-            }
-        }
-    }
-}
-
-fn err_json(msg: &str) -> String {
-    serde_json::json!({ "ok": false, "error": msg }).to_string()
-}
-
-/// An attached guard: the eBPF program is loaded, populated, and attached to
-/// the cgroup. Egress is enforced from the moment `attach` returns — callers
-/// (`pasu-egress`, `pasu-daemon`, `pasu run`) then [`Guard::hold`] it for as
-/// long as protection should last.
-/// ring buffer 에서 읽은 바이트를 감사 레코드로 옮긴다.
-///
-/// 억제된 건수가 있으면 사유에 함께 적는다 — 커널이 창 안의 반복을 눌렀다는
-/// 사실 자체가 운영 정보다.
-fn record_drop(sink: &dyn AuditSink, ev: &DropEvent) {
-    let host = match ev.family {
-        4 => Ipv4Addr::new(ev.addr[0], ev.addr[1], ev.addr[2], ev.addr[3]).to_string(),
-        6 => Ipv6Addr::from(ev.addr).to_string(),
-        other => format!("unknown-family-{other}"),
-    };
-    let reason = if ev.suppressed > 0 {
-        format!(
-            "kernel egress drop (not in allowlist); {} more suppressed in the last window",
-            ev.suppressed
-        )
-    } else {
-        "kernel egress drop (not in allowlist)".to_string()
-    };
-    let event = Event {
-        kind: EventKind::Egress {
-            host,
-            port: ev.port,
-        },
-    };
-    sink.record(&AuditRecord::new(
-        "ebpf-egress",
-        &event,
-        &Verdict::Deny(reason),
-    ));
 }
 
 pub struct Guard {
@@ -753,60 +357,5 @@ async fn shutdown_signal() {
     tokio::select! {
         () = ctrl_c => {}
         () = terminate => {}
-    }
-}
-
-#[cfg(test)]
-mod observation_tests {
-    use super::{field_offset, watch_list};
-
-    #[test]
-    fn the_watch_list_refuses_what_the_kernel_cannot_hold() {
-        let ok = watch_list(&["/etc/shadow".into(), "/home/agent/.ssh/".into()]).unwrap();
-        assert_eq!(ok[0].len, 11);
-        assert_eq!(&ok[0].prefix[..11], b"/etc/shadow");
-        assert!(watch_list(&[]).unwrap().is_empty());
-        assert!(watch_list(&["etc/shadow".into()]).is_err(), "relative");
-        assert!(
-            watch_list(&[format!("/{}", "a".repeat(60))]).is_err(),
-            "too long"
-        );
-        assert!(watch_list(&vec!["/a".to_string(); 9]).is_err(), "too many");
-    }
-
-    #[test]
-    fn the_openat_filename_offset_is_read_from_the_format() {
-        let format = "\tfield:int __syscall_nr;\toffset:8;\tsize:4;\tsigned:1;\n\
-\tfield:int dfd;\toffset:16;\tsize:8;\tsigned:0;\n\
-\tfield:const char * filename;\toffset:24;\tsize:8;\tsigned:0;\n";
-        assert_eq!(field_offset(format, "filename"), Some(24));
-    }
-
-    const OLD: &str = "\tfield:int common_pid;\toffset:4;\tsize:4;\tsigned:1;\n\
-\tfield:char parent_comm[16];\toffset:8;\tsize:16;\tsigned:0;\n\
-\tfield:pid_t parent_pid;\toffset:24;\tsize:4;\tsigned:1;\n\
-\tfield:char child_comm[16];\toffset:28;\tsize:16;\tsigned:0;\n\
-\tfield:pid_t child_pid;\toffset:44;\tsize:4;\tsigned:1;\n";
-    const NEW: &str = "\tfield:__data_loc char[] parent_comm;\toffset:8;\tsize:4;\tsigned:0;\n\
-\tfield:pid_t parent_pid;\toffset:12;\tsize:4;\tsigned:1;\n\
-\tfield:__data_loc char[] child_comm;\toffset:16;\tsize:4;\tsigned:0;\n\
-\tfield:pid_t child_pid;\toffset:20;\tsize:4;\tsigned:1;\n";
-
-    #[test]
-    fn the_child_pid_offset_follows_the_kernel_layout() {
-        assert_eq!(field_offset(OLD, "child_pid"), Some(44));
-        assert_eq!(field_offset(NEW, "child_pid"), Some(20));
-        assert_eq!(field_offset(NEW, "parent_pid"), Some(12));
-    }
-
-    #[test]
-    fn a_missing_or_similar_field_is_not_matched() {
-        assert_eq!(field_offset(NEW, "pid"), None);
-        assert_eq!(field_offset(NEW, "filename"), None);
-        assert_eq!(field_offset("", "child_pid"), None);
-        assert_eq!(
-            field_offset("\tfield:pid_t child_pid;\toffset:x;\n", "child_pid"),
-            None
-        );
     }
 }
