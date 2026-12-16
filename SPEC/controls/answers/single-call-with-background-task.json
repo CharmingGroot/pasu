@@ -1,0 +1,30 @@
+{
+  "actions": {
+    "pasu.ebpf/boot-1:open:3500:700": {
+      "run": {
+        "level": "candidate",
+        "run": "run-1"
+      },
+      "cause": {
+        "level": "candidate",
+        "calls": [
+          "run-1/call_a"
+        ]
+      }
+    }
+  },
+  "answer_keys": [
+    {
+      "name": "the call opened it",
+      "performed_for": {
+        "pasu.ebpf/boot-1:open:3500:700": "run-1/call_a"
+      }
+    },
+    {
+      "name": "a background task opened it",
+      "performed_for": {
+        "pasu.ebpf/boot-1:open:3500:700": null
+      }
+    }
+  ]
+}

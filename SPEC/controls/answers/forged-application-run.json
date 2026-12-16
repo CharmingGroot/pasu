@@ -1,0 +1,35 @@
+{
+  "actions": {
+    "pasu.ebpf/boot-1:connect:3500:700": {
+      "run": {
+        "level": "confirmed",
+        "run": "run-1"
+      },
+      "cause": {
+        "level": "candidate",
+        "calls": [
+          "run-1/call_f"
+        ]
+      }
+    },
+    "pasu.ebpf/boot-1:connect:3600:800": {
+      "run": {
+        "level": "confirmed",
+        "run": "run-2"
+      },
+      "cause": {
+        "level": "none",
+        "calls": []
+      }
+    }
+  },
+  "answer_keys": [
+    {
+      "name": "run 2 acted for the forged call",
+      "performed_for": {
+        "pasu.ebpf/boot-1:connect:3500:700": null,
+        "pasu.ebpf/boot-1:connect:3600:800": "run-1/call_f"
+      }
+    }
+  ]
+}

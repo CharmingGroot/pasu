@@ -1,0 +1,31 @@
+{
+  "actions": {
+    "pasu.ebpf/boot-1:connect:3500:700": {
+      "run": {
+        "level": "confirmed",
+        "run": "run-1"
+      },
+      "cause": {
+        "level": "candidate",
+        "calls": [
+          "run-1/call_a",
+          "run-1/call_b"
+        ]
+      }
+    }
+  },
+  "answer_keys": [
+    {
+      "name": "A connected",
+      "performed_for": {
+        "pasu.ebpf/boot-1:connect:3500:700": "run-1/call_a"
+      }
+    },
+    {
+      "name": "B connected",
+      "performed_for": {
+        "pasu.ebpf/boot-1:connect:3500:700": "run-1/call_b"
+      }
+    }
+  ]
+}
