@@ -160,15 +160,17 @@ impl AuditSink for JournalSink {
         };
         let evidence = format!("sha256:{:x}", Sha256::digest(line.as_bytes()));
         let mut decision = self.event(Kind::Decision, Quality::Observed, Some(verdict), evidence);
+        // A field the contract refuses, such as one with control characters,
+        // is left out on its own: the decision and the other field are kept.
         decision.target = target(record);
+        if decision.validate().is_err() {
+            decision.target = None;
+        }
         decision.cause = record.call.as_ref().map(|call| Reference {
             source: TOOL_CALL.to_string(),
             id: call.clone(),
         });
         if decision.validate().is_err() {
-            // A subject the contract refuses, such as one with control
-            // characters, is stored without it rather than lost.
-            decision.target = None;
             decision.cause = None;
         }
         let Ok(guard) = self.worker.lock() else {

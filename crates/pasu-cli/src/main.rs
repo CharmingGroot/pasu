@@ -153,33 +153,32 @@ fn run_cgroup(root: &std::path::Path) -> PathBuf {
 
 const OTEL_RESOURCE_ATTRIBUTES: &str = "OTEL_RESOURCE_ATTRIBUTES";
 
-/// `OTEL_RESOURCE_ATTRIBUTES` with this run added, keeping what was set.
+/// `OTEL_RESOURCE_ATTRIBUTES` for the command of this run, keeping what was
+/// set. Empty when nothing is left to set.
 ///
-/// None when the identifier would need escaping in the `key=value,…` format:
-/// a mangled claim is worse than no claim.
-fn resource_attributes(existing: Option<&str>, run: &str) -> Option<String> {
+/// A claim inherited from an outer run is always removed: the command is in
+/// this run, and a stale claim would name another. This run is added unless
+/// its identifier would need escaping in the `key=value,…` format, because a
+/// mangled claim is worse than no claim.
+fn resource_attributes(existing: Option<&str>, run: &str) -> String {
     let plain = !run.is_empty()
         && run
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b':'));
-    if !plain {
-        return None;
-    }
-    let claim = format!("{}={run}", pasu_observe::genai::RUN_ATTRIBUTE);
-    // Drop an earlier claim: the last run to wrap the command is the one it is in.
+    let claim = plain.then(|| format!("{}={run}", pasu_observe::genai::RUN_ATTRIBUTE));
     let kept: Vec<&str> = existing
         .unwrap_or("")
         .split(',')
         .map(str::trim)
         .filter(|pair| !pair.is_empty())
-        .filter(|pair| pair.split('=').next() != Some(pasu_observe::genai::RUN_ATTRIBUTE))
+        .filter(|pair| {
+            pair.split('=').next().map(str::trim) != Some(pasu_observe::genai::RUN_ATTRIBUTE)
+        })
         .collect();
-    Some(
-        kept.into_iter()
-            .chain([claim.as_str()])
-            .collect::<Vec<_>>()
-            .join(","),
-    )
+    kept.into_iter()
+        .chain(claim.as_deref())
+        .collect::<Vec<_>>()
+        .join(",")
 }
 
 /// Spawn `command` with the child placed into `cgroup` before exec, so its
@@ -194,8 +193,13 @@ fn spawn_in_cgroup(
     cmd.args(&command[1..]);
     // An agent that exports OpenTelemetry spans then labels them with this run.
     let existing = std::env::var(OTEL_RESOURCE_ATTRIBUTES).ok();
-    if let Some(value) = run.and_then(|run| resource_attributes(existing.as_deref(), run)) {
-        cmd.env(OTEL_RESOURCE_ATTRIBUTES, value);
+    if let Some(run) = run {
+        let value = resource_attributes(existing.as_deref(), run);
+        if value.is_empty() {
+            cmd.env_remove(OTEL_RESOURCE_ATTRIBUTES);
+        } else {
+            cmd.env(OTEL_RESOURCE_ATTRIBUTES, value);
+        }
     }
     // SAFETY: pre_exec 의 클로저는 fork 와 exec 사이에서 돌므로 async-signal-safe
     // 해야 한다. 여기서 하는 일은 getpid 와 이미 열려 있는 경로에 대한 write 뿐이고,
@@ -366,21 +370,39 @@ mod tests {
     #[test]
     fn the_run_is_added_to_the_resource_attributes_the_command_inherits() {
         let key = pasu_observe::genai::RUN_ATTRIBUTE;
-        assert_eq!(
-            resource_attributes(None, "run-a"),
-            Some(format!("{key}=run-a"))
-        );
+        assert_eq!(resource_attributes(None, "run-a"), format!("{key}=run-a"));
         assert_eq!(
             resource_attributes(Some("service.name=agent, team=x"), "run-a"),
-            Some(format!("service.name=agent,team=x,{key}=run-a"))
+            format!("service.name=agent,team=x,{key}=run-a")
         );
-        // A claim inherited from an outer run is replaced, not duplicated.
+        // A claim inherited from an outer run is replaced, not duplicated,
+        // however many times it was set.
         assert_eq!(
-            resource_attributes(Some(&format!("{key}=outer,service.name=agent")), "inner"),
-            Some(format!("service.name=agent,{key}=inner"))
+            resource_attributes(
+                Some(&format!("{key}=outer,service.name=agent, {key} = older")),
+                "inner"
+            ),
+            format!("service.name=agent,{key}=inner")
         );
+    }
+
+    /// An identifier the format cannot carry is not claimed, and neither is
+    /// the run the command was started from: no claim, never a wrong one.
+    #[test]
+    fn an_unrepresentable_run_leaves_no_claim_behind() {
+        let key = pasu_observe::genai::RUN_ATTRIBUTE;
         for unsafe_id in ["", "a,b", "a=b", "a b", "a%2Cb"] {
-            assert_eq!(resource_attributes(None, unsafe_id), None, "{unsafe_id:?}");
+            assert_eq!(resource_attributes(None, unsafe_id), "", "{unsafe_id:?}");
+            assert_eq!(
+                resource_attributes(Some(&format!("service.name=agent,{key}=old")), unsafe_id),
+                "service.name=agent",
+                "{unsafe_id:?}"
+            );
+            assert_eq!(
+                resource_attributes(Some(&format!("{key}=old")), unsafe_id),
+                "",
+                "{unsafe_id:?}"
+            );
         }
     }
 

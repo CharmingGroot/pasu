@@ -198,6 +198,7 @@ fn an_egress_decision_names_the_endpoint_and_a_bad_subject_is_kept_without_one()
     sink.record(&record("app", &tool("bad\u{7}name")));
     sink.record(&record("app", &tool("read")).with_call(Some("call_9")));
     sink.record(&record("app", &tool("read")).with_call(Some("bad\u{7}id")));
+    sink.record(&record("app", &tool("bad\nname")).with_call(Some("good_id")));
     sink.finish().unwrap();
 
     let stored = observations(&path);
@@ -220,7 +221,14 @@ fn an_egress_decision_names_the_endpoint_and_a_bad_subject_is_kept_without_one()
         })
     );
     assert_eq!(stored[3].target, Some(Target::Tool("read".into())));
-    assert_eq!((&stored[4].cause, &stored[4].target), (&None, &None));
+    // Each field stands on its own: a refused one does not take the other.
+    assert_eq!(stored[4].cause, None);
+    assert_eq!(stored[4].target, Some(Target::Tool("read".into())));
+    assert_eq!(stored[5].target, None);
+    assert_eq!(
+        stored[5].cause.as_ref().map(|c| c.id.as_str()),
+        Some("good_id")
+    );
 }
 
 #[test]
