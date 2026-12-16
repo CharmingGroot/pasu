@@ -1,10 +1,17 @@
 # <img src="docs/logo.svg" width="40" align="absmiddle" alt=""> pasu
 
-**AI 에이전트의 도구 호출을 검토하고 Linux에서 외부 연결을 제한합니다.**
+**AI 에이전트가 요청한 일과 실제로 한 일을 실행 단위로 기록하고 정책으로 제한합니다.**
 
 [English](README.en.md) · [배포](docs/deployment.md) · [크레이트 조합](docs/adapting.md) · [운영 예제](docs/operations.md) · [릴리즈](https://github.com/CharmingGroot/pasu/releases) · [Apache 2.0](LICENSE)
 
-예를 들어 에이전트가 송금을 요청하면, 프록시가 모델 응답에서 `transfer_funds`를 찾아 사람이 승인할 때까지 보류합니다. 도구가 직접 네트워크에 연결할 때는 별도로 설정한 Linux 커널 가드가 대상 주소를 검사합니다. 두 기능은 따로 설치할 수 있습니다.
+LLM 게이트웨이는 모델과 주고받은 요청을 봅니다. 에이전트가 실행한 프로세스와 그 프로세스가 직접 연 연결은 게이트웨이를 지나지 않습니다. pasu는 Linux 커널에서 실행별 행위를 기록하고 허용하지 않은 연결을 차단합니다. 이미 사용하는 게이트웨이에는 도구 호출 판정으로 연결합니다.
+
+| 위치 | 확인하는 것 | 강제하는 것 |
+| --- | --- | --- |
+| 게이트웨이 또는 프록시 | 모델이 요청한 도구 호출과 프롬프트 | 정책에 따른 거부와 사람의 승인 |
+| Linux 커널 | 실행한 프로그램, 연결 시도와 부모 프로세스 | 허용 목록에 없는 주소로의 송신 차단 |
+
+두 위치의 기록은 같은 [이벤트 형식](SPEC/events.md)을 사용하고 실행 식별자로 구분합니다. 프롬프트, 도구 인자와 응답 본문은 기록하지 않습니다.
 
 ## 로컬 데모
 
@@ -18,16 +25,21 @@ cargo run --locked -p pasu-ui --example ui_demo
 
 ![pasu 송신 화면에서 커널 필터 연결 상태, 허용 주소와 정책을 확인하는 모습](docs/console.png)
 
-## 적용 범위 선택
+## 현재 범위
 
-| 원하는 작업 | 구성 | 관측 범위 |
+| 기능 | 구성 | 상태 |
 | --- | --- | --- |
-| 도구 호출 검토 | `pasu-proxy` | 프록시를 거친 지원 형식의 모델 응답 |
-| 개인정보 검사 | 프록시와 선택한 검사기 | 요청에서 추출한 프롬프트 텍스트 |
-| 외부 연결 제한 | `pasu run` 또는 `pasu-daemon` | 지정한 Linux cgroup의 송신 대상 주소 |
-| 판정 기록 | `pasu-audit` | 연결한 감사 수신기에 전달된 허용·거부·승인 요청 |
+| 도구 호출의 허용, 거부와 승인 | `pasu-proxy`, Envoy ext_proc, LiteLLM | 0.3.0 |
+| Linux cgroup의 송신 제한 | `pasu run`, `pasu-daemon` | 0.3.0 |
+| 프롬프트의 개인정보 검사와 마스킹 | 프록시의 검사기 | 0.3.0 |
+| 시각을 포함한 판정 기록의 저장과 재생 | `pasu-proxy --journal` | 개발 중 |
+| 실행별 프로그램 실행과 연결 시도 기록 | `pasu run --events` | 개발 중 |
+| 요청과 행위의 연결, 위험 점수 | | [계획](https://github.com/CharmingGroot/pasu/milestones) |
+| OpenTelemetry GenAI 규약에 따른 수신과 송신 | | [계획](https://github.com/CharmingGroot/pasu/issues/155) |
 
-프록시만 설치하면 도구가 직접 연 소켓을 볼 수 없습니다. 커널 가드는 TLS 본문을 해석하지 않으므로 허용된 주소로 어떤 데이터를 보냈는지 알 수 없습니다. 프록시와 커널 가드를 함께 쓸 때는 각각 설정해야 합니다.
+개발 중인 기능은 릴리즈 브랜치에 있으며 crates.io에는 0.3.0이 배포돼 있습니다.
+
+프록시는 도구가 직접 연 소켓을 볼 수 없습니다. 커널 가드는 TLS 본문을 해석하지 않으므로 허용된 주소로 보낸 데이터의 내용을 알 수 없습니다. 판정과 승인 화면이 이미 게이트웨이에 있으면 커널 가드와 기록만 사용할 수 있습니다.
 
 ## 정책 작성
 
@@ -85,6 +97,23 @@ sudo pasu-daemon --policy deploy/rules.yaml --cgroup-path /sys/fs/cgroup/my-agen
 
 IP 주소는 직접 등록하고 정확한 도메인 이름은 주기적으로 다시 조회합니다. 도메인 접미사 규칙과 도구 승인 조건은 커널에서 평가하지 않습니다. DNS와 필요한 종속 서비스가 허용되는지 확인하세요.
 
+## 실행 기록
+
+`--events`를 지정하면 실행의 시작과 종료, 그 사이에 cgroup 안에서 실행한 프로그램과 연결 시도를 JSON 행으로 기록합니다. 기록 파일은 가드된 명령이 쓸 수 없는 위치에 두세요.
+
+```sh
+sudo pasu run --policy deploy/rules.yaml --events /var/log/pasu/run.jsonl -- ./agent
+```
+
+```json
+{"kind":"run_start","claimed_run":"…","scope":{"cgroup":11725,"generation":1704709300000}}
+{"kind":"process_start","target":{"path":"/usr/bin/curl"},"process":{"pid":32632},"parent":{"pid":32630}}
+{"kind":"connect_attempt","target":{"endpoint":{"host":"203.0.113.9","port":443}},"process":{"pid":32632}}
+{"kind":"run_end","claimed_run":"…"}
+```
+
+예시는 일부 필드만 표시했습니다. 두 실행을 동시에 수행해도 각 기록은 자신의 cgroup과 수명 구간에만 연결됩니다. 구간 밖의 기록은 실행에 연결하지 않고 확인 불가로 표시합니다. 저장하지 못한 기록의 건수는 공백 기록에 포함합니다. 프로세스가 종료하지 않은 실행에는 종료 기록을 생략합니다.
+
 ## 요청 검사와 마스킹
 
 검사기는 기본적으로 꺼져 있습니다. 프록시 실행 명령에 필요한 옵션을 추가합니다.
@@ -111,4 +140,4 @@ cargo bench -p pasu-rules -p pasu-proxy
 
 기본 테스트에는 커널 집행 검증이 포함되지 않습니다. [Aya](https://github.com/aya-rs/aya) 기반 커널 코드는 Linux에서 nightly와 `bpf-linker`로 빌드하고 별도 환경에서 시험합니다. YAML 문법은 [Falco](https://github.com/falcosecurity/falco)에서 아이디어를 얻었습니다. Falco 룰 전체를 실행하는 기능은 없습니다.
 
-다중 실행의 이벤트 상관분석, 위험 점수와 점수 개선은 [로드맵](https://github.com/CharmingGroot/pasu/milestones)에서 추적합니다.
+실행 내 관계 구성과 상관분석, 위험 점수와 점수 개선은 [로드맵](https://github.com/CharmingGroot/pasu/milestones)에서 추적합니다.

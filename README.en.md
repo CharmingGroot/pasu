@@ -1,10 +1,17 @@
 # <img src="docs/logo.svg" width="40" align="absmiddle" alt=""> pasu
 
-**Review AI agent tool calls and restrict outbound connections on Linux.**
+**Record what an AI agent asked for and what it did, per run, and limit both by policy.**
 
 [한국어](README.md) · [Deployment](docs/deployment.md) · [Crate guide](docs/adapting.md) · [Operations](docs/operations.md) · [Releases](https://github.com/CharmingGroot/pasu/releases) · [Apache 2.0](LICENSE)
 
-When a model asks to call `transfer_funds`, the proxy can hold the response for human approval. If a tool opens its own socket, a separately configured Linux guard checks the destination address. You can deploy either control independently.
+An LLM gateway sees the requests exchanged with the model. The processes an agent starts, and the connections those processes open themselves, never pass through it. pasu records what each run does in the Linux kernel and drops connections the policy does not allow. It attaches to the gateway you already run to judge tool calls.
+
+| Where | What it sees | What it enforces |
+| --- | --- | --- |
+| Gateway or proxy | Tool calls the model proposed, and prompts | Refusal by policy and human approval |
+| Linux kernel | Programs executed, connection attempts and parent processes | Dropping egress to addresses outside the allowlist |
+
+Both sides write the same [event format](SPEC/events.md), separated by a run identifier. Prompts, tool arguments and response bodies are not recorded.
 
 ## Local demo
 
@@ -18,16 +25,21 @@ The demo uses a mock socket. Adding or removing an IP leaves the host network po
 
 ![The pasu egress view shows the kernel attachment, permitted addresses and policy rules](docs/console.png)
 
-## Choose your controls
+## Current scope
 
-| Goal | Component | Coverage |
+| Capability | Component | Status |
 | --- | --- | --- |
-| Review tool calls | `pasu-proxy` | Supported model responses routed through the proxy |
-| Inspect sensitive data | Proxy with an inspector | Prompt text extracted from requests |
-| Restrict outbound connections | `pasu run` or `pasu-daemon` | Destination addresses for a selected Linux cgroup |
-| Record decisions | `pasu-audit` | Allow, deny and approval requests delivered to a configured sink |
+| Allow, refuse or approve tool calls | `pasu-proxy`, Envoy ext_proc, LiteLLM | 0.3.0 |
+| Restrict egress for a Linux cgroup | `pasu run`, `pasu-daemon` | 0.3.0 |
+| Inspect and redact personal data in prompts | Proxy inspectors | 0.3.0 |
+| Store and replay decisions with their time | `pasu-proxy --journal` | In development |
+| Record programs executed and connections attempted per run | `pasu run --events` | In development |
+| Linking requests to actions, risk scoring | | [Planned](https://github.com/CharmingGroot/pasu/milestones) |
+| OpenTelemetry GenAI conventions, in and out | | [Planned](https://github.com/CharmingGroot/pasu/issues/155) |
 
-The proxy cannot see direct socket connections. The kernel guard cannot read TLS payloads or determine what data an agent sent to an allowed address. To use both controls, configure each one.
+Capabilities in development are on the release branch. crates.io has 0.3.0.
+
+The proxy cannot see direct socket connections. The kernel guard cannot read TLS payloads or determine what data an agent sent to an allowed address. If your gateway already handles refusal and approval, use the kernel guard and the records alone.
 
 ## Write a policy
 
@@ -85,6 +97,23 @@ sudo pasu-daemon --policy deploy/rules.yaml --cgroup-path /sys/fs/cgroup/my-agen
 
 The guard installs literal IPs and periodically resolves exact domain names. The kernel cannot evaluate domain suffixes or tool approvals. Check access to DNS and other services the workload needs.
 
+## Run records
+
+With `--events`, pasu writes the start and end of the run and, between them, each program executed and each connection attempted in its cgroup, as JSON lines. Keep the file where the guarded command cannot write.
+
+```sh
+sudo pasu run --policy deploy/rules.yaml --events /var/log/pasu/run.jsonl -- ./agent
+```
+
+```json
+{"kind":"run_start","claimed_run":"…","scope":{"cgroup":11725,"generation":1704709300000}}
+{"kind":"process_start","target":{"path":"/usr/bin/curl"},"process":{"pid":32632},"parent":{"pid":32630}}
+{"kind":"connect_attempt","target":{"endpoint":{"host":"203.0.113.9","port":443}},"process":{"pid":32632}}
+{"kind":"run_end","claimed_run":"…"}
+```
+
+The example shows some of the fields. Two runs at once stay apart: a record is bound to a run only inside that run's cgroup and lifetime. A record outside every lifetime is kept without a run and marked unknown. Records the kernel could not store are counted in a gap record. A run that leaves a process behind gets no end record.
+
 ## Request inspection and redaction
 
 Inspectors are off by default. Append the relevant options to the proxy command.
@@ -111,4 +140,4 @@ cargo bench -p pasu-rules -p pasu-proxy
 
 The default tests skip kernel enforcement. Build the [Aya](https://github.com/aya-rs/aya) components with nightly and `bpf-linker` on Linux and test them in an isolated environment. [Falco](https://github.com/falcosecurity/falco) inspired the YAML syntax. The policy engine does not execute the full Falco rule language.
 
-The [roadmap](https://github.com/CharmingGroot/pasu/milestones) tracks cross-run evidence attribution, incident correlation, risk scoring and scoring improvements.
+The [roadmap](https://github.com/CharmingGroot/pasu/milestones) tracks relations within a run, incident correlation, risk scoring and scoring improvements.
