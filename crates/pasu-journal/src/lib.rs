@@ -2,9 +2,11 @@
 //! All I/O failures are returned to the host for explicit coverage reporting.
 #![forbid(unsafe_code)]
 
+mod anchor;
 mod import;
 mod storage;
 mod worker;
+pub use anchor::{Anchor, AnchorError, Anchoring};
 pub use import::{Imported, LegacyDecision};
 use pasu_events::Event;
 use sqlite::{Connection, OpenFlags, State};
@@ -229,15 +231,31 @@ impl Reader {
     /// # Errors
     /// On a storage error. A broken chain is a [`Finding`], not an error.
     pub fn verify(&self) -> Result<Chain, Error> {
+        Ok(self.check(None)?.0)
+    }
+
+    /// [`Reader::verify`], and how the store relates to `anchor`. Both are
+    /// read from one snapshot, so a record added meanwhile is in neither.
+    ///
+    /// # Errors
+    /// On a storage error.
+    pub fn verify_against(&self, anchor: &Anchor) -> Result<(Chain, Anchoring), Error> {
+        let (chain, anchoring) = self.check(Some(anchor))?;
+        Ok((chain, anchoring.unwrap_or(Anchoring::OtherStore)))
+    }
+
+    fn check(&self, anchor: Option<&Anchor>) -> Result<(Chain, Option<Anchoring>), Error> {
         if !self.chained {
-            return Ok(Chain {
+            let chain = Chain {
                 store: String::new(),
                 first: 0,
+                start_link: String::new(),
                 records: 0,
                 unchained: 0,
                 head: None,
                 finding: Finding::NoChain,
-            });
+            };
+            return Ok((chain, anchor.map(|_| Anchoring::OtherStore)));
         }
         let tx = Transaction::read(&self.db)?;
         let (origin_seq, mut previous, store) = origin(&self.db)?;
@@ -246,6 +264,9 @@ impl Reader {
             .prepare("SELECT seq,body,link FROM events ORDER BY seq")?;
         let (mut expected, mut records, mut unchained) = (origin_seq + 1, 0, 0);
         let mut finding = Finding::Intact;
+        let start_link = previous;
+        // The link found at the anchored position, if the chain reaches it.
+        let mut anchored = None;
         while q.next()? == State::Row {
             let seq: i64 = q.read(0)?;
             if seq <= origin_seq {
@@ -265,6 +286,9 @@ impl Reader {
             match (body, stored) {
                 (Ok(body), Ok(Some(stored))) if stored == link(&previous, seq, &body) => {
                     previous = stored;
+                    if anchor.is_some_and(|a| a.last_seq == seq) {
+                        anchored = Some(stored);
+                    }
                 }
                 _ => {
                     finding = Finding::Altered { seq };
@@ -290,14 +314,56 @@ impl Reader {
             }
         }
         tx.commit()?;
-        Ok(Chain {
-            store: hex(&store),
+        let last = expected - 1;
+        let store = hex(&store);
+        let anchoring = anchor.map(|anchor| {
+            let seq = anchor.last_seq;
+            if anchor.medium != anchor::MEDIUM_JOURNAL
+                || anchor.domain != anchor::DOMAIN_JOURNAL
+                || anchor.store != store
+            {
+                Anchoring::OtherStore
+            } else if seq < origin_seq {
+                Anchoring::Older {
+                    seq,
+                    first: origin_seq + 1,
+                }
+            } else if seq == origin_seq {
+                // The anchored record was the newest one retention removed,
+                // and its link is kept as the start of the chain.
+                if anchor.head == hex(&start_link) {
+                    Anchoring::Matches {
+                        seq,
+                        after: records,
+                    }
+                } else {
+                    Anchoring::Conflict { seq }
+                }
+            } else if let Some(found) = anchored {
+                if anchor.head == hex(&found) {
+                    Anchoring::Matches {
+                        seq,
+                        after: u64::try_from(last - seq).unwrap_or(0),
+                    }
+                } else {
+                    Anchoring::Conflict { seq }
+                }
+            } else if finding == Finding::Intact {
+                Anchoring::Ahead { seq, last }
+            } else {
+                Anchoring::NotReached { seq }
+            }
+        });
+        let chain = Chain {
+            store,
             first: origin_seq + 1,
+            start_link: hex(&start_link),
             records,
             unchained,
             head: (finding == Finding::Intact).then(|| hex(&previous)),
             finding,
-        })
+        };
+        Ok((chain, anchoring))
     }
 }
 
@@ -335,6 +401,8 @@ pub struct Chain {
     /// The first sequence number the chain covers. Earlier records were
     /// removed by retention or written before the chain.
     pub first: i64,
+    /// The link before the record at `first`, in hex.
+    pub start_link: String,
     /// Records checked and found intact before the finding.
     pub records: u64,
     /// Records present that the chain does not cover.
@@ -342,6 +410,26 @@ pub struct Chain {
     /// The link of the newest record, in hex. None unless intact.
     pub head: Option<String>,
     pub finding: Finding,
+}
+
+impl Chain {
+    /// The anchor for the newest verified record. None unless the chain is
+    /// intact: a broken chain is not written down as a reference.
+    #[must_use]
+    pub fn anchor(&self) -> Option<Anchor> {
+        let head = self.head.clone()?;
+        let records = i64::try_from(self.records).ok()?;
+        Some(Anchor {
+            medium: anchor::MEDIUM_JOURNAL.into(),
+            domain: anchor::DOMAIN_JOURNAL.into(),
+            store: self.store.clone(),
+            origin_seq: self.first - 1,
+            origin_link: self.start_link.clone(),
+            last_seq: self.first - 1 + records,
+            head,
+            unchained: self.unchained,
+        })
+    }
 }
 
 impl Journal {

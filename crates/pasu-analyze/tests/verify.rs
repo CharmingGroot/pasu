@@ -149,3 +149,112 @@ fn a_file_that_is_not_a_journal_is_an_error_and_not_a_finding() {
     assert!(String::from_utf8_lossy(&out.stderr).contains("check journal"));
     assert!(!missing.exists());
 }
+
+#[test]
+fn an_anchor_kept_elsewhere_exposes_what_the_chain_alone_accepts() {
+    let dir = tempfile::tempdir().unwrap();
+    let live = journal(dir.path(), 1_000, 5);
+    let anchor = dir.path().join("kept.anchor");
+    let export = ["--export-anchor", anchor.to_str().unwrap()];
+    let (code, text) = verify(&live, &export);
+    assert_eq!(code, Some(0), "{text}");
+    assert!(text.contains("anchor written"), "{text}");
+    let written = std::fs::read_to_string(&anchor).unwrap();
+    assert!(
+        written.starts_with("pasu-anchor v1\nmedium journal\n"),
+        "{written}"
+    );
+    assert!(written.contains("\nlast-seq 5\n"));
+    // An anchor that exists is never replaced.
+    let out = Command::new(BIN)
+        .args(["verify", "--journal", live.to_str().unwrap()])
+        .args(export)
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    assert_eq!(std::fs::read_to_string(&anchor).unwrap(), written);
+
+    // The journal grows: the anchor still holds, the old head does not.
+    {
+        let mut db = Journal::open(&live, 1_000).unwrap();
+        let line = r#"{"version":1,"source":"pasu-proxy","id":"later","evidence":"sha256:x",
+            "occurred":{"clock":"unix","ns":9,"precision_ns":1},
+            "collected":{"clock":"unix","ns":9,"precision_ns":1},
+            "quality":"observed","kind":"decision","verdict":"deny"}"#;
+        db.append(&Event::decode(line).unwrap()).unwrap();
+    }
+    let with = ["--anchor", anchor.to_str().unwrap(), "--format", "json"];
+    let report = |path: &Path| -> (Option<i32>, Value) {
+        let (code, stdout) = verify(path, &with);
+        (code, serde_json::from_str(&stdout).unwrap())
+    };
+    let (code, sound) = report(&live);
+    assert_eq!(code, Some(0));
+    assert_eq!(
+        sound["anchor"],
+        serde_json::json!({"status": "matches", "anchored_through": 5, "local_only": 1})
+    );
+
+    let cases = [
+        // The newest anchored record removed and the counter reset.
+        (
+            "cut.db",
+            "DELETE FROM events WHERE seq>=5; UPDATE sqlite_sequence SET seq=4 WHERE name='events'",
+            serde_json::json!({"status": "ahead", "seq": 5, "last": 4}),
+        ),
+        // A record changed: the chain itself breaks before the anchor.
+        (
+            "changed.db",
+            "UPDATE events SET body=replace(body,'deny','allow') WHERE seq=3",
+            serde_json::json!({"status": "not_reached", "seq": 5}),
+        ),
+    ];
+    for (name, sql, expected) in cases {
+        let (code, found) = report(&changed(&live, name, sql));
+        assert_eq!(code, Some(1), "{name}");
+        assert_eq!(found["anchor"], expected, "{name}");
+        assert_eq!(found["passes"], false, "{name}");
+    }
+    // Without the anchor the first of them passes: the chain alone accepts it.
+    let cut = dir.path().join("cut.db");
+    assert_eq!(verify(&cut, &[]).0, Some(0));
+
+    // A record that existed only after the anchor and was then removed is
+    // not found by the anchor either. The output says what is local only.
+    let trimmed = changed(
+        &live,
+        "trimmed.db",
+        "DELETE FROM events WHERE seq=6; UPDATE sqlite_sequence SET seq=5 WHERE name='events'",
+    );
+    let (code, found) = report(&trimmed);
+    assert_eq!(code, Some(0));
+    assert_eq!(found["anchor"]["local_only"], 0);
+
+    // An anchor of another journal, and a file that is not an anchor.
+    let other_dir = tempfile::tempdir().unwrap();
+    let other = journal(other_dir.path(), 1_000, 5);
+    let (code, found) = report(&other);
+    assert_eq!(code, Some(1));
+    assert_eq!(found["anchor"]["status"], "other_store");
+    let junk = dir.path().join("junk.anchor");
+    std::fs::write(&junk, "pasu-anchor v9\n").unwrap();
+    let out = Command::new(BIN)
+        .args(["verify", "--journal", live.to_str().unwrap()])
+        .args(["--anchor", junk.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    assert!(out.stdout.is_empty());
+}
+
+#[test]
+fn nothing_is_exported_for_a_journal_that_does_not_verify() {
+    let dir = tempfile::tempdir().unwrap();
+    let sound = journal(dir.path(), 1_000, 4);
+    let broken = changed(&sound, "broken.db", "DELETE FROM events WHERE seq=2");
+    let anchor = dir.path().join("never.anchor");
+    let (code, text) = verify(&broken, &["--export-anchor", anchor.to_str().unwrap()]);
+    assert_eq!(code, Some(1));
+    assert!(text.contains("no anchor written"), "{text}");
+    assert!(!anchor.exists());
+}

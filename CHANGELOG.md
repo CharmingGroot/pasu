@@ -87,6 +87,11 @@ All notable changes to pasu are documented here. The format follows
   head kept outside the file. Retention is not reported. A schema 1 file is
   upgraded by a writer and its earlier rows stay outside the chain.
   ([#158](https://github.com/CharmingGroot/pasu/issues/158))
+- **Journal anchors.** `pasu-analyze verify --export-anchor` writes one point
+  of the hash chain in a versioned text form, and `--anchor` compares a
+  journal with an earlier one: it tells a rewrite, a removed or restored tail,
+  retention and another store apart. Nothing is sent anywhere.
+  ([#158](https://github.com/CharmingGroot/pasu/issues/158))
 
 ## [0.3.0] - 2026-12-16
 
