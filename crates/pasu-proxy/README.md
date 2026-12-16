@@ -9,13 +9,20 @@ Rust 1.86.
 
 ```sh
 cargo install --locked pasu-proxy
+echo 'approvers:' > approvers.yaml
+pasu-proxy --issue-approver alice >> approvers.yaml
 pasu-proxy --policy rules.yaml --upstream https://api.openai.com \
-  --listen 127.0.0.1:8788 --ui 127.0.0.1:8789
+  --listen 127.0.0.1:8788 --ui 127.0.0.1:8789 --approvers approvers.yaml
 ```
 
 Set the agent's API base URL to `http://127.0.0.1:8788/v1`. See
 [`pasu-rules`](https://crates.io/crates/pasu-rules) for the policy format.
-Opening the console URL printed at startup allows a person to approve requests.
+
+`--issue-approver` prints the registry entry on standard output and the token
+on standard error, once. Give the token to that approver only. The console URL
+printed at startup opens the queue; an approver signs in there with the token
+to answer, and the decision records name them. Without `--approvers` every
+request that needs approval is denied.
 
 | Front end | Option |
 | --- | --- |

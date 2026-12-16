@@ -426,7 +426,7 @@ impl<E: RuleEngine> Guard<E, DenyAll> {
             layer: layer.into(),
             session: session(),
             requests: core::sync::atomic::AtomicU64::new(0),
-            identify: false,
+            identify: true,
         }
     }
 }
@@ -442,7 +442,7 @@ impl<E: RuleEngine, A: Approver> Guard<E, A> {
             layer: layer.into(),
             session: session(),
             requests: core::sync::atomic::AtomicU64::new(0),
-            identify: false,
+            identify: true,
         }
     }
 
@@ -453,9 +453,13 @@ impl<E: RuleEngine, A: Approver> Guard<E, A> {
     }
 
     /// Whether an approval counts only when the response names a verified
-    /// approver. With it on, an approver that cannot say who answered never
-    /// allows anything, including one written against
-    /// [`Approver::approve`] alone. Off by default.
+    /// approver. On by default: an approver that cannot say who answered
+    /// never allows anything, including one written against
+    /// [`Approver::approve`] alone.
+    ///
+    /// Turning it off accepts an approval from nobody in particular. That is
+    /// for an embedder whose approver has not been moved to
+    /// [`Approver::respond`] yet; the decision records then name no approver.
     #[must_use]
     pub fn require_identified_approver(mut self, required: bool) -> Self {
         self.identify = required;
@@ -724,7 +728,14 @@ mod tests {
             block_on(g.decide(&tool_event())),
             Verdict::Deny(_)
         )); // DenyAll
+            // A yes that names nobody is not an approval.
         let g = Guard::with_approver(FixedEngine(Verdict::Ask("c".into())), YesApprover, "test");
+        assert!(matches!(
+            block_on(g.decide(&tool_event())),
+            Verdict::Deny(_)
+        ));
+        let g = Guard::with_approver(FixedEngine(Verdict::Ask("c".into())), YesApprover, "test")
+            .require_identified_approver(false);
         assert_eq!(block_on(g.decide(&tool_event())), Verdict::Allow);
     }
 

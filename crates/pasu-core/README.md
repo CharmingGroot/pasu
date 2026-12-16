@@ -56,9 +56,10 @@ async fn may_run(tool: &str, arguments: &str) -> bool {
 - The audit subject is the tool name or `host:port`. Tool arguments are excluded.
 - An `Ask` gets a request key before anything is recorded. The approver
   receives it through `Approver::respond` and answers with how the request
-  ended and, where it verified one, who answered. Only an approval allows.
-  `require_identified_approver(true)` also refuses an approval that names
-  nobody. The key and the answer reach a sink through
+  ended and, where it verified one, who answered. Only an approval that
+  names a verified approver allows. An approver written against `approve`
+  alone names nobody, so its `true` is denied until it implements `respond`;
+  `require_identified_approver(false)` accepts it meanwhile. The key and the answer reach a sink through
   `AuditSink::record_with` and are never part of the serialized record.
 - `decide_call` labels the records with the provider's tool call identifier.
   The label is not serialized and never changes a verdict.

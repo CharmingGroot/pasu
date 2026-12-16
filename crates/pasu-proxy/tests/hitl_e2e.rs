@@ -19,7 +19,7 @@ use axum::{
 use pasu_core::{Guard, VerdictKind};
 use pasu_proxy::{router, Judge, Provider, ProxyState};
 use pasu_rules::RulesetEngine;
-use pasu_ui::{AuditFeed, UiApprover};
+use pasu_ui::{approvers, Actor, Approvers, AuditFeed, UiApprover};
 use tower::ServiceExt;
 
 // `ask` 규칙이 있는 운영형 룰셋. 나머지는 fail-closed.
@@ -70,7 +70,16 @@ fn proxy_with_timeout(
     upstream_base: String,
     timeout: Duration,
 ) -> (Router, pasu_ui::AppState, AuditFeed) {
-    let approver = UiApprover::with_timeout(timeout);
+    proxy_with_approver(
+        upstream_base,
+        UiApprover::identified(registry().0.clone(), timeout),
+    )
+}
+
+fn proxy_with_approver(
+    upstream_base: String,
+    approver: UiApprover,
+) -> (Router, pasu_ui::AppState, AuditFeed) {
     let approvals = approver.state();
     let feed = AuditFeed::new(8);
     let state = Arc::new(ProxyState {
@@ -92,6 +101,18 @@ fn proxy_with_timeout(
     (router(state), approvals, feed)
 }
 
+/// 운영자가 등록한 승인자 한 명과, 그 토큰으로 확인된 주체.
+fn registry() -> &'static (Approvers, Actor) {
+    static REGISTRY: std::sync::OnceLock<(Approvers, Actor)> = std::sync::OnceLock::new();
+    REGISTRY.get_or_init(|| {
+        let issued = approvers::issue("operator-1").expect("token");
+        let registry =
+            Approvers::from_yaml(&format!("approvers:\n{}", issued.entry)).expect("registry");
+        let actor = registry.authenticate(&issued.token).expect("registered");
+        (registry, actor)
+    })
+}
+
 fn verdicts(feed: &AuditFeed) -> Vec<VerdictKind> {
     feed.recent().iter().map(|r| r.verdict).collect()
 }
@@ -106,10 +127,10 @@ fn request_for(tool: &str) -> Request<Body> {
 }
 
 /// 승인 대기열에 항목이 뜰 때까지 기다린다(폴링). 뜨면 그 id 를 준다.
-async fn wait_for_pending(approvals: &pasu_ui::AppState) -> (u64, String) {
+async fn wait_for_pending(approvals: &pasu_ui::AppState) -> (String, String) {
     for _ in 0..100 {
-        if let Some(first) = approvals.list().into_iter().next() {
-            return first;
+        if let Some(first) = approvals.waiting().into_iter().next() {
+            return (first.request, first.reason);
         }
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
@@ -137,9 +158,10 @@ async fn ask_is_held_then_approved_and_the_call_proceeds() {
     );
 
     // 사람이 승인한다.
-    assert!(
-        approvals.decide(id, true),
-        "대기 중인 id 를 해소할 수 있어야 한다"
+    assert_eq!(
+        approvals.answer(&id, true, &registry().1),
+        pasu_ui::Answer::Applied,
+        "대기 중인 요청에 응답할 수 있어야 한다"
     );
 
     // 승인 뒤에야 응답이 나오고, 통과한다.
@@ -169,7 +191,10 @@ async fn ask_is_held_then_denied_and_the_call_is_blocked() {
     let pending_req = tokio::spawn(async move { app.oneshot(request_for("transfer_funds")).await });
 
     let (id, _) = wait_for_pending(&approvals).await;
-    assert!(approvals.decide(id, false));
+    assert_eq!(
+        approvals.answer(&id, false, &registry().1),
+        pasu_ui::Answer::Applied
+    );
 
     let resp = pending_req
         .await
@@ -216,4 +241,47 @@ async fn allowed_tool_is_not_sent_to_the_approval_queue() {
         "allow 판정은 사람을 부르지 않는다"
     );
     assert_eq!(verdicts(&feed), [VerdictKind::Allow]);
+}
+
+/// 승인자를 밝히지 않은 긍정 응답은 승인이 아니다. 개인 토큰 도입 전에는 이
+/// 경로(대기열 번호만으로 승인)가 호출을 통과시켰다.
+#[tokio::test]
+async fn an_approval_that_names_no_approver_blocks_the_call() {
+    let (app, approvals, feed) = proxy_with_ui(spawn_mock_upstream().await);
+    let pending_req = tokio::spawn(async move { app.oneshot(request_for("transfer_funds")).await });
+
+    wait_for_pending(&approvals).await;
+    let (number, _) = approvals.list().remove(0);
+    assert!(approvals.decide(number, true));
+
+    let resp = pending_req
+        .await
+        .expect("요청 태스크")
+        .expect("프록시 응답");
+    assert_eq!(resp.status(), StatusCode::FORBIDDEN);
+    let records = feed.recent();
+    assert_eq!(records[1].verdict, VerdictKind::Deny);
+    assert_eq!(
+        records[1].reason.as_deref(),
+        Some("approval not accepted, approver not identified (HITL): moves money")
+    );
+}
+
+/// 등록된 승인자가 없으면 기다리지 않고 거부한다.
+#[tokio::test]
+async fn with_no_approver_registered_an_ask_is_blocked_without_waiting() {
+    let (app, approvals, feed) = proxy_with_approver(
+        spawn_mock_upstream().await,
+        UiApprover::with_timeout(Duration::from_secs(600)),
+    );
+    let resp = tokio::time::timeout(
+        Duration::from_secs(5),
+        app.oneshot(request_for("transfer_funds")),
+    )
+    .await
+    .expect("승인 대기 시간만큼 기다리지 않아야 한다")
+    .expect("프록시 응답");
+    assert_eq!(resp.status(), StatusCode::FORBIDDEN);
+    assert!(approvals.list().is_empty());
+    assert_eq!(verdicts(&feed), [VerdictKind::Ask, VerdictKind::Deny]);
 }
