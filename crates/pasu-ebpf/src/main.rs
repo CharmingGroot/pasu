@@ -370,17 +370,38 @@ fn is_watched(path: &[u8; OBS_PATH_MAX], len: usize) -> bool {
     false
 }
 
-/// A watched process asked to open a path. The path is the argument as the
-/// process wrote it: relative paths and links are not resolved.
-fn observe_open(ctx: &TracePointContext, field: u32) -> u32 {
-    let Some(cgroup) = watched() else {
+/// The path argument of an open that has started and not returned, by thread.
+#[map]
+static OPENING: HashMap<u64, u64> = HashMap::with_max_entries(4096, 0);
+
+/// A watched process entered `openat` or `openat2`. Only the pointer is kept:
+/// the string may not be readable yet, because a page that was never touched
+/// since a fork is not mapped until the kernel itself reads it.
+fn open_entered(ctx: &TracePointContext, field: u32) -> u32 {
+    if watched().is_none() {
         return 0;
-    };
+    }
     let offset = config(field);
     if offset == 0 || offset > MAX_FIELD_OFFSET {
         return 0;
     }
     let Ok(user_path) = (unsafe { ctx.read_at::<u64>(offset as usize) }) else {
+        return 0;
+    };
+    let _ = OPENING.insert(&bpf_get_current_pid_tgid(), &user_path, 0);
+    0
+}
+
+/// The open returned, so the kernel has read the path and it can be read here.
+/// The path is the argument as the process wrote it: relative paths and links
+/// are not resolved, and another thread may have changed it meanwhile.
+fn open_returned() -> u32 {
+    let thread = bpf_get_current_pid_tgid();
+    let Some(user_path) = (unsafe { OPENING.get(&thread) }).copied() else {
+        return 0;
+    };
+    let _ = OPENING.remove(&thread);
+    let Some(cgroup) = watched() else {
         return 0;
     };
     let Some(scratch) = PATH_SCRATCH.get_ptr_mut(0) else {
@@ -389,13 +410,15 @@ fn observe_open(ctx: &TracePointContext, field: u32) -> u32 {
     let scratch = unsafe { &mut *scratch };
     let Ok(read) = (unsafe { bpf_probe_read_user_str_bytes(user_path as *const u8, scratch) })
     else {
+        // An open that cannot be named may have been a watched one.
+        count_lost();
         return 0;
     };
     let len = read.len();
     if !is_watched(scratch, len) {
         return 0;
     }
-    let pid = (bpf_get_current_pid_tgid() >> 32) as u32;
+    let pid = (thread >> 32) as u32;
     let info = unsafe { PROCS.get(&pid) };
     let Some(mut slot) = OBSERVED.reserve::<ObsEvent>(0) else {
         count_lost();
@@ -423,13 +446,19 @@ fn observe_open(ctx: &TracePointContext, field: u32) -> u32 {
 /// `openat(2)` entry.
 #[tracepoint]
 pub fn pasu_openat(ctx: TracePointContext) -> u32 {
-    observe_open(&ctx, CFG_OPENAT_FILENAME)
+    open_entered(&ctx, CFG_OPENAT_FILENAME)
 }
 
 /// `openat2(2)` entry.
 #[tracepoint]
 pub fn pasu_openat2(ctx: TracePointContext) -> u32 {
-    observe_open(&ctx, CFG_OPENAT2_FILENAME)
+    open_entered(&ctx, CFG_OPENAT2_FILENAME)
+}
+
+/// `openat(2)` and `openat2(2)` exit.
+#[tracepoint]
+pub fn pasu_open_exit(_ctx: TracePointContext) -> u32 {
+    open_returned()
 }
 
 fn observe_connect(family: u8, addr: [u8; 16], port: u16) {

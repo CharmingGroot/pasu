@@ -219,6 +219,15 @@ fn attach_file_observation(ebpf: &mut aya::Ebpf, paths: &[String]) -> anyhow::Re
             .try_into()?;
         tracepoint.load()?;
         tracepoint.attach("syscalls", event)?;
+        // The path is read when the call returns: see the kernel program.
+        let returned: &mut TracePoint = ebpf
+            .program_mut("pasu_open_exit")
+            .context("program pasu_open_exit not found")?
+            .try_into()?;
+        if returned.fd().is_err() {
+            returned.load()?;
+        }
+        returned.attach("syscalls", &event.replace("sys_enter_", "sys_exit_"))?;
     }
     Ok(())
 }
