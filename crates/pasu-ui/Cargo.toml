@@ -1,6 +1,6 @@
 [package]
 name = "pasu-ui"
-version = "0.2.0"
+version.workspace = true
 description = "Web console for pasu: approve or deny held agent actions and review audit records"
 keywords = ["agent", "approval", "guardrail", "security", "audit"]
 readme = "README.md"
@@ -19,7 +19,7 @@ repository.workspace = true
 rust-version.workspace = true
 
 [dependencies]
-pasu-core = { version = "0.2.0", path = "../pasu-core" }
+pasu-core.workspace = true
 serde = { workspace = true }
 serde_json = { workspace = true }
 yaml_serde.workspace = true

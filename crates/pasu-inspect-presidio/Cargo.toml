@@ -1,6 +1,6 @@
 [package]
 name = "pasu-inspect-presidio"
-version = "0.2.0"
+version.workspace = true
 description = "Read Microsoft Presidio recognizer YAML as a pasu Inspector, reporting what does not survive the conversion"
 keywords = ["pii", "presidio", "privacy", "llm", "guardrail"]
 categories = ["text-processing"]
@@ -18,10 +18,10 @@ repository.workspace = true
 rust-version.workspace = true
 
 [dependencies]
-pasu-core = { version = "0.2.0", path = "../pasu-core" }
+pasu-core.workspace = true
 regex = { version = "1", default-features = false, features = ["std", "perf", "unicode-perl"] }
 serde = { version = "1", features = ["derive"] }
 yaml_serde.workspace = true
 
 [dev-dependencies]
-pasu-core = { version = "0.2.0", path = "../pasu-core" }
+pasu-core.workspace = true
