@@ -89,3 +89,25 @@ section together when raising the version.
 - The spans come from the application, so they carry no scope or process and
   the run is a claim. `pasu run --events` sets `pasu.run.id` for the command
   through `OTEL_RESOURCE_ATTRIBUTES`.
+
+### Replaying an export file
+
+`pasu-analyze replay --otlp-json FILE` reads a trace export from a local
+file, decided in [#155](https://github.com/CharmingGroot/pasu/issues/155) and
+[#194](https://github.com/CharmingGroot/pasu/issues/194). Nothing listens on a
+network and neither a guard nor a collector runs.
+
+| Property | Rule |
+| --- | --- |
+| Form | One OTLP/JSON object with `resourceSpans`, in UTF-8. A JSONL dump, binary protobuf and a stream are refused |
+| Size | 16 MiB a file and 64 MiB for all files of one replay, checked before parsing. Over either, the replay fails |
+| Source | Always `app.otlp`. The file cannot choose it, and that source cannot be named as a launcher or a broker |
+| Collection time | `--otlp-collected-unix-ns`, required. An export does not record it. A span's time or the present moment is never used in its place |
+| Identity | Trace and span identifier. An exact repeat is dropped and counted. Records that share the identifier and differ are a conflict, and none of them is used |
+| Counts | Tool requests, other spans, rejected tool executions, duplicates and conflicts are reported apart |
+| Errors | Name the file and the rule. Never a part of its content |
+
+A replay of record files and journals alone prints no `otlp` section and is
+otherwise what it was. Which fields a real framework fills without extra
+instrumentation is not established here: these rules are checked against
+synthetic exports.

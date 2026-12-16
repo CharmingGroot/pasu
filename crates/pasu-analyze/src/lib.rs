@@ -4,7 +4,8 @@
 //! [`pasu_journal::Reader`], which neither reads nor moves the consumer
 //! cursor, so this can run beside the guard that writes the journal.
 
-use std::io::BufRead;
+use std::collections::BTreeMap;
+use std::io::{BufRead, Read};
 use std::path::Path;
 
 use anyhow::Context as _;
@@ -12,9 +13,37 @@ use pasu_correlation::{
     Analysis, Approval, Cause, CauseLevel, Edge, Incident, Key, Level, Membership, Note, Outcome,
     Reason,
 };
-use pasu_events::Event;
+use pasu_events::{Clock, Event, Time};
 use pasu_journal::{Anchoring, Chain, Finding, Reader, Record};
 use serde_json::{json, Value};
+
+/// The source every record read from an OTLP/JSON file gets. The file's own
+/// content cannot choose another, so it cannot pass for a launcher or a
+/// broker. The program refuses to trust this source as either.
+pub const OTLP_SOURCE: &str = "app.otlp";
+/// The most bytes read from one OTLP/JSON file.
+pub const OTLP_FILE_LIMIT: u64 = 16 * 1024 * 1024;
+/// The most bytes read from all OTLP/JSON files of one replay.
+pub const OTLP_TOTAL_LIMIT: u64 = 64 * 1024 * 1024;
+
+/// What the OTLP/JSON files held. Every count is of spans, except `files`.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct Otlp {
+    pub files: u64,
+    /// Bytes read, checked against the limits before any parsing.
+    pub bytes: u64,
+    /// Tool executions that became tool request records.
+    pub tool_requests: u64,
+    /// Spans that are not tool executions under the supported names.
+    pub other_spans: u64,
+    /// Tool executions that could not be used.
+    pub rejected: u64,
+    /// Tool executions that repeat an earlier one exactly. Kept once.
+    pub duplicates: u64,
+    /// Tool executions that share a trace and span identifier with a
+    /// different one. Both are kept, and the analysis uses neither.
+    pub conflicts: u64,
+}
 
 /// What was read, and what was not.
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -27,6 +56,8 @@ pub struct Input {
     pub evicted: u64,
     /// The hash chain check of each journal, in the order given.
     pub chains: Vec<Chain>,
+    /// Set once an OTLP/JSON file was read.
+    pub otlp: Option<Otlp>,
 }
 
 impl Input {
@@ -48,6 +79,91 @@ impl Input {
             }
         }
         Ok(())
+    }
+
+    /// Add the tool executions of one OTLP/JSON trace export.
+    ///
+    /// The file is one JSON object with `resourceSpans`, in UTF-8. Its size
+    /// is checked before anything is parsed. `collected_ns` is when the
+    /// export was collected, on the Unix clock: the file does not say, and
+    /// neither the span times nor the present moment stand in for it.
+    ///
+    /// # Errors
+    /// When the file cannot be read, is over a limit, is not UTF-8 or is not
+    /// a trace export. The message names the file and never its content.
+    pub fn read_otlp(&mut self, path: &Path, collected_ns: u64) -> anyhow::Result<()> {
+        let name = path.display();
+        let seen = self.otlp.get_or_insert_with(Otlp::default);
+        let file =
+            std::fs::File::open(path).with_context(|| format!("open OTLP/JSON file {name}"))?;
+        // One byte past the limit is enough to know the file is too large,
+        // whatever its metadata said and however it grows while being read.
+        let mut bytes = Vec::new();
+        file.take(OTLP_FILE_LIMIT + 1)
+            .read_to_end(&mut bytes)
+            .with_context(|| format!("read OTLP/JSON file {name}"))?;
+        let size = bytes.len() as u64;
+        anyhow::ensure!(
+            size <= OTLP_FILE_LIMIT,
+            "OTLP/JSON file {name} is larger than the limit of {OTLP_FILE_LIMIT} bytes"
+        );
+        anyhow::ensure!(
+            seen.bytes + size <= OTLP_TOTAL_LIMIT,
+            "OTLP/JSON files together are larger than the limit of {OTLP_TOTAL_LIMIT} bytes, \
+             reached at {name}"
+        );
+        seen.bytes += size;
+        seen.files += 1;
+        let text = String::from_utf8(bytes)
+            .ok()
+            .with_context(|| format!("OTLP/JSON file {name} is not UTF-8"))?;
+        let collected = Time {
+            clock: Clock::Unix,
+            ns: collected_ns,
+            precision_ns: 1,
+        };
+        let read = pasu_observe::genai::tool_requests(&text, OTLP_SOURCE, collected)
+            .ok()
+            .with_context(|| {
+                format!("{name} is not one OTLP/JSON trace export object with resourceSpans")
+            })?;
+        seen.other_spans += read.other_spans as u64;
+        seen.rejected += read.rejected as u64;
+        seen.tool_requests += read.events.len() as u64;
+        self.records.extend(read.events);
+        self.count_repeats();
+        Ok(())
+    }
+
+    /// Recount, over everything read so far, the OTLP records that repeat an
+    /// identifier. An exact repeat is dropped here. Records that differ are
+    /// all kept, so the analysis reports the conflict and uses none of them.
+    fn count_repeats(&mut self) {
+        let mut groups: BTreeMap<String, Vec<Event>> = BTreeMap::new();
+        let mut kept = Vec::with_capacity(self.records.len());
+        let mut duplicates = 0;
+        for record in std::mem::take(&mut self.records) {
+            if record.source != OTLP_SOURCE {
+                kept.push(record);
+                continue;
+            }
+            let group = groups.entry(record.id.clone()).or_default();
+            if group.contains(&record) {
+                duplicates += 1;
+            } else {
+                group.push(record.clone());
+                kept.push(record);
+            }
+        }
+        self.records = kept;
+        if let Some(seen) = &mut self.otlp {
+            seen.duplicates += duplicates;
+            seen.conflicts = groups
+                .values()
+                .filter(|group| group.len() > 1)
+                .map(|group| group.len() as u64)
+                .sum();
+        }
     }
 
     /// Add every record of a journal, from the oldest row it still holds.
@@ -344,14 +460,29 @@ fn approval(a: &Approval) -> Value {
 /// The analysis as one JSON document. The same records give the same bytes.
 #[must_use]
 pub fn report(input: &Input, analysis: &Analysis) -> Value {
+    let mut read = json!({
+        "records": input.records.len(),
+        "skipped": input.skipped,
+        "evicted": input.evicted,
+    });
+    // Present only when an OTLP/JSON file was given, so a replay of events
+    // and journals alone prints what it always did.
+    if let Some(otlp) = &input.otlp {
+        read["otlp"] = json!({
+            "source": OTLP_SOURCE,
+            "files": otlp.files,
+            "bytes": otlp.bytes,
+            "tool_requests": otlp.tool_requests,
+            "other_spans": otlp.other_spans,
+            "rejected": otlp.rejected,
+            "duplicates": otlp.duplicates,
+            "conflicts": otlp.conflicts,
+        });
+    }
     json!({
         "rules": analysis.rules,
         "complete": analysis.complete() && input.evicted == 0,
-        "input": {
-            "records": input.records.len(),
-            "skipped": input.skipped,
-            "evicted": input.evicted,
-        },
+        "input": read,
         // A quality of the stored file, apart from every relation: an intact
         // chain raises no level and a broken one is not hidden.
         "integrity": input.chains.iter().map(chain).collect::<Vec<_>>(),
@@ -375,6 +506,19 @@ pub fn summary(input: &Input, analysis: &Analysis) -> String {
         input.evicted,
         analysis.rules
     );
+    if let Some(otlp) = &input.otlp {
+        let _ = writeln!(
+            out,
+            "OTLP/JSON: {} file(s), {} tool request(s) as source {OTLP_SOURCE}, {} other span(s), \
+             {} rejected, {} duplicate(s) dropped, {} in conflict. These are application claims.",
+            otlp.files,
+            otlp.tool_requests,
+            otlp.other_spans,
+            otlp.rejected,
+            otlp.duplicates,
+            otlp.conflicts
+        );
+    }
     for checked in &input.chains {
         let _ = writeln!(out, "journal {}", chain_line(checked, None));
     }

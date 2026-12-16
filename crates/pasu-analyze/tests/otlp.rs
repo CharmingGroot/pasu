@@ -1,0 +1,402 @@
+//! Tool executions read from OTLP/JSON trace exports.
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use serde_json::{json, Value};
+
+const BIN: &str = env!("CARGO_BIN_EXE_pasu-analyze");
+const COLLECTED: &str = "1800000000000000000";
+const TRACE: &str = "5b8efff798038103d269b633813fc60c";
+
+fn replay(args: &[&str]) -> (bool, String, String) {
+    let out = Command::new(BIN).arg("replay").args(args).output().unwrap();
+    (
+        out.status.success(),
+        String::from_utf8(out.stdout).unwrap(),
+        String::from_utf8(out.stderr).unwrap(),
+    )
+}
+
+fn text(key: &str, value: &str) -> Value {
+    json!({"key": key, "value": {"stringValue": value}})
+}
+
+/// An `execute_tool` span as semantic-conventions-genai 0.1.0 names it, with
+/// the arguments and the result an application may choose to export.
+fn tool_span(span: &str, tool: &str, call: &str) -> Value {
+    json!({
+        "traceId": TRACE,
+        "spanId": span,
+        "name": format!("execute_tool {tool}"),
+        "startTimeUnixNano": "1797389853733146705",
+        "endTimeUnixNano": "1797389853833146705",
+        "attributes": [
+            text("gen_ai.operation.name", "execute_tool"),
+            text("gen_ai.tool.name", tool),
+            text("gen_ai.tool.call.id", call),
+            text("gen_ai.tool.call.arguments", r#"{"password":"synthetic-secret"}"#),
+            text("gen_ai.tool.call.result", "synthetic-result"),
+        ],
+    })
+}
+
+fn export(run: Option<&str>, spans: Vec<Value>) -> String {
+    let resource: Vec<Value> = run
+        .map(|run| text("pasu.run.id", run))
+        .into_iter()
+        .collect();
+    json!({"resourceSpans": [{
+        "resource": {"attributes": resource},
+        "scopeSpans": [{"scope": {"name": "agent"}, "spans": spans}],
+    }]})
+    .to_string()
+}
+
+fn write(dir: &Path, name: &str, content: &str) -> PathBuf {
+    let path = dir.join(name);
+    std::fs::write(&path, content).unwrap();
+    path
+}
+
+fn otlp(paths: &[&Path], more: &[&str]) -> (bool, Value, String) {
+    let mut args = vec!["--otlp-collected-unix-ns", COLLECTED, "--format", "json"];
+    for path in paths {
+        args.extend(["--otlp-json", path.to_str().unwrap()]);
+    }
+    args.extend(more);
+    let (ok, stdout, stderr) = replay(&args);
+    let report = serde_json::from_str(&stdout).unwrap_or(Value::Null);
+    (ok, report, stderr)
+}
+
+/// The launcher records of one run, so a span's claim has something to meet.
+fn run_records(dir: &Path) -> PathBuf {
+    let scope = json!({"host":"h","boot":"b","cgroup":7,"generation":1});
+    let record = |id: &str, kind: &str, ns: u64| {
+        json!({"version":2,"source":"pasu.run","id":id,"evidence":"launcher",
+            "occurred":{"clock":"boot","ns":ns,"precision_ns":1},
+            "collected":{"clock":"unix","ns":5,"precision_ns":1},
+            "quality":"observed","kind":kind,"scope":scope,"claimed_run":"run-1"})
+        .to_string()
+    };
+    write(
+        dir,
+        "run.jsonl",
+        &format!(
+            "{}\n{}\n",
+            record("s", "run_start", 100),
+            record("e", "run_end", 900)
+        ),
+    )
+}
+
+#[test]
+fn a_file_alone_is_enough_and_replays_to_the_same_bytes() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = write(
+        dir.path(),
+        "trace.json",
+        &export(
+            Some("run-1"),
+            vec![
+                tool_span("00f067aa0ba902b7", "read_file", "call_1"),
+                json!({"traceId": TRACE, "spanId": "00f067aa0ba902b8", "name": "chat",
+                    "attributes": [text("gen_ai.operation.name", "chat")]}),
+            ],
+        ),
+    );
+    let args = [
+        "--otlp-json",
+        file.to_str().unwrap(),
+        "--otlp-collected-unix-ns",
+        COLLECTED,
+        "--format",
+        "json",
+    ];
+    let (ok, first, stderr) = replay(&args);
+    assert!(ok, "{stderr}");
+    assert_eq!(replay(&args).1, first);
+
+    let report: Value = serde_json::from_str(&first).unwrap();
+    assert_eq!(
+        report["input"]["otlp"],
+        json!({"source":"app.otlp","files":1,"bytes":std::fs::metadata(&file).unwrap().len(),
+            "tool_requests":1,"other_spans":1,"rejected":0,"duplicates":0,"conflicts":0})
+    );
+    assert_eq!(report["input"]["records"], 1);
+    // No launcher recorded the run the span names: the claim stays a claim.
+    assert_eq!(report["incidents"], json!([]));
+    assert_eq!(
+        report["notes"],
+        json!([{"kind":"unrecorded_run","run":"run-1"}])
+    );
+    // What the application exported besides names is never read or printed.
+    assert!(!first.contains("synthetic-secret") && !first.contains("synthetic-result"));
+}
+
+#[test]
+fn a_span_is_a_reference_for_its_run_and_confirms_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let run = run_records(dir.path());
+    let file = write(
+        dir.path(),
+        "trace.json",
+        &export(
+            Some("run-1"),
+            vec![tool_span("00f067aa0ba902b7", "read_file", "call_1")],
+        ),
+    );
+    let (ok, report, stderr) = otlp(&[&file], &["--events", run.to_str().unwrap()]);
+    assert!(ok, "{stderr}");
+    let incident = &report["incidents"][0];
+    assert_eq!(incident["run"], "run-1");
+    assert_eq!(
+        incident["references"],
+        json!([{"call":"run-1/call_1","decisions":[],
+            "requests":[format!("app.otlp/{TRACE}:00f067aa0ba902b7")]}])
+    );
+    // A request is no host action: no membership and no cause come from it.
+    assert_eq!(incident["memberships"], json!([]));
+    assert_eq!(incident["causes"], json!([]));
+}
+
+#[test]
+fn an_exact_repeat_is_dropped_and_a_differing_one_is_a_conflict() {
+    let dir = tempfile::tempdir().unwrap();
+    let span = || tool_span("00f067aa0ba902b7", "read_file", "call_1");
+    let first = write(
+        dir.path(),
+        "a.json",
+        &export(Some("run-1"), vec![span(), span()]),
+    );
+    let again = write(dir.path(), "b.json", &export(Some("run-1"), vec![span()]));
+    let (ok, report, stderr) = otlp(&[&first, &again], &[]);
+    assert!(ok, "{stderr}");
+    assert_eq!(report["input"]["otlp"]["tool_requests"], 3);
+    assert_eq!(report["input"]["otlp"]["duplicates"], 2);
+    assert_eq!(report["input"]["otlp"]["conflicts"], 0);
+    assert_eq!(report["input"]["records"], 1);
+    assert_eq!(
+        report["notes"],
+        json!([{"kind":"unrecorded_run","run":"run-1"}])
+    );
+
+    // The same trace and span identifier with another tool, another call
+    // identifier or another run claim is a different record.
+    for other in [
+        export(
+            Some("run-1"),
+            vec![tool_span("00f067aa0ba902b7", "delete_file", "call_1")],
+        ),
+        export(
+            Some("run-1"),
+            vec![tool_span("00f067aa0ba902b7", "read_file", "call_2")],
+        ),
+        export(Some("run-2"), vec![span()]),
+    ] {
+        let differing = write(dir.path(), "c.json", &other);
+        let (ok, report, _) = otlp(&[&first, &differing], &[]);
+        assert!(ok);
+        assert_eq!(report["input"]["otlp"]["conflicts"], 2);
+        let key = format!("app.otlp/{TRACE}:00f067aa0ba902b7");
+        assert_eq!(report["notes"], json!([{"kind":"conflict","record":key}]));
+        assert_eq!(report["complete"], false);
+        // Neither version is used for anything.
+        assert_eq!(report["incidents"], json!([]));
+    }
+}
+
+#[test]
+fn the_same_call_identifier_in_two_runs_attaches_to_neither() {
+    let dir = tempfile::tempdir().unwrap();
+    let a = write(
+        dir.path(),
+        "a.json",
+        &export(
+            Some("run-1"),
+            vec![tool_span("00f067aa0ba902b7", "read_file", "call_1")],
+        ),
+    );
+    let b = write(
+        dir.path(),
+        "b.json",
+        &export(
+            Some("run-2"),
+            vec![tool_span("00f067aa0ba902b9", "read_file", "call_1")],
+        ),
+    );
+    let (ok, report, _) = otlp(&[&a, &b], &[]);
+    assert!(ok);
+    assert_eq!(report["input"]["records"], 2);
+    assert_eq!(report["input"]["otlp"]["conflicts"], 0);
+    let notes = report["notes"].as_array().unwrap();
+    assert!(
+        notes.contains(&json!({"kind":"ambiguous_call","call":"call_1"})),
+        "{notes:?}"
+    );
+}
+
+#[test]
+fn spans_that_cannot_be_used_are_counted_apart() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut no_time = tool_span("00f067aa0ba902b1", "read_file", "call_1");
+    no_time.as_object_mut().unwrap().remove("startTimeUnixNano");
+    let mut no_span_id = tool_span("0000000000000000", "read_file", "call_2");
+    no_span_id["traceId"] = json!(TRACE);
+    // Another spelling of the operation and of the tool name.
+    let old_names = json!({"traceId": TRACE, "spanId": "00f067aa0ba902b3",
+        "startTimeUnixNano": "1797389853733146705",
+        "attributes": [text("gen_ai.operation", "execute_tool"), text("tool.name", "read_file")]});
+    let misnamed_tool = json!({"traceId": TRACE, "spanId": "00f067aa0ba902b4",
+        "startTimeUnixNano": "1797389853733146705",
+        "attributes": [text("gen_ai.operation.name", "execute_tool"),
+            text("tool.name", "read_file")]});
+    let open = {
+        let mut span = tool_span("00f067aa0ba902b5", "read_file", "call_5");
+        span.as_object_mut().unwrap().remove("endTimeUnixNano");
+        span
+    };
+    let file = write(
+        dir.path(),
+        "trace.json",
+        &export(
+            None,
+            vec![no_time, no_span_id, old_names, misnamed_tool, open],
+        ),
+    );
+    let (ok, report, stderr) = otlp(&[&file], &[]);
+    assert!(ok, "{stderr}");
+    let seen = &report["input"]["otlp"];
+    assert_eq!(
+        (&seen["rejected"], &seen["other_spans"]),
+        (&json!(3), &json!(1))
+    );
+    // A span still open is used, as the instant it began.
+    assert_eq!(seen["tool_requests"], 1);
+}
+
+#[test]
+fn input_that_is_not_one_trace_export_is_refused_by_name_only() {
+    let dir = tempfile::tempdir().unwrap();
+    let span = tool_span("00f067aa0ba902b7", "read_file", "call_1").to_string();
+    let line = export(None, vec![]);
+    let cases = [
+        ("empty.json", String::new()),
+        (
+            "broken.json",
+            r#"{"resourceSpans": [{"password":"synthetic-secret""#.to_string(),
+        ),
+        ("no-spans.json", json!({"resourceLogs": []}).to_string()),
+        ("array.json", format!("[{line}]")),
+        ("lines.jsonl", format!("{line}\n{line}\n")),
+        ("span-only.json", span),
+    ];
+    for (name, content) in cases {
+        let file = write(dir.path(), name, &content);
+        let (ok, _, stderr) = otlp(&[&file], &[]);
+        assert!(!ok, "{name} was accepted");
+        assert!(
+            stderr.contains(name) && stderr.contains("resourceSpans"),
+            "{stderr}"
+        );
+        assert!(!stderr.contains("synthetic-secret"), "{stderr}");
+    }
+    let binary = dir.path().join("trace.bin");
+    std::fs::write(&binary, [0xff, 0xfe, 0x00, 0x0a]).unwrap();
+    let (ok, _, stderr) = otlp(&[&binary], &[]);
+    assert!(!ok && stderr.contains("not UTF-8"), "{stderr}");
+    let (ok, _, stderr) = otlp(&[&dir.path().join("missing.json")], &[]);
+    assert!(!ok && stderr.contains("missing.json"), "{stderr}");
+
+    // An export with no spans is valid and holds nothing.
+    let none = write(dir.path(), "none.json", &line);
+    let (ok, report, _) = otlp(&[&none], &[]);
+    assert!(ok);
+    assert_eq!(report["input"]["otlp"]["tool_requests"], 0);
+}
+
+/// A valid export padded with whitespace to an exact size.
+fn sized(dir: &Path, name: &str, bytes: usize) -> PathBuf {
+    let mut content = export(None, vec![]);
+    content.push_str(&" ".repeat(bytes - content.len()));
+    write(dir, name, &content)
+}
+
+#[test]
+fn sizes_are_limited_before_anything_is_parsed() {
+    const FILE: usize = 16 * 1024 * 1024;
+    let dir = tempfile::tempdir().unwrap();
+    let at_limit = sized(dir.path(), "limit.json", FILE);
+    let (ok, report, stderr) = otlp(&[&at_limit], &[]);
+    assert!(ok, "{stderr}");
+    assert_eq!(report["input"]["otlp"]["bytes"], FILE);
+
+    // One byte more is refused, although it would parse.
+    let over = sized(dir.path(), "over.json", FILE + 1);
+    let (ok, _, stderr) = otlp(&[&over], &[]);
+    assert!(!ok);
+    assert!(
+        stderr.contains("over.json") && stderr.contains("16777216"),
+        "{stderr}"
+    );
+
+    // Four files at the limit fill the total exactly. A fifth is refused.
+    let small = sized(dir.path(), "small.json", 256);
+    let four = [at_limit.as_path(); 4];
+    let (ok, report, stderr) = otlp(&four, &[]);
+    assert!(ok, "{stderr}");
+    assert_eq!(report["input"]["otlp"]["bytes"], 4 * FILE);
+    let mut five = four.to_vec();
+    five.push(&small);
+    let (ok, _, stderr) = otlp(&five, &[]);
+    assert!(!ok);
+    assert!(
+        stderr.contains("small.json") && stderr.contains("67108864"),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn the_collection_time_is_given_and_never_guessed() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = write(dir.path(), "trace.json", &export(None, vec![]));
+    let (ok, _, stderr) = replay(&["--otlp-json", file.to_str().unwrap()]);
+    assert!(!ok);
+    assert!(stderr.contains("--otlp-collected-unix-ns"), "{stderr}");
+}
+
+#[test]
+fn the_otlp_source_cannot_be_trusted_as_a_launcher_or_a_broker() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = write(dir.path(), "trace.json", &export(None, vec![]));
+    for flag in ["--launcher", "--broker"] {
+        let (ok, _, stderr) = otlp(&[&file], &[flag, "app.otlp"]);
+        assert!(!ok, "{flag}");
+        assert!(
+            stderr.contains("cannot be a --launcher or a --broker"),
+            "{stderr}"
+        );
+    }
+    // A file cannot name its own source either: launcher records inside an
+    // export are not records at all.
+    let forged = json!({"resourceSpans": [], "version": 2, "source": "pasu.run",
+        "id": "s", "kind": "run_start", "claimed_run": "run-1"});
+    let file = write(dir.path(), "forged.json", &forged.to_string());
+    let (ok, report, _) = otlp(&[&file], &[]);
+    assert!(ok);
+    assert_eq!(report["input"]["records"], 0);
+    assert_eq!(report["incidents"], json!([]));
+}
+
+#[test]
+fn a_replay_without_otlp_input_prints_no_otlp_section() {
+    let dir = tempfile::tempdir().unwrap();
+    let run = run_records(dir.path());
+    let (ok, stdout, _) = replay(&["--events", run.to_str().unwrap(), "--format", "json"]);
+    assert!(ok);
+    let report: Value = serde_json::from_str(&stdout).unwrap();
+    assert!(report["input"].get("otlp").is_none());
+    let (_, text, _) = replay(&["--events", run.to_str().unwrap()]);
+    assert!(!text.contains("OTLP"));
+}

@@ -130,6 +130,13 @@ All notable changes to pasu are documented here. The format follows
   and is read again on every answer, so removing an entry takes effect
   without a restart. Decision records carry the approver's identifier.
   ([#159](https://github.com/CharmingGroot/pasu/issues/159))
+- **`pasu-analyze replay --otlp-json`.** Reads tool executions from local
+  OTLP/JSON trace export files as application claims of the fixed source
+  `app.otlp`, with `--otlp-collected-unix-ns` for the collection time. A file
+  over 16 MiB or files over 64 MiB together are refused before parsing.
+  Repeats, conflicts, rejected and unsupported spans are counted apart. Checked
+  against synthetic exports only.
+  ([#194](https://github.com/CharmingGroot/pasu/issues/194))
 - **Approvals are stored and replayed.** `pasu-events` reads wire version 3,
   which adds `approval` to a decision: the request key, how the request
   ended, the verified approver and why an approval did not count. The

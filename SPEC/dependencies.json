@@ -3,7 +3,7 @@
   "pasu-events": {"portable": false},
   "pasu-observe": {"portable": false, "normal": ["pasu-events"]},
   "pasu-correlation": {"portable": false, "normal": ["pasu-events"]},
-  "pasu-analyze": {"portable": false, "normal": ["pasu-correlation", "pasu-events", "pasu-journal"]},
+  "pasu-analyze": {"portable": false, "normal": ["pasu-correlation", "pasu-events", "pasu-journal", "pasu-observe"]},
   "pasu-core": {},
   "pasu-audit": {"normal": ["pasu-core"], "optional": ["pasu-events", "pasu-journal"]},
   "pasu-rules": {"normal": ["pasu-core"]},

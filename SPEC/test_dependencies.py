@@ -137,7 +137,8 @@ class CompositionTest(unittest.TestCase):
             # The analysis program reads journals, so it always links SQLite,
             # also when it is only given run record files.
             "pasu-analyze":
-                ({"pasu-analyze", "pasu-correlation"} | self.journal, {"storage": True}),
+                ({"pasu-analyze", "pasu-correlation", "pasu-observe"} | self.journal,
+                 {"storage": True}),
             "pasu-rules": ({"pasu-rules", "pasu-core"}, {}),
             "pasu-proxy": (proxy | kr | presidio, net),
             "pasu-proxy --no-default-features": (proxy, net),

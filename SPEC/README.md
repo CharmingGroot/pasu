@@ -57,14 +57,14 @@ a change to that target must not add. Tracked in [#175](https://github.com/Charm
 | Linux runtime | pasu-ebpf | kernel program, lib, build script | Egress filter and observation programs for the BPF target | User space, policy, records | `pasu-egress`, at build time | pasu-ebpf-common |
 | Linux runtime | pasu-egress | lib | Loading and attaching the kernel programs to one cgroup, the allowlist, reading kernel drops and observations | Policy files, run lifetimes, the form of stored records | `pasu-cli`, `pasu-daemon` | pasu-core, pasu-audit, pasu-ebpf-common. Build: pasu-ebpf |
 | Linux runtime | pasu-egress | bin `pasu-egress` | A minimal attach program for one cgroup | Policy loading | Operators and tests | Same package |
-| Observation | pasu-observe | lib | Turning launcher, kernel and OTLP GenAI input into `pasu-events` records bound to a cgroup lifetime | Kernel, file and network access, relations | `pasu-cli` | pasu-events |
+| Observation | pasu-observe | lib | Turning launcher, kernel and OTLP GenAI input into `pasu-events` records bound to a cgroup lifetime | Kernel, file and network access, relations | `pasu-cli`, `pasu-analyze` | pasu-events |
 | Storage | pasu-journal | lib | Bounded SQLite store: append, replay from a cursor, read-only reader, hash chain, background writer | Deciding, analyzing, choosing which records to keep | `pasu-audit` `journal`, `pasu-analyze` | pasu-events |
 | Analysis | pasu-correlation | lib | Per-run observed edges, run membership, call references and causes from several records, with gaps and limits | Input files, databases, output formats, any effect on a guard | `pasu-analyze` | pasu-events |
 | Program | pasu-proxy | lib | The LLM API boundary: provider formats, tool call extraction, inspection, the `ext-proc` server | Choosing the rule engine, UI and sinks | Its own binary, embedding gateways | pasu-core. Optional inspectors |
 | Program | pasu-proxy | bin `pasu-proxy` | Wiring rules, UI, inspectors and sinks behind one listener | Kernel egress | Operators | pasu-rules, pasu-ui. Optional: pasu-audit |
 | Program | pasu-cli | bin `pasu` | Running one command in a dedicated cgroup under the kernel guard, and writing its run records | Model traffic, analysis | Operators | pasu-rules, pasu-audit, pasu-egress, pasu-events, pasu-observe |
 | Program | pasu-daemon | bin `pasu-daemon` | Guarding a configured cgroup and serving the admin socket | Run records, analysis | Operators | pasu-rules, pasu-audit, pasu-egress |
-| Program | pasu-analyze | bin `pasu-analyze`, lib | Choosing input files and databases, reading them read-only, printing relations and chain checks | Writing any store, moving a cursor, changing a policy or a verdict | Operators | pasu-events, pasu-journal, pasu-correlation |
+| Program | pasu-analyze | bin `pasu-analyze`, lib | Choosing input files and databases, reading them read-only, printing relations and chain checks | Writing any store, moving a cursor, changing a policy or a verdict | Operators | pasu-events, pasu-journal, pasu-correlation, pasu-observe |
 
 Where a rule is decided:
 
@@ -153,6 +153,7 @@ flowchart TD
     analyze --> correlation
     analyze --> events
     analyze --> journal
+    analyze --> observe
 ```
 
 - `pasu-core` and `pasu-events` have no edge between them, in either direction.
@@ -224,7 +225,7 @@ The Linux rows require a Linux kernel and the eBPF toolchain to build and run.
 | Normalize host and span input | `-p pasu-observe` | Records bound to a cgroup lifetime. Events only. |
 | Store and replay records | `-p pasu-journal` | SQLite store and events. No guard package. |
 | Relate records in memory | `-p pasu-correlation` | Relations and events. No SQLite, network runtime or eBPF toolchain. |
-| Analyze stored records | `-p pasu-analyze` | The program, correlation, journal and events. Always links SQLite. No guard package. |
+| Analyze stored records | `-p pasu-analyze` | The program, correlation, journal, observe and events. Always links SQLite. No guard package. |
 | Embedded guard | `-p pasu-core` | Application supplies the rule engine and any sinks. |
 | Embedded YAML policy | `-p pasu-rules` | Rule engine and core. No network front end. |
 | Standalone PII scanner | `-p pasu-pii-kr --no-default-features` | Regex scanner without YAML loading or Korean validators. |
@@ -236,7 +237,9 @@ The Linux rows require a Linux kernel and the eBPF toolchain to build and run.
 | Run a guarded command | `-p pasu-cli` | Linux binary `pasu`, policy, egress and audit. |
 | Guard a configured scope | `-p pasu-daemon` | Linux daemon with the same internal dependencies as the CLI. |
 
-`pasu-analyze` takes run record files and journals. A run of
+`pasu-analyze` takes run record files, journals and OTLP/JSON trace exports.
+It reads the files and enforces their size limits; `pasu-observe` only
+converts the text it is handed. A run of
 `replay --events` alone opens no database, but the program is built with the
 journal reader either way, so selecting it resolves SQLite. A consumer that
 must not link SQLite selects `pasu-correlation` and reads the records itself.
