@@ -36,57 +36,174 @@ link it here when the package needs its own instructions.
 | [pasu-cli](../crates/pasu-cli/AGENTS.md) | Guarded command lifecycle |
 | [pasu-daemon](../crates/pasu-daemon/AGENTS.md) | Policy loading and guard startup |
 
-## Current guard
+## Responsibilities
 
-An arrow points from a **consumer to its direct Cargo dependency**. The graph
-shows normal, optional and build dependencies. The table below also lists test
-dependencies. The names refer to packages, which can contain both a library and
-a binary.
+Each row is one build target. A package that has a library and a binary has
+two rows, because the two take different dependencies. "Does not own" is what
+a change to that target must not add. Tracked in [#175](https://github.com/CharmingGroot/pasu/issues/175).
+
+| Role | Package | Target | Owns | Does not own | Consumers | Internal dependencies |
+| --- | --- | --- | --- | --- | --- | --- |
+| Contract | pasu-core | lib | Guard request, verdict, `RuleEngine`, `Approver`, `Inspector`, `AuditSink` and the `Guard` that calls them | Concrete rules, storage, network, observation records | Every guard package and embedding applications | None |
+| Contract | pasu-events | lib | Versioned observation records, their validation, and the run attribution of one host record against launcher lifetimes | Reading sources, storage, relations between several records | Observation, storage and analysis packages, `pasu-audit` `journal`, `pasu-cli` | None |
+| Guard library | pasu-rules | lib | YAML policy loading and evaluation | Network front ends, approval, audit output | `pasu-proxy`, `pasu-cli`, `pasu-daemon`, embedding applications | pasu-core |
+| Guard library | pasu-audit | lib | `AuditSink` implementations: JSONL, memory, tee, optional OTLP, optional journal sink | Deciding, analyzing, reading records back | `pasu-egress`, the three guard programs | pasu-core. Optional: pasu-events, pasu-journal |
+| Guard library | pasu-ui | lib | Approval queue and the approval, audit and egress views | Policy, authentication of the upstream provider | `pasu-proxy` | pasu-core |
+| Inspector | pasu-pii-kr | lib | Standalone PII scanning with Korean validators | Guard traits, network | `pasu-inspect-pii-kr`, applications outside pasu | None |
+| Inspector | pasu-inspect-pii-kr | lib | Adapter from the scanner to `Inspector` | Scanning rules | `pasu-proxy` `pii-kr` | pasu-core, pasu-pii-kr |
+| Inspector | pasu-inspect-presidio | lib | `Inspector` built from imported Presidio recognizers | Calling a Presidio service | `pasu-proxy` `presidio` | pasu-core |
+| Linux runtime | pasu-ebpf-common | lib | The ABI shared by kernel programs and user space | Any behavior | `pasu-ebpf`, `pasu-egress` | None |
+| Linux runtime | pasu-ebpf | kernel program, lib, build script | Egress filter and observation programs for the BPF target | User space, policy, records | `pasu-egress`, at build time | pasu-ebpf-common |
+| Linux runtime | pasu-egress | lib | Loading and attaching the kernel programs to one cgroup, the allowlist, reading kernel drops and observations | Policy files, run lifetimes, the form of stored records | `pasu-cli`, `pasu-daemon` | pasu-core, pasu-audit, pasu-ebpf-common. Build: pasu-ebpf |
+| Linux runtime | pasu-egress | bin `pasu-egress` | A minimal attach program for one cgroup | Policy loading | Operators and tests | Same package |
+| Observation | pasu-observe | lib | Turning launcher, kernel and OTLP GenAI input into `pasu-events` records bound to a cgroup lifetime | Kernel, file and network access, relations | `pasu-cli` | pasu-events |
+| Storage | pasu-journal | lib | Bounded SQLite store: append, replay from a cursor, read-only reader, hash chain, background writer | Deciding, analyzing, choosing which records to keep | `pasu-audit` `journal`, `pasu-analyze` | pasu-events |
+| Analysis | pasu-correlation | lib | Per-run observed edges, run membership, call references and causes from several records, with gaps and limits | Input files, databases, output formats, any effect on a guard | `pasu-analyze` | pasu-events |
+| Program | pasu-proxy | lib | The LLM API boundary: provider formats, tool call extraction, inspection, the `ext-proc` server | Choosing the rule engine, UI and sinks | Its own binary, embedding gateways | pasu-core. Optional inspectors |
+| Program | pasu-proxy | bin `pasu-proxy` | Wiring rules, UI, inspectors and sinks behind one listener | Kernel egress | Operators | pasu-rules, pasu-ui. Optional: pasu-audit |
+| Program | pasu-cli | bin `pasu` | Running one command in a dedicated cgroup under the kernel guard, and writing its run records | Model traffic, analysis | Operators | pasu-rules, pasu-audit, pasu-egress, pasu-events, pasu-observe |
+| Program | pasu-daemon | bin `pasu-daemon` | Guarding a configured cgroup and serving the admin socket | Run records, analysis | Operators | pasu-rules, pasu-audit, pasu-egress |
+| Program | pasu-analyze | bin `pasu-analyze`, lib | Choosing input files and databases, reading them read-only, printing relations and chain checks | Writing any store, moving a cursor, changing a policy or a verdict | Operators | pasu-events, pasu-journal, pasu-correlation |
+
+Where a rule is decided:
+
+- `pasu-events` owns the version, the validity of one record and the run
+  attribution of one host record.
+- `pasu-observe` normalizes input from each source into those records.
+- `pasu-correlation` evaluates several records together, with what was lost.
+- `pasu-analyze` chooses the files and databases to read and the output.
+
+Nothing flows from analysis back to a guard. No guard package depends on
+`pasu-correlation` or `pasu-analyze`, and those two depend on no guard
+package. A guard's policy changes only when its operator changes it.
+
+## Cargo dependencies
+
+An arrow points from a **consumer to its direct Cargo dependency**. It is not
+the direction in which records move: see [data flow](observation.md#data-flow-and-independent-use)
+for that. Solid arrows are normal dependencies, dotted arrows are optional or
+build dependencies and are labelled. The names are packages, which can hold a
+library and a binary. `python3 SPEC/test_architecture.py` checks this graph
+against [dependencies.json](dependencies.json) and the table above against the
+workspace.
 
 ```mermaid
 flowchart TD
-    cli[pasu-cli] --> rules[pasu-rules]
-    cli --> audit[pasu-audit]
-    cli --> eg[pasu-egress]
-    daemon[pasu-daemon] --> rules
-    daemon --> audit
-    daemon --> eg
-    eg --> audit
-    eg --> common[pasu-ebpf-common]
-    eg -. build .-> bpf[pasu-ebpf]
-    bpf --> common
-    eg --> core[pasu-core]
+    subgraph contracts["Contracts"]
+        core[pasu-core]
+        events[pasu-events]
+    end
+    subgraph guard["Guard libraries"]
+        rules[pasu-rules]
+        audit[pasu-audit]
+        ui[pasu-ui]
+        pii_kr[pasu-pii-kr]
+        inspect_pii_kr[pasu-inspect-pii-kr]
+        inspect_presidio[pasu-inspect-presidio]
+    end
+    subgraph linux["Linux runtime"]
+        ebpf_common[pasu-ebpf-common]
+        ebpf[pasu-ebpf]
+        egress[pasu-egress]
+    end
+    subgraph observation["Observation and storage"]
+        observe[pasu-observe]
+        journal[pasu-journal]
+    end
+    subgraph analysis["Analysis"]
+        correlation[pasu-correlation]
+    end
+    subgraph apps["Programs"]
+        proxy[pasu-proxy]
+        cli[pasu-cli]
+        daemon[pasu-daemon]
+        analyze[pasu-analyze]
+    end
     rules --> core
     audit --> core
-    proxy[pasu-proxy] --> core
-    proxy --> rules
-    proxy --> ui[pasu-ui]
-    proxy -. pii-kr .-> kr[pasu-inspect-pii-kr]
-    proxy -. presidio .-> pres[pasu-inspect-presidio]
+    audit -. optional .-> events
+    audit -. optional .-> journal
     ui --> core
-    kr --> core
-    kr --> pii[pasu-pii-kr]
-    pres --> core
+    inspect_pii_kr --> core
+    inspect_pii_kr --> pii_kr
+    inspect_presidio --> core
+    ebpf --> ebpf_common
+    egress --> audit
+    egress --> core
+    egress --> ebpf_common
+    egress -. build .-> ebpf
+    observe --> events
+    journal --> events
+    correlation --> events
+    proxy --> core
+    proxy --> rules
+    proxy --> ui
+    proxy -. optional .-> audit
+    proxy -. optional .-> inspect_pii_kr
+    proxy -. optional .-> inspect_presidio
+    cli --> audit
+    cli --> egress
+    cli --> events
+    cli --> observe
+    cli --> rules
+    daemon --> audit
+    daemon --> egress
+    daemon --> rules
+    analyze --> correlation
+    analyze --> events
+    analyze --> journal
 ```
 
-| Package | Direct internal dependencies | Constraints |
+- `pasu-core` and `pasu-events` have no edge between them, in either direction.
+- The only edges from a guard package to the observation side are the
+  optional `journal` feature of `pasu-audit`, and `pasu-cli`, which writes run
+  records. Both are off unless selected.
+- `pasu-proxy` reaches `pasu-rules` and `pasu-ui` for its binary. Its library
+  uses the guard traits. Both targets share a manifest, so the package edge is
+  the same: [#177](https://github.com/CharmingGroot/pasu/issues/177) decides whether to separate them.
+
+Development dependencies are not drawn.
+
+| Package | Development dependency | Why |
 | --- | --- | --- |
-| pasu-journal | pasu-events | Explicit selection for bounded SQLite replay. |
-| pasu-audit `journal` | pasu-events, pasu-journal | Optional sink that stores guard decisions. Off by default. |
-| pasu-events | None | Explicit selection, independent of the guard. |
-| pasu-observe | pasu-events | Explicit selection. Binds host records to one cgroup lifetime. No I/O. |
-| pasu-correlation | pasu-events | Explicit selection. Per-run relations and their evidence. No I/O, no clock. |
-| pasu-analyze | pasu-correlation, pasu-events, pasu-journal | Analysis application. Reads run record files and journals read-only. No guard package depends on it. |
-| pasu-core | None | Guard contracts and decisions. No concrete engines. |
-| pasu-pii-kr | None | Standalone library. The default features are `yaml` and `ko`. |
-| pasu-rules, pasu-ui, pasu-audit | pasu-core | Independent rule engine, approval UI and audit sinks. |
-| pasu-inspect-pii-kr | pasu-core, pasu-pii-kr | Adapts the standalone scanner to the guard. |
-| pasu-inspect-presidio | pasu-core | Also declares pasu-core for development. |
-| pasu-proxy | pasu-core, pasu-rules, pasu-ui | Optional inspectors and the `ext-proc` front end enabled by default. The Korean inspector is also a dev dependency. |
-| pasu-ebpf-common | None | Shared kernel ABI. The userspace side enables `user`. |
-| pasu-ebpf | pasu-ebpf-common | Kernel target. No dependency on the userspace guard. |
-| pasu-egress | pasu-core, pasu-audit, pasu-ebpf-common | Builds pasu-ebpf via a build dependency. |
-| pasu-cli, pasu-daemon | pasu-audit, pasu-egress, pasu-rules | Linux applications wire the selected implementations. The CLI also takes pasu-events and pasu-observe to write run records. |
+| pasu-inspect-presidio | pasu-core | Tests build a guard around the inspector. |
+| pasu-proxy | pasu-inspect-pii-kr | Tests run the Korean inspector with default features off. |
+
+Two packages share tests without a dependency: `pasu-observe` and
+`pasu-correlation` both include [`controls/scorer.rs`](controls/README.md).
+
+### Planned packages
+
+These are not workspace members. Each stays a module until it meets the rule
+below.
+
+| Planned | Would own | Tracked in |
+| --- | --- | --- |
+| pasu-detection | Findings from single records and rule versions | Not scheduled |
+| Approval scope | Scope records and departures of a run or a call | [#168](https://github.com/CharmingGroot/pasu/issues/168), [#169](https://github.com/CharmingGroot/pasu/issues/169) |
+| Scoring | Scores and contributions from verdicts | [#121](https://github.com/CharmingGroot/pasu/issues/121) |
+| Improvement | Candidate evaluation | [#122](https://github.com/CharmingGroot/pasu/issues/122), no target |
+
+### Proposing a package
+
+A new package needs all of the following in its issue. Otherwise the code
+goes into a module of an existing package.
+
+1. A consumer that exists today and needs the code without the rest of the
+   package it would otherwise live in.
+2. What staying a module would cost that consumer: a dependency it must not
+   take, a build target it cannot compile, or a release it cannot wait for.
+3. The public contract, and which package owns each type in it.
+4. The cost: new edges in [dependencies.json](dependencies.json), features,
+   test combinations and CI time.
+5. Whether and when it is published.
+
+Applied to the approval scope work of [#168](https://github.com/CharmingGroot/pasu/issues/168) and [#169](https://github.com/CharmingGroot/pasu/issues/169): the
+only consumer is `pasu-analyze`, it already takes `pasu-correlation`, and the
+evaluation reads the relations that package computes. No consumer needs scope
+evaluation without relations, so it starts as a module of `pasu-correlation`.
+The same holds for scoring in [#121](https://github.com/CharmingGroot/pasu/issues/121) until something other than
+`pasu-analyze` consumes scores.
 
 Keep concrete rule engines, UI and sink selection in application entry points.
 For example, the proxy binary selects the rules and UI. Its library uses guard
@@ -128,7 +245,7 @@ optional analytics failure must never turn a denial into an allow.
    boundary. Omitted edge lists are empty. `portable` means membership in the
    default workspace build and defaults to true.
 3. Run `python3 SPEC/check_dependencies.py` for the declared package graph and
-   `python3 -B SPEC/test_dependencies.py -v` for negative cases and eleven resolved
+   `python3 -B SPEC/test_dependencies.py -v` for negative cases and the resolved
    combinations. The latter runs in the portable CI job. It checks internal
    package names and the OTLP exporter. It does not compile the kernel stack.
 4. Run the affected build, test and MSRV jobs. Keep privileged kernel tests

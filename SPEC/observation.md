@@ -11,57 +11,39 @@ versioned observations, execution identity, evidence references and results.
 Neither contract imports the other. Keep filesystem, network, database, OS and
 engine dependencies outside the event contract.
 
-Each arrow below means **depends on**. The host selects and wires
-concrete implementations.
-
-```mermaid
-flowchart TB
-    guard[Existing guard applications] --> core[pasu-core]
-    host[Analysis application] --> bridge[Optional in-process audit adapter]
-    bridge --> core
-    bridge --> events[pasu-events]
-    host --> obs[pasu-observe]
-    host --> store[pasu-journal]
-    host --> detect[pasu-detection]
-    host --> corr[pasu-correlation]
-    host --> score[pasu-scoring]
-    host --> improve[pasu-improvement]
-    host --> events
-    obs --> events
-    store --> events
-    detect --> events
-    corr --> events
-    score --> events
-    improve --> events
-```
-
-The guard box summarizes its contract dependency. The [current graph](README.md)
-lists its concrete dependencies. Start with a JSONL reader in the analysis
-application. If an embedded integration is needed, keep the audit adapter in
-the application that implements `AuditSink`. No change to guard libraries is
-required to replay saved records.
-
-| Proposed component | Accepts | Produces | Allowed internal library dependency |
-| --- | --- | --- | --- |
-| pasu-events | Versioned typed fields | Validated records, quality and identity | None |
-| pasu-observe | Runtime metadata, OTLP or host records | Observations and gaps | pasu-events |
-| pasu-journal | Records and cursors | Durable references and replay pages | pasu-events |
-| pasu-detection | Observations, rule versions | Findings and evidence IDs | pasu-events |
-| pasu-correlation | Evidence and execution scopes | Candidate or confirmed relations and incidents | pasu-events |
-| pasu-scoring | Findings, incidents and weight versions | Score and contributions | pasu-events |
-| pasu-improvement | Feedback and replay comparisons | Versioned candidate and evaluation report | pasu-events |
-
-The table defines allowed edges. Start with modules and extract a package when
-a real consumer needs the boundary. Put only shared types in the contract.
-Keep pure algorithms free of storage, time reads and process control. Keep
-Moldette, YARA-X, Sigma and external schema types inside optional adapters.
-Separate Linux and portable inputs at build time. Do not add analysis
-dependencies to the guard's default build.
+The Cargo dependency graph, the responsibility of each target and the packages
+that are only planned are in [the workspace specification](README.md#responsibilities).
+That file is the one place they are maintained. Start with modules and extract
+a package when it meets [the rule for new packages](README.md#proposing-a-package).
+Put only shared types in the contract. Keep pure algorithms free of storage,
+time reads and process control. Keep Moldette, YARA-X, Sigma and external
+schema types inside optional adapters. Separate Linux and portable inputs at
+build time. Do not add analysis dependencies to the guard's default build.
 
 ## Data flow and independent use
 
 Data flows between implementations through host calls. A downstream stage
 receives records and never needs to import the preceding implementation.
+
+The diagram shows where **records move**. It is not the Cargo graph: an arrow
+here does not mean that one package depends on another.
+
+```mermaid
+flowchart LR
+    launcher[Launcher] --> observe[pasu-observe]
+    kernel[Kernel reader] --> observe
+    spans[Application spans] --> observe
+    observe --> file[(Run record file)]
+    guard[Guard decisions] --> sink[pasu-audit journal sink]
+    sink --> journal[(Journal)]
+    file --> analyze[pasu-analyze]
+    journal --> analyze
+    analyze --> relations[pasu-correlation]
+    relations --> report[Report]
+```
+
+Nothing leaves the report for a guard. The guard side writes records and
+reads none.
 
 | Goal | Select with pasu-events | Host responsibility |
 | --- | --- | --- |
