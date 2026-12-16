@@ -18,6 +18,13 @@ class WorkspaceTest(unittest.TestCase):
     def test_existing_combinations(self):
         self.assertEqual(check(self.data), [])
 
+    def test_independent_contracts(self):
+        for src, dst in [("pasu-core", "pasu-events"), ("pasu-events", "pasu-core")]:
+            dep = {"name": dst, "kind": None, "optional": False, "target": None}
+            self.packages[src]["dependencies"].append(dep)
+            self.assertIn(src, " ".join(check(self.data)))
+            self.packages[src]["dependencies"].pop()
+
     def test_reverse_edge(self):
         self.packages["pasu-core"]["dependencies"].append(
             {"name": "pasu-ui", "kind": None, "optional": False, "target": None}
@@ -60,6 +67,7 @@ class CompositionTest(unittest.TestCase):
         audit = {"pasu-audit", "pasu-core"}
         linux = audit | {"pasu-egress", "pasu-rules", "pasu-ebpf", "pasu-ebpf-common"}
         cases = {
+            "pasu-events": {"pasu-events"},
             "pasu-proxy": proxy | kr | presidio,
             "pasu-proxy --no-default-features": proxy,
             "pasu-proxy --no-default-features --features pii-kr": proxy | kr,

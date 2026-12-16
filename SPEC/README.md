@@ -1,6 +1,6 @@
 # Composing pasu
 
-This specification describes the workspace at `590ed5b` and the dependency checks
+This specification describes the workspace including [observations v1](events.md) and the dependency checks
 for [#116](https://github.com/CharmingGroot/pasu/issues/116). The
 [observation design](observation.md) records the contract boundary accepted in
 [#115](https://github.com/CharmingGroot/pasu/issues/115).
@@ -16,6 +16,7 @@ link it here when the package needs its own instructions.
 
 | Package | Additional checks |
 | --- | --- |
+| [pasu-events](../crates/pasu-events/AGENTS.md) | Standalone observation contract |
 | [pasu-core](../crates/pasu-core/AGENTS.md) | Guard contracts |
 | [pasu-rules](../crates/pasu-rules/AGENTS.md) | Policy evaluation |
 | [pasu-audit](../crates/pasu-audit/AGENTS.md) | Decision export |
@@ -65,6 +66,7 @@ flowchart TD
 
 | Package | Direct internal dependencies | Constraints |
 | --- | --- | --- |
+| pasu-events | None | Explicit selection, independent of the guard. |
 | pasu-core | None | Guard contracts and decisions. No concrete engines. |
 | pasu-pii-kr | None | Standalone library. The default features are `yaml` and `ko`. |
 | pasu-rules, pasu-ui, pasu-audit | pasu-core | Independent rule engine, approval UI and audit sinks. |
@@ -90,6 +92,7 @@ The Linux rows require a Linux kernel and the eBPF toolchain to build and run.
 
 | Purpose | Cargo arguments | What the selection provides |
 | --- | --- | --- |
+| Replay observations | `-p pasu-events` | Versioned records and run attribution. |
 | Embedded guard | `-p pasu-core` | Application supplies the rule engine and any sinks. |
 | Embedded YAML policy | `-p pasu-rules` | Rule engine and core. No network front end. |
 | Standalone PII scanner | `-p pasu-pii-kr --no-default-features` | Regex scanner without YAML loading or Korean validators. |
@@ -115,7 +118,7 @@ optional analytics failure must never turn a denial into an allow.
    boundary. Omitted edge lists are empty. `portable` means membership in the
    default workspace build and defaults to true.
 3. Run `python3 SPEC/check_dependencies.py` for the declared package graph and
-   `python3 -B SPEC/test_dependencies.py -v` for negative cases and nine resolved
+   `python3 -B SPEC/test_dependencies.py -v` for negative cases and ten resolved
    combinations. The latter runs in the portable CI job. It checks internal
    package names and the OTLP exporter. It does not compile the kernel stack.
 4. Run the affected build, test and MSRV jobs. Keep privileged kernel tests
