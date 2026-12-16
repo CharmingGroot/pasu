@@ -1,0 +1,28 @@
+{
+  "run": {
+    "date": "2026-12-17",
+    "host": "Linux arm64 virtual machine",
+    "python": "3.14.4",
+    "provider": "mock_provider.py on 127.0.0.1, no external endpoint"
+  },
+  "framework": {
+    "name": "openai-agents",
+    "version": "0.27.0",
+    "openai": "3.71.0"
+  },
+  "sdk": {
+    "opentelemetry-sdk": "1.46.1",
+    "opentelemetry-semantic-conventions": "0.67b1"
+  },
+  "instrumentations": {
+    "contrib-v2": {
+      "package": "opentelemetry-instrumentation-openai-agents-v2",
+      "version": "0.1.0"
+    },
+    "openllmetry": {
+      "package": "opentelemetry-instrumentation-openai-agents",
+      "version": "0.64.1"
+    }
+  },
+  "conventions_read": "semantic-conventions-genai 0.1.0"
+}

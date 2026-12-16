@@ -1,0 +1,248 @@
+{
+ "resourceSpans": [
+  {
+   "resource": {
+    "attributes": [
+     {
+      "key": "telemetry.sdk.language",
+      "value": {
+       "stringValue": "python"
+      }
+     },
+     {
+      "key": "telemetry.sdk.name",
+      "value": {
+       "stringValue": "opentelemetry"
+      }
+     },
+     {
+      "key": "telemetry.sdk.version",
+      "value": {
+       "stringValue": "1.46.1"
+      }
+     },
+     {
+      "key": "service.instance.id",
+      "value": {
+       "stringValue": "<removed>"
+      }
+     },
+     {
+      "key": "pasu.run.id",
+      "value": {
+       "stringValue": "run-1"
+      }
+     },
+     {
+      "key": "service.name",
+      "value": {
+       "stringValue": "unknown_service:python"
+      }
+     }
+    ]
+   },
+   "scopeSpans": [
+    {
+     "scope": {
+      "name": "opentelemetry.instrumentation.openai_agents",
+      "version": "0.64.1"
+     },
+     "spans": [
+      {
+       "attributes": [
+        {
+         "key": "gen_ai.operation.name",
+         "value": {
+          "stringValue": "chat"
+         }
+        },
+        {
+         "key": "gen_ai.provider.name",
+         "value": {
+          "stringValue": "openai"
+         }
+        },
+        {
+         "key": "gen_ai.request.model",
+         "value": {
+          "stringValue": "synthetic-model"
+         }
+        },
+        {
+         "key": "gen_ai.input.messages",
+         "value": {
+          "stringValue": "<removed>"
+         }
+        }
+       ],
+       "endTimeUnixNano": "1797437899651366339",
+       "kind": 3,
+       "name": "openai.response",
+       "parentSpanId": "3856db3b61e82ee5",
+       "spanId": "177112c12b55c107",
+       "startTimeUnixNano": "1797437899595986749",
+       "traceId": "8c3ec83f0b77729bd3014314cebc9624"
+      },
+      {
+       "attributes": [
+        {
+         "key": "traceloop.span.kind",
+         "value": {
+          "stringValue": "tool"
+         }
+        },
+        {
+         "key": "gen_ai.tool.name",
+         "value": {
+          "stringValue": "read_file"
+         }
+        },
+        {
+         "key": "gen_ai.tool.type",
+         "value": {
+          "stringValue": "function"
+         }
+        },
+        {
+         "key": "gen_ai.provider.name",
+         "value": {
+          "stringValue": "openai"
+         }
+        },
+        {
+         "key": "gen_ai.operation.name",
+         "value": {
+          "stringValue": "execute_tool"
+         }
+        },
+        {
+         "key": "gen_ai.tool.call.id",
+         "value": {
+          "stringValue": "call_synthetic_1"
+         }
+        },
+        {
+         "key": "gen_ai.tool.call.arguments",
+         "value": {
+          "stringValue": "<removed>"
+         }
+        },
+        {
+         "key": "gen_ai.tool.call.result",
+         "value": {
+          "stringValue": "<removed>"
+         }
+        }
+       ],
+       "endTimeUnixNano": "1797437899653550101",
+       "kind": 1,
+       "name": "read_file.tool",
+       "parentSpanId": "3856db3b61e82ee5",
+       "spanId": "32268335448cd4c0",
+       "startTimeUnixNano": "1797437899652572012",
+       "traceId": "8c3ec83f0b77729bd3014314cebc9624"
+      },
+      {
+       "attributes": [
+        {
+         "key": "gen_ai.operation.name",
+         "value": {
+          "stringValue": "chat"
+         }
+        },
+        {
+         "key": "gen_ai.provider.name",
+         "value": {
+          "stringValue": "openai"
+         }
+        },
+        {
+         "key": "gen_ai.request.model",
+         "value": {
+          "stringValue": "synthetic-model"
+         }
+        },
+        {
+         "key": "gen_ai.input.messages",
+         "value": {
+          "stringValue": "<removed>"
+         }
+        }
+       ],
+       "endTimeUnixNano": "1797437899658997963",
+       "kind": 3,
+       "name": "openai.response",
+       "parentSpanId": "3856db3b61e82ee5",
+       "spanId": "e370bdda120822e6",
+       "startTimeUnixNano": "1797437899654483272",
+       "traceId": "8c3ec83f0b77729bd3014314cebc9624"
+      },
+      {
+       "attributes": [
+        {
+         "key": "traceloop.span.kind",
+         "value": {
+          "stringValue": "agent"
+         }
+        },
+        {
+         "key": "gen_ai.agent.name",
+         "value": {
+          "stringValue": "synthetic-agent"
+         }
+        },
+        {
+         "key": "gen_ai.provider.name",
+         "value": {
+          "stringValue": "openai"
+         }
+        },
+        {
+         "key": "gen_ai.operation.name",
+         "value": {
+          "stringValue": "invoke_agent"
+         }
+        }
+       ],
+       "endTimeUnixNano": "1797437899659811384",
+       "kind": 1,
+       "name": "synthetic-agent.agent",
+       "parentSpanId": "27e9b8ca9092ca48",
+       "spanId": "3856db3b61e82ee5",
+       "startTimeUnixNano": "1797437899595132994",
+       "traceId": "8c3ec83f0b77729bd3014314cebc9624"
+      },
+      {
+       "attributes": [
+        {
+         "key": "traceloop.span.kind",
+         "value": {
+          "stringValue": "workflow"
+         }
+        },
+        {
+         "key": "gen_ai.provider.name",
+         "value": {
+          "stringValue": "openai"
+         }
+        },
+        {
+         "key": "traceloop.workflow.name",
+         "value": {
+          "stringValue": "Agent Workflow"
+         }
+        }
+       ],
+       "endTimeUnixNano": "1797437899659866718",
+       "kind": 1,
+       "name": "Agent Workflow",
+       "spanId": "27e9b8ca9092ca48",
+       "startTimeUnixNano": "1797437899594776951",
+       "traceId": "8c3ec83f0b77729bd3014314cebc9624"
+      }
+     ]
+    }
+   ]
+  }
+ ]
+}

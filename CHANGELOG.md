@@ -135,7 +135,8 @@ All notable changes to pasu are documented here. The format follows
   `app.otlp`, with `--otlp-collected-unix-ns` for the collection time. A file
   over 16 MiB or files over 64 MiB together are refused before parsing.
   Repeats, conflicts, rejected and unsupported spans are counted apart. Checked
-  against synthetic exports only.
+  against synthetic exports and against one real agent framework, whose
+  instrumentations leave the call identifier off the tool span by default.
   ([#194](https://github.com/CharmingGroot/pasu/issues/194))
 - **Approvals are stored and replayed.** `pasu-events` reads wire version 3,
   which adds `approval` to a decision: the request key, how the request

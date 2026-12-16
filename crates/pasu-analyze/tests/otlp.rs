@@ -400,3 +400,60 @@ fn a_replay_without_otlp_input_prints_no_otlp_section() {
     let (_, text, _) = replay(&["--events", run.to_str().unwrap()]);
     assert!(!text.contains("OTLP"));
 }
+
+/// Exports a real agent framework produced, kept in
+/// `SPEC/experiments/genai-spans`. What each instrumentation fills on its
+/// own and what needs extra code is recorded there.
+#[test]
+fn exports_of_a_real_framework_replay_as_their_record_says() {
+    let fixtures =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../SPEC/experiments/genai-spans/fixtures");
+    // (file, other spans, call reference)
+    let expected = [
+        ("contrib-v2.json", 7, None),
+        ("contrib-v2-call-id.json", 7, Some("call_synthetic_1")),
+        ("openllmetry.json", 4, None),
+        ("openllmetry-call-id.json", 4, Some("call_synthetic_1")),
+    ];
+    for (name, other, call) in expected {
+        let file = fixtures.join(name);
+        let content = std::fs::read_to_string(&file).unwrap();
+        // Nothing a fixture keeps is conversation content.
+        for kept in [
+            "synthetic-result",
+            "/srv/records",
+            "Use the tool",
+            "read the file",
+        ] {
+            assert!(!content.contains(kept), "{name} keeps {kept:?}");
+        }
+        let (ok, report, stderr) = otlp(&[&file], &[]);
+        assert!(ok, "{name}: {stderr}");
+        let seen = &report["input"]["otlp"];
+        assert_eq!(
+            (
+                &seen["tool_requests"],
+                &seen["other_spans"],
+                &seen["rejected"]
+            ),
+            (&json!(1), &json!(other), &json!(0)),
+            "{name}"
+        );
+
+        // With the launcher's records the span becomes a reference for the
+        // run it claims, when and only when it carries a call identifier.
+        let dir = tempfile::tempdir().unwrap();
+        let run = run_records(dir.path());
+        let (ok, report, _) = otlp(&[&file], &["--events", run.to_str().unwrap()]);
+        assert!(ok);
+        let references = report["incidents"][0]["references"].as_array().unwrap();
+        match call {
+            Some(call) => {
+                assert_eq!(references.len(), 1, "{name}");
+                assert_eq!(references[0]["call"], format!("run-1/{call}"), "{name}");
+            }
+            None => assert!(references.is_empty(), "{name}: {references:?}"),
+        }
+        assert_eq!(report["incidents"][0]["causes"], json!([]), "{name}");
+    }
+}
