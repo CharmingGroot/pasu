@@ -1,0 +1,46 @@
+name: 작업 제안
+description: 구현, 테스트 또는 문서 변경의 범위와 완료 조건을 정의한다.
+labels: ["type:task"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        보안 취약점은 [비공개 신고 절차](https://github.com/CharmingGroot/pasu/security/policy)를 따른다.
+        인증 정보, 개인 경로, 내부 주소와 고객 데이터는 첨부하지 않는다.
+
+        제목에는 대상과 목표를 명시한다. 본문은 한국어 문어체로 작성한다.
+        문단 사이에 빈 줄을 두고 순서가 있는 절차와 독립 항목을 구분한다.
+  - type: textarea
+    id: background
+    attributes:
+      label: 배경
+      description: 해결할 문제와 영향을 받는 사용자를 명시한다.
+      placeholder: |
+        좁은 화면에서 판정 사유를 확인하려면 표를 가로로 이동해야 한다.
+    validations:
+      required: true
+  - type: textarea
+    id: scope
+    attributes:
+      label: 작업 범위
+      description: 독립적인 변경 사항은 목록으로 작성한다. 필요한 경우 제외 범위를 명시한다.
+      placeholder: |
+        - 좁은 화면에서 판정 사유를 다음 줄에 표시한다.
+        - 데스크톱 표의 열 배치를 유지한다.
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: 완료 조건
+      description: 각 조건을 독립적으로 검증할 수 있는 체크리스트로 작성한다.
+      placeholder: |
+        - [ ] 390px 화면에서 가로 이동 없이 사유를 확인할 수 있다.
+        - [ ] 1240px 화면에서 기존 열 순서가 유지된다.
+    validations:
+      required: true
+  - type: textarea
+    id: related
+    attributes:
+      label: 관련 이슈와 선행 작업
+      description: 관련 결정이나 선행 PR을 번호로 참조한다.

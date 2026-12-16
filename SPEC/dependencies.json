@@ -1,0 +1,25 @@
+{
+  "pasu-events": {"portable": false},
+  "pasu-core": {},
+  "pasu-audit": {"normal": ["pasu-core"]},
+  "pasu-rules": {"normal": ["pasu-core"]},
+  "pasu-ui": {"normal": ["pasu-core"]},
+  "pasu-pii-kr": {"default": ["ko", "yaml"]},
+  "pasu-inspect-pii-kr": {"normal": ["pasu-core", "pasu-pii-kr"]},
+  "pasu-inspect-presidio": {"normal": ["pasu-core"], "dev": ["pasu-core"]},
+  "pasu-proxy": {
+    "normal": ["pasu-core", "pasu-rules", "pasu-ui"],
+    "optional": ["pasu-inspect-pii-kr", "pasu-inspect-presidio"],
+    "dev": ["pasu-inspect-pii-kr"],
+    "default": ["pii-kr", "presidio"]
+  },
+  "pasu-ebpf-common": {"portable": false},
+  "pasu-ebpf": {"portable": false, "normal": ["pasu-ebpf-common"]},
+  "pasu-egress": {
+    "portable": false,
+    "normal": ["pasu-audit", "pasu-core", "pasu-ebpf-common"],
+    "build": ["pasu-ebpf"]
+  },
+  "pasu-cli": {"portable": false, "normal": ["pasu-audit", "pasu-egress", "pasu-rules"]},
+  "pasu-daemon": {"portable": false, "normal": ["pasu-audit", "pasu-egress", "pasu-rules"]}
+}

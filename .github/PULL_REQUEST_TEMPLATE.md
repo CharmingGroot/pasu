@@ -1,36 +1,37 @@
-<!--
-PR guide (follow CLAUDE.md dev rules):
-- /kind, /area labels (uncomment below)
-- DCO sign-off required (git commit -s)
-- Isolated scope: one PR = one problem
-- Rule/logic changes need regression tests (TP+TN, bypass)
-- Prefix the title with wip: if incomplete
--->
+<!-- 제목은 type(scope): 변경 요약 형식으로 작성한다. 미완료 작업은 Draft로 제출한다. -->
+<!-- SPEC/conventions.md에 따라 해당하지 않는 항목과 안내 주석을 삭제한다. -->
 
-**Type** (uncomment):
-> /kind bug
-> /kind feature
-> /kind cleanup
-> /kind docs
-> /kind failing-test
+## 배경
 
-**Area** (uncomment):
-> /area toolgate
-> /area egress
-> /area ebpf
-> /area rules
-> /area ci
-> /area docs
+<!-- 기존 동작이 사용자에게 미치는 영향과 변경 이유를 한 문단으로 작성한다. -->
 
-**What this PR does / why**:
+## 변경 사항
 
-**Which issue(s) this PR fixes**: Refs #
+- <!-- 관찰 가능한 결과를 항목별로 작성한다. -->
 
-**Tests** (security tool — required):
-- [ ] regression test added (fail before fix / pass after)
-- [ ] TP(block) + TN(pass) pair
-- [ ] (if applicable) bypass test
+## 관련 이슈
 
-```release-note
+- Refs #<!-- 작업 번호 -->
+<!-- 관련 결정과 선행 PR은 별도 항목에 기록한다. 릴리즈 브랜치에서는 자동 종료를 기대하지 않는다. -->
 
-```
+## 검증
+
+<!-- 환경, 실행 명령, 결과를 기록한다. 실제 실행하지 않은 검사는 사유와 함께 구분한다. -->
+
+| 환경 | 명령 또는 검증 사례 | 결과 |
+| --- | --- | --- |
+| | | |
+
+<!-- 동작 변경은 수정 전 실패와 수정 후 결과를 비교한다. -->
+<!-- 보안 규칙은 차단·허용 대조군과 관련 우회 검증을 포함한다. -->
+<!-- UI는 합성 데이터로 데스크톱과 좁은 화면을 확인한다. -->
+
+## 호환성과 배포
+
+<!-- 공개 API, 설정, 저장 형식, 권한, 이전·복원 절차와 릴리즈 노트가 필요한 경우 작성한다. -->
+
+## 제출 전 확인
+
+- [ ] 대상 브랜치, 이슈 번호, 라벨과 마일스톤을 확인했다.
+- [ ] 변경 범위에 해당하는 명세와 크레이트별 지침을 확인했다.
+- [ ] 각 커밋의 DCO 서명과 공개 자료의 민감 정보 포함 여부를 확인했다.

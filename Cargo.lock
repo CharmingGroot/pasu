@@ -1392,6 +1392,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "pasu-events"
+version = "0.3.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "pasu-inspect-pii-kr"
 version = "0.2.0"
 dependencies = [
