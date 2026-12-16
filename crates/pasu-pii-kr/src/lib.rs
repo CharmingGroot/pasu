@@ -39,6 +39,10 @@ use std::sync::Arc;
 
 pub use rule::{Action, Rule};
 
+#[cfg(all(doctest, feature = "yaml"))]
+#[doc = include_str!("../README.md")]
+struct ReadmeExamples;
+
 /// 규칙 위반 지점.
 ///
 /// 탐지된 문자열 자체는 담지 않는다(로그 유출 방지).
