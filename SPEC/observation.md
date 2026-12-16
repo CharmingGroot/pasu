@@ -91,6 +91,7 @@ time proximity or a matching identifier. Tracked in [#165](https://github.com/Ch
 | --- | --- | --- | --- | --- | --- | --- |
 | A tool was requested | `tool_request` | Application span | The application, as a claim | Call identifier, unique at most within one provider conversation | Unix, application clock | The exporter is not authenticated, or the identifier appears in two runs |
 | A call was judged or approved | `decision` | Guard journal | The guard process | Guard session and sequence. The call identifier is a copied label | Unix, at the decision | A gap covers the interval, or the label is missing |
+| An approval was requested and answered | `decision` with `approval` | Guard journal | The guard process, and the approval server for the approver | The request key, unique per guard source | Unix, at the decision | The answer is missing, or one key has two answers |
 | A run started or ended | `run_start`, `run_end` | Launcher | The launcher | Host, boot, cgroup, generation | Boot clock | The end record is missing, or the cgroup is seen outside its lifetime |
 | A process started | `process_start` | Kernel exec tracepoint | The kernel reader | Host, boot, PID, start time | Boot clock | A gap covers the interval, or the start time is unknown |
 | A file open was attempted | `file_access` | Kernel system call exit | The kernel reader | Same as the process | Boot clock | The path was relative or a link, or the call bypassed `openat` |

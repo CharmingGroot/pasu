@@ -31,6 +31,35 @@ is an explicit workspace selection. Its wire version is independent of SemVer.
   it is the same JSON value with no version 2 field added. Key order and
   whitespace of the original text are not preserved. The
   application constructor strips `parent` with the rest of the host identity.
+- Version 3 adds `approval` to a `decision`, decided in
+  [#159](https://github.com/CharmingGroot/pasu/issues/159). A version 2
+  reader refuses unknown fields, so a record that carries it cannot be
+  version 2. A decision the rules made on their own has no `approval` and is
+  still written as version 2.
+
+  | Field | Meaning |
+  | --- | --- |
+  | `request_id` | The key the guard issued for the request. The `ask` and its answer carry the same one |
+  | `response_kind` | `approved`, `denied`, `expired`, `cancelled`, `disconnected`, `error` or `unclassified`. Absent on the `ask` |
+  | `actor_id` | The identifier of the credential that answered, as the approval server verified it |
+  | `refusal` | `actor_unidentified` when the response approved and the guard denied because it named nobody |
+
+  | `verdict` | Requires |
+  | --- | --- |
+  | `ask` | `request_id` only |
+  | `allow` | `response_kind` `approved`, no `refusal` |
+  | `deny` | A `response_kind`. `refusal` is present exactly when it is `approved` |
+
+  The request key is not the provider's call identifier, which stays in
+  `cause`, and not a credential. Two requests may share a call identifier and
+  never share a key from one source. `actor_id` names a credential, not a
+  person. An `ask` with no answer was cancelled, interrupted or lost: the
+  record does not say which. The application constructor strips `approval`.
+- Readers accept versions 1 to 3 and refuse later ones. Read and written
+  again, a record of any version is the same JSON value with no field of a
+  later version added. To move a consumer, deploy a reader of version 3
+  before any guard that asks for approval writes to the store it reads: a
+  version 2 reader refuses the whole record, not the one field.
 - A record states one fact and no cause. `cause` and a shared call identifier
   are references. [Evidence levels](observation.md#evidence-levels) lists what
   each kind establishes and which relations a reader may confirm.

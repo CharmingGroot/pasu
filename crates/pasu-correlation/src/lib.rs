@@ -10,10 +10,13 @@
 //!   process inside a worker lifetime that a trusted broker recorded for one
 //!   call, and then means that the worker of that call acted.
 //! - Time and order are never consulted to pick a cause.
+//! - A request for approval and its answer are joined by the guard's request
+//!   key only ([`approval`]).
 //!
 //! The result depends on the set of records only: not on their order, on
 //! duplicates or on how they were paged.
 
+pub mod approval;
 pub mod incident;
 pub mod topology;
 
@@ -21,12 +24,13 @@ use std::collections::BTreeMap;
 
 use pasu_events::Event;
 
+pub use approval::{Approval, Outcome};
 pub use incident::{Call, Cause, CauseLevel, Excluded, Incident, Membership, Reason, Reference};
 pub use topology::{Edge, Graph, ProcessId};
 
 /// Version of the rules [`analyze`] applies. Stored with every result, so a
 /// relation can be traced to the rules that produced it.
-pub const RULES: &str = "pasu-correlation/1";
+pub const RULES: &str = "pasu-correlation/2";
 
 /// A record, by the identity the event contract gives it.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -107,6 +111,9 @@ pub enum Note {
     AmbiguousCall(String),
     /// An application named a run that no launcher recorded.
     UnrecordedRun(String),
+    /// One request key has more than one request or more than one answer.
+    /// The request is left out of [`Analysis::approvals`].
+    ApprovalConflict { source: String, request: String },
 }
 
 /// The relations found in one set of records.
@@ -118,6 +125,9 @@ pub struct Analysis {
     pub incidents: Vec<Incident>,
     /// Host records that belong to no recorded run, ordered by key.
     pub unattributed: Vec<Key>,
+    /// Every request for approval, ordered by source and request key. A
+    /// decision names no run, so these stand beside the incidents.
+    pub approvals: Vec<Approval>,
     /// What limits the result as a whole, ordered.
     pub notes: Vec<Note>,
 }
@@ -169,6 +179,8 @@ pub fn analyze(records: &[Event], trust: Trust<'_>, limits: Limits) -> Analysis 
     }
     let (mut incidents, unattributed, more) = incident::build(&usable, trust);
     notes.extend(more);
+    let (approvals, more) = approval::build(&usable);
+    notes.extend(more);
     if truncated {
         for incident in &mut incidents {
             incident.complete = false;
@@ -180,6 +192,7 @@ pub fn analyze(records: &[Event], trust: Trust<'_>, limits: Limits) -> Analysis 
         rules: RULES,
         incidents,
         unattributed,
+        approvals,
         notes,
     }
 }

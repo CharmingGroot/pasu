@@ -184,7 +184,13 @@ that stamps each decision with the time and submits it to a worker. Build
   read from a GenAI span has.
 - A lost record never changes a verdict. The next accepted record follows a
   `gap` record whose evidence is `lost:<count>`.
-- An approval takes two decision records, `ask` and the answer.
+- An approval takes two decision records, `ask` and the answer. Both are
+  [version 3](events.md) records with the same `approval.request_id`. The
+  answer carries how the request ended and the approver the approval server
+  verified. An approval the event contract refuses is left out whole and the
+  record is stored as version 2 with quality `partial`.
+- Stored rows are never rewritten. A journal holds version 1, 2 and 3 records
+  side by side and the hash chain covers each as it was stored.
 - One database takes one writer. Give each guard process its own file.
 
 Run `cargo test --locked --manifest-path SPEC/guard-replay/Cargo.toml` to

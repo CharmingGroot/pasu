@@ -27,7 +27,8 @@ fn strict_roundtrip() {
     let e = read(sample());
     assert_eq!(serde_json::to_value(&e).unwrap(), sample());
     for (k, v) in [
-        ("version", json!(3)),
+        ("version", json!(4)),
+        ("approval", json!({"request_id":"r-1"})),
         ("version", json!(0)),
         ("target", json!({"tool":"read"})),
         ("cause", json!({"source":"a","id":"1"})),
@@ -237,4 +238,168 @@ fn an_application_keeps_its_target_but_not_host_identity() {
     assert!(event.scope.is_none() && event.process.is_none() && event.parent.is_none());
     assert_eq!(event.target, Some(Target::Tool("read_file".into())));
     assert!(event.cause.is_some());
+}
+
+fn decision(verdict: &str, approval: Value) -> Value {
+    json!({"version":3,"source":"pasu-proxy","id":"d-1","evidence":"sha256:00",
+        "occurred":{"clock":"unix","ns":104,"precision_ns":1000},
+        "collected":{"clock":"unix","ns":104,"precision_ns":1000},
+        "quality":"observed","kind":"decision","verdict":verdict,
+        "target":{"tool":"transfer_funds"},
+        "cause":{"source":"gen_ai.tool.call","id":"call_1"},
+        "approval":approval})
+}
+
+#[test]
+fn version_three_carries_the_approval_of_a_decision() {
+    let ask = decision("ask", json!({"request_id":"r-1"}));
+    let allow = decision(
+        "allow",
+        json!({"request_id":"r-1","response_kind":"approved","actor_id":"alice"}),
+    );
+    let refused = decision(
+        "deny",
+        json!({"request_id":"r-1","response_kind":"approved","refusal":"actor_unidentified"}),
+    );
+    for value in [ask, allow.clone(), refused] {
+        let event = read(value.clone());
+        // Written again, the record is the same JSON value.
+        assert_eq!(serde_json::to_value(&event).unwrap(), value);
+    }
+    for kind in [
+        "denied",
+        "expired",
+        "cancelled",
+        "disconnected",
+        "error",
+        "unclassified",
+    ] {
+        read(decision(
+            "deny",
+            json!({"request_id":"r-1","response_kind":kind}),
+        ));
+        // A named approver on a refusal is kept.
+        read(decision(
+            "deny",
+            json!({"request_id":"r-1","response_kind":kind,"actor_id":"alice"}),
+        ));
+    }
+    let approval = read(allow).approval.unwrap();
+    assert_eq!(approval.response_kind, Some(ResponseKind::Approved));
+    assert_eq!(approval.actor_id.as_deref(), Some("alice"));
+    // The call reference stays where it was: the request key is another thing.
+    assert_eq!(approval.request_id, "r-1");
+}
+
+#[test]
+fn an_approval_must_agree_with_its_verdict() {
+    let bad = [
+        // An ask has no answer yet.
+        (
+            "ask",
+            json!({"request_id":"r-1","response_kind":"approved"}),
+        ),
+        ("ask", json!({"request_id":"r-1","actor_id":"alice"})),
+        // Only an approval allows, and an allow was not refused.
+        ("allow", json!({"request_id":"r-1"})),
+        (
+            "allow",
+            json!({"request_id":"r-1","response_kind":"denied","actor_id":"alice"}),
+        ),
+        (
+            "allow",
+            json!({"request_id":"r-1","response_kind":"expired"}),
+        ),
+        (
+            "allow",
+            json!({"request_id":"r-1","response_kind":"approved","refusal":"actor_unidentified"}),
+        ),
+        // A denial states its answer, and an approval that was denied states why.
+        ("deny", json!({"request_id":"r-1"})),
+        (
+            "deny",
+            json!({"request_id":"r-1","response_kind":"approved"}),
+        ),
+        (
+            "deny",
+            json!({"request_id":"r-1","response_kind":"denied","refusal":"actor_unidentified"}),
+        ),
+        // Field rules.
+        ("ask", json!({"request_id":" "})),
+        ("ask", json!({})),
+        (
+            "deny",
+            json!({"request_id":"r-1","response_kind":"refused"}),
+        ),
+        (
+            "deny",
+            json!({"request_id":"r-1","response_kind":"denied","actor_id":"a\nb"}),
+        ),
+        (
+            "deny",
+            json!({"request_id":"r-1","response_kind":"denied","reason":"policy text"}),
+        ),
+        (
+            "deny",
+            json!({"request_id":"r-1","response_kind":"denied","refusal":"other"}),
+        ),
+    ];
+    for (verdict, approval) in bad {
+        let value = decision(verdict, approval);
+        assert!(Event::decode(&value.to_string()).is_err(), "{value}");
+    }
+}
+
+#[test]
+fn an_approval_belongs_to_a_version_three_decision_only() {
+    let approval = json!({"request_id":"r-1"});
+    for version in [1, 2] {
+        let mut value = decision("ask", approval.clone());
+        value["version"] = json!(version);
+        if version == 1 {
+            value.as_object_mut().unwrap().remove("target");
+            value.as_object_mut().unwrap().remove("cause");
+        }
+        assert_eq!(
+            Event::decode(&value.to_string()),
+            Err(Error::InvalidFields),
+            "version {version}"
+        );
+    }
+    // Not on a record that is no decision.
+    let mut request = decision("ask", approval);
+    request["kind"] = json!("tool_request");
+    request.as_object_mut().unwrap().remove("verdict");
+    assert!(Event::decode(&request.to_string()).is_err());
+    // Version 3 without the object is a version 2 record in a newer envelope.
+    let mut plain = decision("deny", Value::Null);
+    plain.as_object_mut().unwrap().remove("approval");
+    assert_eq!(read(plain).approval, None);
+    let mut future = decision("ask", json!({"request_id":"r-1"}));
+    future["version"] = json!(4);
+    assert_eq!(
+        Event::decode(&future.to_string()),
+        Err(Error::UnsupportedVersion(4))
+    );
+}
+
+#[test]
+fn earlier_versions_are_written_back_without_version_three_fields() {
+    for value in [sample(), v2()] {
+        let again = serde_json::to_value(read(value.clone())).unwrap();
+        assert_eq!(again, value);
+        assert!(again.get("approval").is_none());
+    }
+    assert_eq!((VERSION, APPROVAL_VERSION, MAX_VERSION), (2, 3, 3));
+}
+
+#[test]
+fn an_application_cannot_assert_who_approved() {
+    let claimed = decision(
+        "allow",
+        json!({"request_id":"r-1","response_kind":"approved","actor_id":"alice"}),
+    );
+    let event = Event::from_application(&claimed.to_string()).unwrap();
+    assert_eq!(event.approval, None);
+    assert_eq!(event.verdict, Some(Verdict::Allow));
 }

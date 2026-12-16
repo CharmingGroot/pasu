@@ -196,6 +196,7 @@ impl Observer {
             parent: None,
             target: None,
             cause: None,
+            approval: None,
         }
     }
 

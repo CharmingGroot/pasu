@@ -20,9 +20,10 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use pasu_core::{AuditRecord, AuditSink, VerdictKind};
+use pasu_core::{AuditContext, AuditRecord, AuditSink, VerdictKind};
 use pasu_events::{
-    Clock, Event, Kind, Quality, Reference, Target, Time, Verdict, TOOL_CALL, VERSION,
+    Approval, Clock, Event, Kind, Quality, Reference, Refusal, ResponseKind, Target, Time, Verdict,
+    APPROVAL_VERSION, TOOL_CALL, VERSION,
 };
 pub use pasu_journal::Stats;
 use pasu_journal::{Journal, Submit, Worker};
@@ -146,12 +147,17 @@ impl JournalSink {
             parent: None,
             target: None,
             cause: None,
+            approval: None,
         }
     }
 }
 
 impl AuditSink for JournalSink {
     fn record(&self, record: &AuditRecord) {
+        self.record_with(record, &AuditContext::default());
+    }
+
+    fn record_with(&self, record: &AuditRecord, context: &AuditContext) {
         let Ok(line) = serde_json::to_string(record) else {
             return;
         };
@@ -174,6 +180,20 @@ impl AuditSink for JournalSink {
         });
         if decision.validate().is_err() {
             decision.cause = None;
+        }
+        // A decision that belongs to an approval is a version 3 record. One
+        // the rules made on their own stays version 2, as before.
+        if let Some(known) = &context.approval {
+            decision.version = APPROVAL_VERSION;
+            decision.approval = approval(known);
+            if decision.approval.is_none() || decision.validate().is_err() {
+                // Leaving out one part of an approval would state something
+                // else, so the whole object goes and the record says it is
+                // not all there.
+                decision.version = VERSION;
+                decision.approval = None;
+                decision.quality = Quality::Partial;
+            }
         }
         let Ok(guard) = self.worker.lock() else {
             return;
@@ -203,6 +223,34 @@ impl AuditSink for JournalSink {
         }
         worker.submit(decision);
     }
+}
+
+/// The wire form of what the guard knows about an approval. None for a
+/// response kind or a refusal this crate does not know: both enums may grow.
+fn approval(from: &pasu_core::Approval) -> Option<Approval> {
+    use pasu_core::ResponseKind as Core;
+    let response_kind = match from.response {
+        None => None,
+        Some(Core::Approved) => Some(ResponseKind::Approved),
+        Some(Core::Denied) => Some(ResponseKind::Denied),
+        Some(Core::Expired) => Some(ResponseKind::Expired),
+        Some(Core::Cancelled) => Some(ResponseKind::Cancelled),
+        Some(Core::Disconnected) => Some(ResponseKind::Disconnected),
+        Some(Core::Error) => Some(ResponseKind::Error),
+        Some(Core::Unclassified) => Some(ResponseKind::Unclassified),
+        Some(_) => return None,
+    };
+    let refusal = match from.refusal {
+        None => None,
+        Some(pasu_core::Refusal::ActorUnidentified) => Some(Refusal::ActorUnidentified),
+        Some(_) => return None,
+    };
+    Some(Approval {
+        request_id: from.request_id.clone(),
+        response_kind,
+        actor_id: from.actor.clone(),
+        refusal,
+    })
 }
 
 /// What was judged. An egress subject is `host:port`; anything else is a

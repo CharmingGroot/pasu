@@ -27,5 +27,10 @@ assert!(event.scope.is_none());
 3. Store references in `evidence`. Exclude prompts, tool input and credentials.
    Report gaps explicitly. The library performs no collection or enforcement.
 
+4. A `decision` of wire version 3 may carry `approval`: the guard's request
+   key, how the request ended and the approver the approval server verified.
+   `Event::from_application` removes it. Join an `ask` to its answer by
+   `request_id`, never by the call identifier in `cause`.
+
 Use `cargo run -p pasu-events --example replay` with JSONL on stdin. The example
 recognizes legacy four-field guard decisions and leaves them unattributed.

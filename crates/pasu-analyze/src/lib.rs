@@ -9,7 +9,8 @@ use std::path::Path;
 
 use anyhow::Context as _;
 use pasu_correlation::{
-    Analysis, Cause, CauseLevel, Edge, Incident, Key, Level, Membership, Note, Reason,
+    Analysis, Approval, Cause, CauseLevel, Edge, Incident, Key, Level, Membership, Note, Outcome,
+    Reason,
 };
 use pasu_events::Event;
 use pasu_journal::{Anchoring, Chain, Finding, Reader, Record};
@@ -125,6 +126,9 @@ fn note(note: &Note) -> Value {
         Note::OpenRun(run) => json!({"kind": "open_run", "run": run}),
         Note::AmbiguousCall(id) => json!({"kind": "ambiguous_call", "call": id}),
         Note::UnrecordedRun(run) => json!({"kind": "unrecorded_run", "run": run}),
+        Note::ApprovalConflict { source, request } => {
+            json!({"kind": "approval_conflict", "source": source, "request": request})
+        }
     }
 }
 
@@ -310,6 +314,33 @@ fn incident(incident: &Incident) -> Value {
     })
 }
 
+fn outcome(outcome: Outcome) -> &'static str {
+    match outcome {
+        Outcome::Allowed => "allowed",
+        Outcome::Denied => "denied",
+        Outcome::Unanswered => "unanswered",
+    }
+}
+
+/// One request for approval. The response, whether an approver was
+/// identified and the guard's verdict are separate fields: none is derived
+/// from another here.
+fn approval(a: &Approval) -> Value {
+    json!({
+        "source": a.source,
+        "request_id": a.request,
+        "ask": a.ask.as_ref().map(ToString::to_string),
+        "answer": a.answer.as_ref().map(ToString::to_string),
+        "outcome": outcome(a.outcome),
+        "response_kind": a.response,
+        "actor_identified": a.actor.is_some(),
+        "actor_id": a.actor,
+        "refusal": a.refusal,
+        "target": a.target,
+        "call": a.call,
+    })
+}
+
 /// The analysis as one JSON document. The same records give the same bytes.
 #[must_use]
 pub fn report(input: &Input, analysis: &Analysis) -> Value {
@@ -327,6 +358,7 @@ pub fn report(input: &Input, analysis: &Analysis) -> Value {
         "notes": analysis.notes.iter().map(note).collect::<Vec<_>>(),
         "incidents": analysis.incidents.iter().map(incident).collect::<Vec<_>>(),
         "unattributed": keys(&analysis.unattributed),
+        "approvals": analysis.approvals.iter().map(approval).collect::<Vec<_>>(),
     })
 }
 
@@ -368,6 +400,21 @@ pub fn summary(input: &Input, analysis: &Analysis) -> String {
                 calls.join(", ")
             );
         }
+    }
+    for a in &analysis.approvals {
+        let response = a
+            .response
+            .and_then(|kind| serde_json::to_value(kind).ok())
+            .and_then(|kind| kind.as_str().map(str::to_string))
+            .unwrap_or_else(|| "none recorded".to_string());
+        let by = a.actor.as_deref().unwrap_or("nobody identified");
+        let _ = writeln!(
+            out,
+            "approval {}/{}  outcome: {}  response: {response}  approver: {by}",
+            a.source,
+            a.request,
+            outcome(a.outcome)
+        );
     }
     if !analysis.unattributed.is_empty() {
         let _ = writeln!(
