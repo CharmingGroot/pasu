@@ -1,4 +1,4 @@
-# Observations v1
+# Observations
 
 Decision [#115](https://github.com/CharmingGroot/pasu/issues/115) keeps the
 guard and analysis contracts independent. [pasu-events](../crates/pasu-events/README.md)
@@ -20,5 +20,14 @@ is an explicit workspace selection. Its wire version is independent of SemVer.
 - Authenticate the source outside the library. Use the application constructor
   to strip supplied host identity, replace source with the adapter namespace and
   validate again. Never infer trust from an event kind or source string.
+- Version 2 adds three optional fields, decided in
+  [#152](https://github.com/CharmingGroot/pasu/issues/152). `parent` names the
+  process that started this one and requires `process`. `target` is one of a
+  tool name, a path of at most 4096 bytes, or an endpoint with host and port.
+  `cause` names another record by source and ID and is a claim, not proof.
+  Prompts, arguments, response bodies and reason text stay out.
+- Readers accept versions 1 and 2. A version 1 record with a version 2 field
+  is rejected, and it serializes to the same bytes it was read from. The
+  application constructor strips `parent` with the rest of the host identity.
 - The replay example recognizes four-field audit decisions without assigning
   a run or inventing time. A failed replay has no path to change a verdict.
