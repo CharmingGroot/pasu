@@ -171,9 +171,15 @@ jobs:
         run: cargo build --locked
 
   # Every crate published to crates.io. This job verifies and never publishes.
+  # One job per group, in parallel: checked one after another they were the
+  # longest job of the workflow by a wide margin.
   package:
-    name: crates.io package contents
+    name: crates.io package contents (${{ matrix.group }})
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        group: [plain, pii-kr, audit, proxy]
     env:
       TEST_TOOLCHAIN: 1.86.0
     steps:
@@ -182,7 +188,10 @@ jobs:
       # Packaging crates that depend on each other needs cargo 1.90 or later.
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
+        with:
+          key: package-${{ matrix.group }}
       - name: crates without feature combinations
+        if: matrix.group == 'plain'
         run: |
           for crate in pasu-core pasu-events pasu-journal pasu-rules pasu-ui pasu-inspect-pii-kr pasu-inspect-presidio; do
             echo "::group::$crate"
@@ -190,17 +199,20 @@ jobs:
             echo "::endgroup::"
           done
       - name: pasu-pii-kr
+        if: matrix.group == 'pii-kr'
         run: |
           packaging/check-crate.sh pasu-pii-kr
           packaging/check-crate.sh pasu-pii-kr --no-default-features
           packaging/check-crate.sh pasu-pii-kr --no-default-features --features ko
           packaging/check-crate.sh pasu-pii-kr --no-default-features --features yaml
       - name: pasu-audit
+        if: matrix.group == 'audit'
         run: |
           packaging/check-crate.sh pasu-audit
           packaging/check-crate.sh pasu-audit --features otel
           packaging/check-crate.sh pasu-audit --features journal
       - name: pasu-proxy
+        if: matrix.group == 'proxy'
         run: |
           packaging/check-crate.sh pasu-proxy
           packaging/check-crate.sh pasu-proxy --no-default-features --lib
