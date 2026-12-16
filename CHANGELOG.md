@@ -30,6 +30,10 @@ All notable changes to pasu are documented here. The format follows
   each cgroup's lifetime, and a process start, file access or connection is
   given a scope only when one lifetime contains it. It performs no I/O and is
   not published yet. ([#119](https://github.com/CharmingGroot/pasu/issues/119))
+- **`pasu run --events <file>`** appends the run's start and end records as
+  `pasu-events` JSON lines. The end is written only when the cgroup is empty,
+  so a run that left a process behind stays open.
+  ([#119](https://github.com/CharmingGroot/pasu/issues/119))
 
 ## [0.3.0] - 2026-12-16
 

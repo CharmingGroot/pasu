@@ -22,6 +22,6 @@
     "normal": ["pasu-audit", "pasu-core", "pasu-ebpf-common"],
     "build": ["pasu-ebpf"]
   },
-  "pasu-cli": {"portable": false, "normal": ["pasu-audit", "pasu-egress", "pasu-rules"]},
+  "pasu-cli": {"portable": false, "normal": ["pasu-audit", "pasu-egress", "pasu-events", "pasu-observe", "pasu-rules"]},
   "pasu-daemon": {"portable": false, "normal": ["pasu-audit", "pasu-egress", "pasu-rules"]}
 }

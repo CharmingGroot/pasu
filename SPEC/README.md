@@ -81,7 +81,7 @@ flowchart TD
 | pasu-ebpf-common | None | Shared kernel ABI. The userspace side enables `user`. |
 | pasu-ebpf | pasu-ebpf-common | Kernel target. No dependency on the userspace guard. |
 | pasu-egress | pasu-core, pasu-audit, pasu-ebpf-common | Builds pasu-ebpf via a build dependency. |
-| pasu-cli, pasu-daemon | pasu-audit, pasu-egress, pasu-rules | Linux applications wire the selected implementations. |
+| pasu-cli, pasu-daemon | pasu-audit, pasu-egress, pasu-rules | Linux applications wire the selected implementations. The CLI also takes pasu-events and pasu-observe to write run records. |
 
 Keep concrete rule engines, UI and sink selection in application entry points.
 For example, the proxy binary selects the rules and UI. Its library uses guard
