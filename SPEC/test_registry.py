@@ -3,7 +3,7 @@ import unittest
 from pathlib import Path
 
 from check_dependencies import metadata
-from registry import PACKAGES, check_closed, check_tag, pending
+from registry import IMAGES, INTERNAL, PACKAGES, check_closed, check_tag, classify, pending
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -54,13 +54,75 @@ class Workspace(unittest.TestCase):
         cls.data = metadata()
         cls.packages = {p["name"]: p for p in cls.data["packages"]}
 
-    def test_the_list_is_every_publishable_portable_package(self):
-        default = set(self.data["workspace_default_members"])
-        expected = {
+    def test_every_member_has_one_declared_class(self):
+        self.assertEqual(classify(self.packages), [])
+        self.assertEqual(
+            set(PACKAGES) | set(IMAGES) | set(INTERNAL), set(self.packages)
+        )
+
+    def test_the_class_is_not_the_default_build(self):
+        default = {
             p["name"] for p in self.data["packages"]
-            if p["publish"] != [] and (p["id"] in default or p["name"] in ("pasu-events", "pasu-journal"))
+            if p["id"] in self.data["workspace_default_members"]
         }
-        self.assertEqual(set(PACKAGES), expected)
+        # Published and outside the default build, and the reverse never.
+        self.assertTrue(set(PACKAGES) - default)
+        self.assertEqual(default - set(PACKAGES), set())
+
+    def test_an_unclassified_member_fails(self):
+        added = {**self.packages, "pasu-new": {"publish": None, "dependencies": []}}
+        self.assertIn("pasu-new has no distribution class", classify(added))
+
+    def test_an_internal_package_in_the_registry_list_fails(self):
+        for name in INTERNAL:
+            with self.subTest(name=name):
+                found = classify(self.packages, registry=PACKAGES + (name,))
+                self.assertTrue(any("more than one class" in line for line in found), found)
+                moved = tuple(n for n in INTERNAL if n != name)
+                found = classify(self.packages, registry=PACKAGES + (name,), internal=moved)
+                self.assertIn(
+                    f"{name} is in the registry list, but its manifest forbids publishing", found
+                )
+
+    def test_an_internal_manifest_that_allows_publishing_fails(self):
+        for name in INTERNAL:
+            opened = {**self.packages, name: {**self.packages[name], "publish": None}}
+            self.assertIn(
+                f"{name} is internal, but its manifest allows publishing", classify(opened)
+            )
+
+    def test_a_listed_package_that_left_the_workspace_fails(self):
+        rest = {n: p for n, p in self.packages.items() if n != "pasu-daemon"}
+        self.assertTrue(any("not a workspace member" in line for line in classify(rest)))
+
+    def test_the_rollout_document_lists_every_member_in_its_class(self):
+        text = (ROOT / "SPEC" / "crate-rollout.md").read_text(encoding="utf-8")
+        sections = {
+            "## Registry packages": PACKAGES,
+            "## Container image packages": IMAGES,
+            "## Internal packages": INTERNAL,
+        }
+        policy = __import__("json").loads(
+            (ROOT / "SPEC" / "dependencies.json").read_text(encoding="utf-8")
+        )
+        for title, members in sections.items():
+            start = text.index(title)
+            end = text.find("\n## ", start + 1)
+            body = text[start:end if end != -1 else None]
+            rows = {
+                cells[0].strip("` "): cells
+                for cells in (
+                    [c.strip() for c in line.strip("|").split("|")]
+                    for line in body.splitlines() if line.startswith("| `pasu-")
+                )
+            }
+            self.assertEqual(set(rows), set(members), title)
+            if members is PACKAGES:
+                continue
+            for name, cells in rows.items():
+                needs = {n.strip("` ") for n in cells[1].split(",") if n.strip("` ") != "None"}
+                rule = policy[name]
+                self.assertEqual(needs, set(rule.get("normal", [])) | set(rule.get("build", [])), name)
 
     def test_published_packages_need_only_published_packages(self):
         check_closed(self.packages)
