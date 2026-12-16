@@ -68,6 +68,7 @@ class CompositionTest(unittest.TestCase):
         linux = audit | {"pasu-egress", "pasu-rules", "pasu-ebpf", "pasu-ebpf-common"}
         cases = {
             "pasu-events": {"pasu-events"},
+            "pasu-journal": {"pasu-journal", "pasu-events"},
             "pasu-proxy": proxy | kr | presidio,
             "pasu-proxy --no-default-features": proxy,
             "pasu-proxy --no-default-features --features pii-kr": proxy | kr,

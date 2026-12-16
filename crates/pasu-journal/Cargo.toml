@@ -1,0 +1,19 @@
+[package]
+name = "pasu-journal"
+version.workspace = true
+publish = false
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Bounded SQLite replay for pasu observations"
+
+[dependencies]
+pasu-events.workspace = true
+sqlite = { version = "0.37.4", features = ["bundled"] }
+serde_json.workspace = true
+serde.workspace = true
+sha2 = "0.10"
+
+[dev-dependencies]
+tempfile = "3"

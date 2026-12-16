@@ -16,6 +16,7 @@ link it here when the package needs its own instructions.
 
 | Package | Additional checks |
 | --- | --- |
+| [pasu-journal](../crates/pasu-journal/AGENTS.md) | [SQLite replay](journal.md) |
 | [pasu-events](../crates/pasu-events/AGENTS.md) | Standalone observation contract |
 | [pasu-core](../crates/pasu-core/AGENTS.md) | Guard contracts |
 | [pasu-rules](../crates/pasu-rules/AGENTS.md) | Policy evaluation |
@@ -66,6 +67,7 @@ flowchart TD
 
 | Package | Direct internal dependencies | Constraints |
 | --- | --- | --- |
+| pasu-journal | pasu-events | Explicit selection for bounded SQLite replay. |
 | pasu-events | None | Explicit selection, independent of the guard. |
 | pasu-core | None | Guard contracts and decisions. No concrete engines. |
 | pasu-pii-kr | None | Standalone library. The default features are `yaml` and `ko`. |
@@ -118,7 +120,7 @@ optional analytics failure must never turn a denial into an allow.
    boundary. Omitted edge lists are empty. `portable` means membership in the
    default workspace build and defaults to true.
 3. Run `python3 SPEC/check_dependencies.py` for the declared package graph and
-   `python3 -B SPEC/test_dependencies.py -v` for negative cases and ten resolved
+   `python3 -B SPEC/test_dependencies.py -v` for negative cases and eleven resolved
    combinations. The latter runs in the portable CI job. It checks internal
    package names and the OTLP exporter. It does not compile the kernel stack.
 4. Run the affected build, test and MSRV jobs. Keep privileged kernel tests

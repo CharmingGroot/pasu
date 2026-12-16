@@ -6,6 +6,14 @@ All notable changes to pasu are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **`pasu-journal`**, an opt-in SQLite store for `pasu-events` records with a
+  row limit, duplicate and conflict detection and replay from a durable cursor
+  after a restart. It bundles SQLite 3.54.1 and refuses older runtimes. No
+  default build includes it and it is not published yet.
+  ([#118](https://github.com/CharmingGroot/pasu/issues/118))
+
 ## [0.3.0] - 2026-12-16
 
 ### Security
