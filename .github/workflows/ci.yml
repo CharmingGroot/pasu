@@ -36,6 +36,7 @@ jobs:
         run: |
           cargo test --locked -p pasu-journal --all-targets
           cargo test --locked --manifest-path SPEC/guard-replay/Cargo.toml
+          cargo test --locked --manifest-path SPEC/approval-compat/Cargo.toml
           cargo clippy --locked -p pasu-journal --all-targets -- -D warnings
           cargo test --locked -p pasu-observe
           cargo clippy --locked -p pasu-observe --all-targets -- -D warnings

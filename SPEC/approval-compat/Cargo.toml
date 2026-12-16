@@ -1,0 +1,25 @@
+[workspace]
+
+[package]
+name = "approval-compat-check"
+version = "0.0.0"
+edition = "2021"
+license = "Apache-2.0"
+publish = false
+
+[dependencies]
+pasu-core = { path = "../../crates/pasu-core" }
+serde_json = "1"
+
+[dev-dependencies]
+pasu-ui = { path = "../../crates/pasu-ui" }
+pasu-audit = { path = "../../crates/pasu-audit", features = ["journal"] }
+pasu-events = { path = "../../crates/pasu-events" }
+pasu-journal = { path = "../../crates/pasu-journal" }
+pasu-correlation = { path = "../../crates/pasu-correlation" }
+pasu-analyze = { path = "../../crates/pasu-analyze" }
+axum = "0.8"
+tower = { version = "0.5", features = ["util"] }
+serde_json = "1"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "time"] }
+tempfile = "3"
