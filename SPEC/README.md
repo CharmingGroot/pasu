@@ -3,7 +3,8 @@
 This specification describes the workspace including [observations v1](events.md) and the dependency checks
 for [#116](https://github.com/CharmingGroot/pasu/issues/116). The
 [observation design](observation.md) records the contract boundary accepted in
-[#115](https://github.com/CharmingGroot/pasu/issues/115).
+[#115](https://github.com/CharmingGroot/pasu/issues/115) and the
+[evidence levels](observation.md#evidence-levels) a reader may assign.
 See the [release plan](releases.md) for scope and acceptance criteria.
 
 ## Crate guides

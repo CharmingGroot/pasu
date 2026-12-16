@@ -24,6 +24,7 @@ jobs:
       - name: Check workspace dependencies and feature combinations
         run: python3 -B SPEC/test_dependencies.py -v
       - run: python3 -B SPEC/test_registry.py -v
+      - run: python3 -B SPEC/test_evidence.py -v
       - name: Standalone observation contract
         run: |
           cargo test --locked -p pasu-events --all-targets

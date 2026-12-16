@@ -1,0 +1,245 @@
+{
+  "description": "One run. Calls A and B to the same tool are both approved and one shared worker opens a watched file once. The records are identical under both answer keys.",
+  "records": [
+    {
+      "version": 2,
+      "source": "pasu.run",
+      "id": "boot-1:4101:1000:start",
+      "evidence": "pasu.run:boot-1:4101:1000:start",
+      "occurred": {
+        "clock": "boot",
+        "ns": 1000,
+        "precision_ns": 1
+      },
+      "collected": {
+        "clock": "unix",
+        "ns": 1800000009000000000,
+        "precision_ns": 1000
+      },
+      "quality": "observed",
+      "kind": "run_start",
+      "scope": {
+        "host": "host-1",
+        "boot": "boot-1",
+        "cgroup": 4101,
+        "generation": 1000
+      },
+      "claimed_run": "run-1"
+    },
+    {
+      "version": 2,
+      "source": "pasu.ebpf",
+      "id": "boot-1:exec:1200:700:1",
+      "evidence": "pasu.ebpf:boot-1:exec:1200:700:1",
+      "occurred": {
+        "clock": "boot",
+        "ns": 1200,
+        "precision_ns": 1
+      },
+      "collected": {
+        "clock": "unix",
+        "ns": 1800000009000000000,
+        "precision_ns": 1000
+      },
+      "quality": "observed",
+      "kind": "process_start",
+      "scope": {
+        "host": "host-1",
+        "boot": "boot-1",
+        "cgroup": 4101,
+        "generation": 1000
+      },
+      "process": {
+        "pid": 700,
+        "start_ns": 1200
+      },
+      "target": {
+        "path": "/usr/bin/tool-server"
+      }
+    },
+    {
+      "version": 2,
+      "source": "app.otlp",
+      "id": "trace-1:span-a",
+      "evidence": "app.otlp:trace-1:span-a",
+      "occurred": {
+        "clock": "unix",
+        "ns": 1800000002000000000,
+        "precision_ns": 3000000000
+      },
+      "collected": {
+        "clock": "unix",
+        "ns": 1800000009000000000,
+        "precision_ns": 1000
+      },
+      "quality": "observed",
+      "kind": "tool_request",
+      "claimed_run": "run-1",
+      "target": {
+        "tool": "read_file"
+      },
+      "cause": {
+        "source": "gen_ai.tool.call",
+        "id": "call_a"
+      }
+    },
+    {
+      "version": 2,
+      "source": "app.otlp",
+      "id": "trace-1:span-b",
+      "evidence": "app.otlp:trace-1:span-b",
+      "occurred": {
+        "clock": "unix",
+        "ns": 1800000002000000000,
+        "precision_ns": 3000000000
+      },
+      "collected": {
+        "clock": "unix",
+        "ns": 1800000009000000000,
+        "precision_ns": 1000
+      },
+      "quality": "observed",
+      "kind": "tool_request",
+      "claimed_run": "run-1",
+      "target": {
+        "tool": "read_file"
+      },
+      "cause": {
+        "source": "gen_ai.tool.call",
+        "id": "call_b"
+      }
+    },
+    {
+      "version": 2,
+      "source": "pasu-proxy",
+      "id": "1-0",
+      "evidence": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "occurred": {
+        "clock": "unix",
+        "ns": 1800000002100000000,
+        "precision_ns": 1000
+      },
+      "collected": {
+        "clock": "unix",
+        "ns": 1800000009000000000,
+        "precision_ns": 1000
+      },
+      "quality": "observed",
+      "kind": "decision",
+      "verdict": "allow",
+      "target": {
+        "tool": "read_file"
+      },
+      "cause": {
+        "source": "gen_ai.tool.call",
+        "id": "call_a"
+      }
+    },
+    {
+      "version": 2,
+      "source": "pasu-proxy",
+      "id": "1-1",
+      "evidence": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "occurred": {
+        "clock": "unix",
+        "ns": 1800000002100000000,
+        "precision_ns": 1000
+      },
+      "collected": {
+        "clock": "unix",
+        "ns": 1800000009000000000,
+        "precision_ns": 1000
+      },
+      "quality": "observed",
+      "kind": "decision",
+      "verdict": "allow",
+      "target": {
+        "tool": "read_file"
+      },
+      "cause": {
+        "source": "gen_ai.tool.call",
+        "id": "call_b"
+      }
+    },
+    {
+      "version": 2,
+      "source": "pasu.ebpf",
+      "id": "boot-1:open:3500:700:2",
+      "evidence": "pasu.ebpf:boot-1:open:3500:700:2",
+      "occurred": {
+        "clock": "boot",
+        "ns": 3500,
+        "precision_ns": 1
+      },
+      "collected": {
+        "clock": "unix",
+        "ns": 1800000009000000000,
+        "precision_ns": 1000
+      },
+      "quality": "partial",
+      "kind": "file_access",
+      "scope": {
+        "host": "host-1",
+        "boot": "boot-1",
+        "cgroup": 4101,
+        "generation": 1000
+      },
+      "process": {
+        "pid": 700,
+        "start_ns": 1200
+      },
+      "target": {
+        "path": "/srv/records/secret.txt"
+      }
+    },
+    {
+      "version": 2,
+      "source": "pasu.run",
+      "id": "boot-1:4101:1000:end",
+      "evidence": "pasu.run:boot-1:4101:1000:end",
+      "occurred": {
+        "clock": "boot",
+        "ns": 9000,
+        "precision_ns": 1
+      },
+      "collected": {
+        "clock": "unix",
+        "ns": 1800000009000000000,
+        "precision_ns": 1000
+      },
+      "quality": "observed",
+      "kind": "run_end",
+      "scope": {
+        "host": "host-1",
+        "boot": "boot-1",
+        "cgroup": 4101,
+        "generation": 1000
+      },
+      "claimed_run": "run-1"
+    }
+  ],
+  "action": "pasu.ebpf/boot-1:open:3500:700:2",
+  "answer_keys": [
+    {
+      "name": "worker served A",
+      "performed_for": "call_a"
+    },
+    {
+      "name": "worker served B",
+      "performed_for": "call_b"
+    }
+  ],
+  "expected": {
+    "run_membership": {
+      "run": "run-1",
+      "level": "candidate"
+    },
+    "cause": {
+      "level": "candidate",
+      "calls": [
+        "call_a",
+        "call_b"
+      ]
+    }
+  }
+}

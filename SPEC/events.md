@@ -31,6 +31,9 @@ is an explicit workspace selection. Its wire version is independent of SemVer.
   it is the same JSON value with no version 2 field added. Key order and
   whitespace of the original text are not preserved. The
   application constructor strips `parent` with the rest of the host identity.
+- A record states one fact and no cause. `cause` and a shared call identifier
+  are references. [Evidence levels](observation.md#evidence-levels) lists what
+  each kind establishes and which relations a reader may confirm.
 - The replay example recognizes four-field audit decisions without assigning
   a run or inventing time. A failed replay has no path to change a verdict.
 

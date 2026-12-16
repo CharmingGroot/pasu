@@ -6,16 +6,25 @@ Versions are targets. Dates, tags and publication require a separate release dec
 | Target | Issues | Exit criteria |
 | --- | --- | --- |
 | [v0.3](https://github.com/CharmingGroot/pasu/milestone/1) | [Boundary decision](https://github.com/CharmingGroot/pasu/issues/115), [composition checks](https://github.com/CharmingGroot/pasu/issues/116), [event contract](https://github.com/CharmingGroot/pasu/issues/117) | Resolve the contract boundary, test independent guard combinations and replay old and new records without changing existing guard behavior. |
-| [v0.4](https://github.com/CharmingGroot/pasu/milestone/2) | [Journal](https://github.com/CharmingGroot/pasu/issues/118), [runtime attribution](https://github.com/CharmingGroot/pasu/issues/119) | Reproduce restart behavior and verify attribution across two concurrent sandbox runs on isolated Linux. |
-| [v0.5](https://github.com/CharmingGroot/pasu/milestone/3) | [Detection and correlation](https://github.com/CharmingGroot/pasu/issues/120) | Replay versioned evidence and produce explainable incident links without cross-run merging. |
-| [v0.6](https://github.com/CharmingGroot/pasu/milestone/4) | [Scoring](https://github.com/CharmingGroot/pasu/issues/121) | Reproduce scores and individual contributions without double counting. |
-| [v0.7](https://github.com/CharmingGroot/pasu/milestone/5) | [Improvement](https://github.com/CharmingGroot/pasu/issues/122) | Validate candidates on independent runs, approve explicitly and restore the previous version. |
+| [v0.4](https://github.com/CharmingGroot/pasu/milestone/2) Observation and replay | [Journal](https://github.com/CharmingGroot/pasu/issues/118), [runtime attribution](https://github.com/CharmingGroot/pasu/issues/119), [journal wiring](https://github.com/CharmingGroot/pasu/issues/148), [contract v2](https://github.com/CharmingGroot/pasu/issues/152) | Reproduce restart behavior. Verify attribution and gaps across two concurrent runs on isolated Linux. Do not confirm an individual call on a shared worker. |
+| [v0.5](https://github.com/CharmingGroot/pasu/milestone/3) Run attribution and evidence levels | [Evidence levels](https://github.com/CharmingGroot/pasu/issues/165), [shared-worker controls](https://github.com/CharmingGroot/pasu/issues/166), [relations and incidents](https://github.com/CharmingGroot/pasu/issues/120), [dedicated worker study](https://github.com/CharmingGroot/pasu/issues/167), [GenAI conventions](https://github.com/CharmingGroot/pasu/issues/155), [hash chain](https://github.com/CharmingGroot/pasu/issues/158), [approver identity](https://github.com/CharmingGroot/pasu/issues/159), [timeline](https://github.com/CharmingGroot/pasu/issues/149) | Zero misattributed calls on the controls, with every expected run membership kept. Show the source and limits of each record. A failed dedicated-worker study is a valid result. |
+| [v0.6](https://github.com/CharmingGroot/pasu/milestone/4) Approval scope | [Scope records](https://github.com/CharmingGroot/pasu/issues/168), [scope departures](https://github.com/CharmingGroot/pasu/issues/169) | Reproduce the policy in force at approval. Evaluate the run and each call separately. A call without enough evidence stays unknown. No automatic enforcement. |
+| [v0.7](https://github.com/CharmingGroot/pasu/milestone/5) Risk evaluation | [Scoring](https://github.com/CharmingGroot/pasu/issues/121) | Reproduce a verdict version and each contribution from the same records, without double counting. A collection gap is not a zero score. |
+| [v0.8](https://github.com/CharmingGroot/pasu/milestone/6) External sources and export | [Input adapters](https://github.com/CharmingGroot/pasu/issues/170), [SIEM and OpenTelemetry export](https://github.com/CharmingGroot/pasu/issues/171) | Keep local analysis complete without a remote collector. Export evidence, gaps and trust levels. A remote failure never reaches a guard verdict. |
 
-The event contract follows the decision in #115. Storage and runtime attribution can proceed independently
-after the contract. Both feed the correlation work. Scoring precedes improvement.
+The event contract follows the decision in #115. Storage and runtime
+attribution feed the relations of v0.5, which follow the
+[evidence levels](observation.md#evidence-levels). Approval scope builds on run
+relations, and scoring on verdicts and their evidence.
+[Improvement of scoring candidates](https://github.com/CharmingGroot/pasu/issues/122) waits for independent evaluation
+data and has no target. Automatic response to a risk score is not scheduled.
 Keep [operational metrics](https://github.com/CharmingGroot/pasu/issues/69) and
 [per-run drop summaries](https://github.com/CharmingGroot/pasu/issues/92) in
-their original issues. Automatic response to a risk score remains unscheduled.
+their original issues.
+
+Analysis never requires a change to agent source. It works without an external
+SIEM. The guard and analysis contracts stay independent: `pasu-core` and
+`pasu-events` do not import each other.
 
 ## v0.3 work sequence
 
