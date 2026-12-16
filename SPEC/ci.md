@@ -19,8 +19,10 @@ Change the workflow and the table together.
    count: they are packaged or compiled.
 3. The affected crates are the changed ones and every crate that names one of
    them on a normal, optional, build or dev edge of
-   [dependencies.json](dependencies.json), followed to the end. Edges of the
-   base and of the head are both followed.
+   [dependencies.json](dependencies.json), followed to the end. The edges at
+   the common ancestor, at the head and at the tip of the target branch are
+   all followed: a pull request is tested combined with the target branch,
+   and an edge that branch gained joins the change there.
 4. A job runs when one of its crates is affected or one of its inputs changed.
    Jobs under `always` run regardless. `partial` names what a job keeps
    running when it is not selected.

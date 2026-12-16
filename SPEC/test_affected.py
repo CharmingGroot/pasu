@@ -108,6 +108,18 @@ class Narrowed(unittest.TestCase):
         self.assertIn("pasu-analyze", found.affected)
 
 
+    def test_an_edge_the_target_branch_gained_is_followed(self):
+        # Since the common ancestor the target branch made pasu-ui use
+        # pasu-pii-kr. The change is tested and merged combined with that.
+        tip = copy.deepcopy(GRAPH)
+        tip["pasu-ui"]["normal"] = ["pasu-core", "pasu-pii-kr"]
+        alone = run(["crates/pasu-pii-kr/src/lib.rs"])
+        combined = run(["crates/pasu-pii-kr/src/lib.rs"], tip=tip)
+        self.assertNotIn("pasu-ui", alone.affected)
+        self.assertIn("pasu-ui", combined.affected)
+        self.assertIn("package:plain", combined.jobs)
+
+
 class Full(unittest.TestCase):
     def assert_full(self, found, needle):
         self.assertTrue(found.full)
@@ -152,6 +164,12 @@ class Full(unittest.TestCase):
         self.assert_full(run(None), "paths could not be read")
         self.assert_full(run([], base=None), "graph could not be read")
         self.assert_full(run([], head=None), "graph could not be read")
+        self.assert_full(run([], tip=None), "graph could not be read")
+
+    def test_a_member_the_target_branch_added_runs_everything(self):
+        tip = copy.deepcopy(GRAPH)
+        tip["pasu-new"] = {}
+        self.assert_full(run(["docs/a.md"], tip=tip), "added or removed")
 
     def test_a_graph_that_differs_from_the_manifests_runs_everything(self):
         found = run(["docs/a.md"], graph_errors=["pasu-ui normal: expected [], found ['x']"])

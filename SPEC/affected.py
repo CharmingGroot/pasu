@@ -109,24 +109,32 @@ def table_problems(table, graph):
     return problems
 
 
-def select(paths, base, head, table, event=PULL_REQUEST, graph_errors=()):
+UNSET = object()
+
+
+def select(paths, base, head, table, event=PULL_REQUEST, graph_errors=(), tip=UNSET):
     """Decide the jobs for one change.
 
     `paths` holds every path the change touches, with both the old and the
     new path of a move, or None when they could not be read. `base` and `head`
     are the dependency graphs before and after, None when unreadable.
     `graph_errors` are differences between `head` and the real manifests.
+    `tip` is the graph at the tip of the target branch, which the change is
+    combined with when it is tested and merged. Left out, it is taken to be
+    `base`.
     """
+    if tip is UNSET:
+        tip = base
     jobs = table.get("jobs", {}) if isinstance(table, dict) else {}
     reasons = []
     if event != PULL_REQUEST:
         reasons.append(f"event {event}: only pull requests are narrowed")
     if paths is None:
         reasons.append("the changed paths could not be read")
-    if base is None or head is None:
+    if base is None or head is None or tip is None:
         reasons.append("a dependency graph could not be read")
-    elif set(base) != set(head):
-        moved = ", ".join(sorted(set(base) ^ set(head)))
+    elif set(base) != set(head) or set(tip) != set(head):
+        moved = ", ".join(sorted((set(base) | set(tip)) ^ set(head)))
         reasons.append(f"workspace members were added or removed: {moved}")
     reasons.extend(f"graph differs from the manifests: {error}" for error in graph_errors)
     if head is not None:
@@ -151,7 +159,9 @@ def select(paths, base, head, table, event=PULL_REQUEST, graph_errors=()):
         elif not matches(path, table.get("docs", [])):
             reasons.append(f"unknown input: {path}")
 
-    graphs = [g for g in (base, head) if g is not None]
+    # An edge on any side counts: one the target branch gained since the
+    # common ancestor joins this change when the two are combined.
+    graphs = [g for g in (base, head, tip) if g is not None]
     affected = closure(changed, graphs)
     for crate in sorted(changed & set(table.get("conservative", []))):
         reasons.append(f"{crate} changed: every job runs by rule")
@@ -205,20 +215,24 @@ def git(*args):
 
 
 def read_change(base, head):
-    """`(paths, base graph)` between the common ancestor of the two commits
-    and `head`. Either is None when Git could not supply it."""
+    """`(paths, graph at the common ancestor, graph at base)` for the change
+    from the common ancestor of the two commits to `head`. Each is None when
+    Git could not supply it."""
     ancestor = git("merge-base", base, head)
     if ancestor.returncode != 0 or not ancestor.stdout.strip():
-        return None, None
+        return None, None, None
     start = ancestor.stdout.strip()
     diff = git("diff", "-z", "--name-status", "-M", start, head)
     paths = parse_name_status(diff.stdout) if diff.returncode == 0 else None
-    shown = git("show", f"{start}:SPEC/dependencies.json")
+    return paths, graph_at(start), graph_at(base)
+
+
+def graph_at(commit):
+    shown = git("show", f"{commit}:SPEC/dependencies.json")
     try:
-        graph = json.loads(shown.stdout) if shown.returncode == 0 else None
+        return json.loads(shown.stdout) if shown.returncode == 0 else None
     except json.JSONDecodeError:
-        graph = None
-    return paths, graph
+        return None
 
 
 def render(selection, table):
@@ -258,9 +272,9 @@ def main(argv):
         head = load_graph()
     except (OSError, json.JSONDecodeError):
         head = None
-    paths, base = (None, None)
+    paths, base, tip = (None, None, None)
     if args.event == PULL_REQUEST and args.base:
-        paths, base = read_change(args.base, args.head)
+        paths, base, tip = read_change(args.base, args.head)
     errors = []
     if args.metadata:
         sys.path.insert(0, str(SPEC))
@@ -269,7 +283,9 @@ def main(argv):
             errors = check_dependencies.check(check_dependencies.metadata())
         except (OSError, subprocess.CalledProcessError, json.JSONDecodeError) as error:
             errors = [f"cargo metadata failed: {error}"]
-    selection = select(paths, base, head, table, event=args.event, graph_errors=errors)
+    selection = select(
+        paths, base, head, table, event=args.event, graph_errors=errors, tip=tip
+    )
     if args.json:
         print(json.dumps(selection.__dict__, indent=2, sort_keys=True))
     else:
