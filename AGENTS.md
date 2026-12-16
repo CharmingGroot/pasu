@@ -50,8 +50,21 @@ bpf toolchain to work on the portable crates. The kernel paths are validated by
 the privileged **eBPF E2E** CI job on a real Ubuntu kernel — you generally
 **cannot build the eBPF crates on macOS**, so lean on CI for those.
 
-CI is 4 jobs (all must be green): `fmt·clippy·test`, `eBPF build+unit`,
-`eBPF E2E` (privileged), `cargo-deny`.
+CI (`.github/workflows/ci.yml`) is 7 jobs, all must be green: `fmt·clippy·test`,
+`eBPF build+unit`, `eBPF E2E` (privileged), `Envoy ext_proc E2E`, `MSRV (1.86)`,
+`crates.io package contents`, `cargo-deny`. `pasu-pii-kr` has its own workflow (`pii.yml`: check + bench),
+run when that crate changes.
+
+The Envoy E2E is a script you can run locally too — it needs docker, curl and
+python3, builds nothing and pulls nothing:
+
+```bash
+cargo build -p pasu-proxy
+docker pull envoyproxy/envoy:v1.37.6
+tests/e2e/envoy/run.sh target/debug/pasu-proxy envoyproxy/envoy:v1.37.6
+```
+
+Ports and the docker network mode are env overrides (see the script header).
 
 ## Guard crate map
 
@@ -59,7 +72,7 @@ CI is 4 jobs (all must be green): `fmt·clippy·test`, `eBPF build+unit`,
 |-------|------|
 | `pasu-core` | shared `Event`/`Verdict` types + traits (`RuleEngine`, `Layer`, `Approver`, `AuditSink`) + the `Guard` facade |
 | `pasu-rules` | the `RuleEngine` — Falco-inspired YAML ruleset; also lowers policy to the kernel allowlist |
-| `pasu-proxy` | LLM-API reverse proxy: parses tool calls from provider responses (OpenAI/Anthropic/Gemini, streaming + not) |
+| `pasu-proxy` | LLM-API boundary: one `Judge` behind three front-ends — reverse proxy, Envoy ext_proc (`ext-proc` feature), LiteLLM guardrail API; parses tool calls from provider responses (OpenAI Chat/Responses, Anthropic, Gemini; streaming + not) |
 | `pasu-ui` | lightweight web UI: HITL approval, audit, egress dashboard |
 | `pasu-audit` | `AuditSink` backends: JSONL, in-memory, OpenTelemetry (`otel` feature) |
 | `pasu-egress` · `pasu-ebpf` · `pasu-ebpf-common` | kernel eBPF cgroup egress (Linux) |

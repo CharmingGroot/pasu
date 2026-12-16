@@ -72,7 +72,7 @@ flowchart TD
 | pasu-rules, pasu-ui, pasu-audit | pasu-core | Independent rule engine, approval UI and audit sinks. |
 | pasu-inspect-pii-kr | pasu-core, pasu-pii-kr | Adapts the standalone scanner to the guard. |
 | pasu-inspect-presidio | pasu-core | Also declares pasu-core for development. |
-| pasu-proxy | pasu-core, pasu-rules, pasu-ui | Optional inspectors enabled by default. The Korean inspector is also a dev dependency. |
+| pasu-proxy | pasu-core, pasu-rules, pasu-ui | Optional inspectors and the `ext-proc` front end enabled by default. The Korean inspector is also a dev dependency. |
 | pasu-ebpf-common | None | Shared kernel ABI. The userspace side enables `user`. |
 | pasu-ebpf | pasu-ebpf-common | Kernel target. No dependency on the userspace guard. |
 | pasu-egress | pasu-core, pasu-audit, pasu-ebpf-common | Builds pasu-ebpf via a build dependency. |
@@ -96,8 +96,8 @@ The Linux rows require a Linux kernel and the eBPF toolchain to build and run.
 | Embedded guard | `-p pasu-core` | Application supplies the rule engine and any sinks. |
 | Embedded YAML policy | `-p pasu-rules` | Rule engine and core. No network front end. |
 | Standalone PII scanner | `-p pasu-pii-kr --no-default-features` | Regex scanner without YAML loading or Korean validators. |
-| Default proxy | `-p pasu-proxy` | Both inspector adapters available. Runtime configuration selects their use. |
-| Proxy without inspectors | `-p pasu-proxy --no-default-features` | Proxy, rules, UI and core. No built-in content inspector. |
+| Default proxy | `-p pasu-proxy` | Both inspector adapters and the Envoy ext_proc server available. Runtime configuration selects their use. |
+| Proxy without inspectors | `-p pasu-proxy --no-default-features` | Proxy, rules, UI and core. No built-in content inspector or ext_proc server. |
 | Proxy with one inspector | Append `--features pii-kr` or `--features presidio` to the previous row | Only the selected adapter is linked. |
 | Local audit sink | `-p pasu-audit` | JSONL and memory sinks. |
 | Audit export | `-p pasu-audit --features otel` | Optional OTLP exporter. The host must instantiate the sink. |
