@@ -359,6 +359,27 @@ fn the_command_inherits_the_run_as_a_resource_attribute() {
         std::fs::read_to_string(&seen).expect("the command wrote its environment"),
         "service.name=agent,pasu.run.id=run-otel"
     );
+
+    // An identifier the attribute format cannot carry: the launcher keeps it
+    // in its own records, and the command inherits no claim of another run.
+    let _ = std::fs::remove_file(&events);
+    let status = pasu_run_recorded(&events, Some("new run"), &["bash", "-c", &script])
+        .env(
+            "OTEL_RESOURCE_ATTRIBUTES",
+            "service.name=agent,pasu.run.id=old",
+        )
+        .status()
+        .expect("spawn");
+    assert!(status.success());
+    assert_eq!(
+        std::fs::read_to_string(&seen).expect("the command wrote its environment"),
+        "service.name=agent"
+    );
+    let start = events_in(&events)
+        .into_iter()
+        .find(|e| e.kind == pasu_events::Kind::RunStart)
+        .expect("run start");
+    assert_eq!(start.claimed_run.as_deref(), Some("new run"));
 }
 
 /// A dropped connection is stored in the journal, and the totals are reported

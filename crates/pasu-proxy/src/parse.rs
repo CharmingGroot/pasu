@@ -16,6 +16,21 @@ pub struct ToolCall {
     /// Arguments as a JSON string. OpenAI emits a string already; Anthropic and
     /// Gemini emit a JSON object, which we serialize so the guard sees one shape.
     pub arguments: String,
+    /// The identifier the provider gave this call, when it gave a usable one.
+    /// It labels audit records and never takes part in a decision.
+    pub id: Option<String>,
+}
+
+/// Longest call identifier kept, in bytes.
+const MAX_CALL_ID: usize = 256;
+
+/// A call identifier from a provider value. Anything unusable is no
+/// identifier: the call is judged the same with or without one.
+pub(crate) fn call_id(value: Option<&Value>) -> Option<String> {
+    let id = value?.as_str()?;
+    let usable =
+        !id.trim().is_empty() && id.len() <= MAX_CALL_ID && !id.chars().any(char::is_control);
+    usable.then(|| id.to_string())
 }
 
 impl ToolCall {
@@ -35,7 +50,15 @@ impl ToolCall {
         Self {
             name: name.to_string(),
             arguments,
+            id: None,
         }
+    }
+
+    /// The same call, labelled with the provider's identifier.
+    #[must_use]
+    pub fn with_id(mut self, id: Option<String>) -> Self {
+        self.id = id;
+        self
     }
 }
 
@@ -239,7 +262,7 @@ fn openai_chat(choices: &Value) -> Option<Vec<ToolCall>> {
         };
         if let Some(tool_calls) = message.get("tool_calls").filter(|v| !v.is_null()) {
             for tc in tool_calls.as_array()? {
-                calls.push(openai_function(tc.get("function")?)?);
+                calls.push(openai_function(tc.get("function")?)?.with_id(call_id(tc.get("id"))));
             }
         }
         if let Some(fc) = message.get("function_call").filter(|v| !v.is_null()) {
@@ -286,6 +309,12 @@ pub(crate) fn responses_output(output: &Value) -> Option<Vec<ToolCall>> {
 
 /// `None` when the item is malformed; `Some(None)` when it is not a tool call.
 pub(crate) fn responses_item(item: &Value) -> Option<Option<ToolCall>> {
+    // `call_id` is what the client answers with. Items without one have `id`.
+    let id = call_id(item.get("call_id")).or_else(|| call_id(item.get("id")));
+    Some(responses_call(item)?.map(|call| call.with_id(id)))
+}
+
+fn responses_call(item: &Value) -> Option<Option<ToolCall>> {
     let kind = item.get("type")?.as_str()?;
     let named = |field: &str| -> Option<ToolCall> {
         let name = item.get("name")?.as_str()?;
@@ -304,6 +333,7 @@ pub(crate) fn responses_item(item: &Value) -> Option<Option<ToolCall>> {
             Some(Some(ToolCall {
                 name: name.to_string(),
                 arguments: input.to_string(),
+                id: None,
             }))
         }
         k if SERVER_SIDE_ITEMS.contains(&k) => Some(None),
@@ -318,6 +348,7 @@ pub(crate) fn responses_item(item: &Value) -> Option<Option<ToolCall>> {
             Some(Some(ToolCall {
                 name: name.to_string(),
                 arguments,
+                id: None,
             }))
         }
         _ => Some(None),
@@ -338,6 +369,7 @@ fn anthropic(value: &Value) -> Option<Vec<ToolCall>> {
                 .cloned()
                 .unwrap_or(Value::Null)
                 .to_string(),
+            id: call_id(block.get("id")),
         });
     }
     Some(calls)
@@ -378,6 +410,7 @@ pub(crate) fn gemini(value: &Value) -> Option<Vec<ToolCall>> {
             calls.push(ToolCall {
                 name: fc.get("name")?.as_str()?.to_string(),
                 arguments: fc.get("args").cloned().unwrap_or(Value::Null).to_string(),
+                id: call_id(fc.get("id")),
             });
         }
     }
@@ -568,6 +601,69 @@ mod tests {
         assert_eq!(
             g.route("POST", "/v1beta/models/g:embedContent"),
             Route::Unknown
+        );
+    }
+
+    #[test]
+    fn each_format_carries_the_providers_call_identifier() {
+        let chat = extract(WITH_CALL, Provider::OpenAi).unwrap();
+        assert_eq!(chat[0].id.as_deref(), Some("c1"));
+
+        let responses = br#"{"output":[
+            {"type":"function_call","id":"fc_1","call_id":"call_7","name":"shell","arguments":"{}"},
+            {"type":"local_shell_call","id":"ls_1","action":{"command":["id"]}}]}"#;
+        let calls = extract(responses, Provider::OpenAi).unwrap();
+        assert_eq!(
+            calls[0].id.as_deref(),
+            Some("call_7"),
+            "call_id is what the client answers with"
+        );
+        assert_eq!(calls[1].id.as_deref(), Some("ls_1"));
+
+        let anthropic =
+            br#"{"content":[{"type":"tool_use","id":"toolu_1","name":"shell","input":{}}]}"#;
+        assert_eq!(
+            extract(anthropic, Provider::Anthropic).unwrap()[0]
+                .id
+                .as_deref(),
+            Some("toolu_1")
+        );
+
+        let gemini = br#"{"candidates":[{"content":{"parts":[
+            {"functionCall":{"id":"g1","name":"shell","args":{}}},
+            {"functionCall":{"name":"shell","args":{}}}]}}]}"#;
+        let calls = extract(gemini, Provider::Gemini).unwrap();
+        assert_eq!(
+            (calls[0].id.as_deref(), calls[1].id.as_deref()),
+            (Some("g1"), None)
+        );
+    }
+
+    /// The identifier is a label. A response that carries a broken one is
+    /// judged exactly as before, with the call still found.
+    #[test]
+    fn an_unusable_identifier_never_hides_the_call() {
+        for id in [
+            r#"7"#,
+            r#""""#,
+            r#""  ""#,
+            r#"null"#,
+            r#"{"a":1}"#,
+            r#""a\u0007b""#,
+        ] {
+            let body = format!(
+                r#"{{"choices":[{{"message":{{"tool_calls":[{{"id":{id},"type":"function",
+                "function":{{"name":"delete_file","arguments":"{{}}"}}}}]}}}}]}}"#
+            );
+            let calls = extract(body.as_bytes(), Provider::OpenAi).expect(id);
+            assert_eq!(calls.len(), 1, "{id}");
+            assert_eq!(calls[0].name, "delete_file");
+            assert_eq!(calls[0].id, None, "{id}");
+        }
+        let long = format!(r#""{}""#, "x".repeat(257));
+        assert_eq!(
+            call_id(serde_json::from_str::<Value>(&long).ok().as_ref()),
+            None
         );
     }
 }

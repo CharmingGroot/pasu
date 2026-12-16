@@ -51,7 +51,7 @@ where
                 input: call.arguments.clone(),
             },
         };
-        let verdict = guard.decide(&event).await;
+        let verdict = guard.decide_call(&event, call.id.as_deref()).await;
         overall = overall.escalate(verdict.clone());
         per_call.push((call.name.clone(), verdict));
     }
@@ -88,6 +88,7 @@ default: deny
         ToolCall {
             name: name.to_string(),
             arguments: "{}".to_string(),
+            id: None,
         }
     }
 

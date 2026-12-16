@@ -20,7 +20,9 @@ use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use pasu_core::{AuditRecord, AuditSink, VerdictKind};
-use pasu_events::{Clock, Event, Kind, Quality, Target, Time, Verdict, VERSION};
+use pasu_events::{
+    Clock, Event, Kind, Quality, Reference, Target, Time, Verdict, TOOL_CALL, VERSION,
+};
 use pasu_journal::{Journal, Stats, Submit, Worker};
 use sha2::{Digest, Sha256};
 
@@ -158,11 +160,18 @@ impl AuditSink for JournalSink {
         };
         let evidence = format!("sha256:{:x}", Sha256::digest(line.as_bytes()));
         let mut decision = self.event(Kind::Decision, Quality::Observed, Some(verdict), evidence);
+        // A field the contract refuses, such as one with control characters,
+        // is left out on its own: the decision and the other field are kept.
         decision.target = target(record);
         if decision.validate().is_err() {
-            // A subject the contract refuses, such as one with control
-            // characters, is stored without it rather than lost.
             decision.target = None;
+        }
+        decision.cause = record.call.as_ref().map(|call| Reference {
+            source: TOOL_CALL.to_string(),
+            id: call.clone(),
+        });
+        if decision.validate().is_err() {
+            decision.cause = None;
         }
         let Ok(guard) = self.worker.lock() else {
             return;

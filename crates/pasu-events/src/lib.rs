@@ -11,6 +11,9 @@ pub const VERSION: u16 = 2;
 /// The oldest wire format still decoded. Version 1 has no `parent`, `target`
 /// or `cause`.
 pub const MIN_VERSION: u16 = 1;
+/// The [`Reference::source`] of a tool call identifier supplied by the model
+/// or provider. A request and the decision about it carry the same reference.
+pub const TOOL_CALL: &str = "gen_ai.tool.call";
 /// Longest path in a [`Target`], in bytes.
 pub const MAX_PATH_BYTES: usize = 4096;
 

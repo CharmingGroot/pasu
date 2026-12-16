@@ -101,6 +101,7 @@ fn index(v: &Value, key: &str) -> Option<u64> {
 struct Partial {
     name: Option<String>,
     arguments: String,
+    id: Option<String>,
 }
 
 impl Partial {
@@ -116,7 +117,7 @@ impl Partial {
 
     /// Fragments that never got a name cannot be judged, so they fail closed.
     fn finish(self) -> Option<ToolCall> {
-        Some(ToolCall::from_raw_arguments(&self.name?, &self.arguments))
+        Some(ToolCall::from_raw_arguments(&self.name?, &self.arguments).with_id(self.id))
     }
 }
 
@@ -139,9 +140,12 @@ fn openai_chat(events: &[Value]) -> Option<Vec<ToolCall>> {
                     let Some(function) = tc.get("function") else {
                         continue;
                     };
-                    acc.entry((ci, index(tc, "index")?))
-                        .or_default()
-                        .absorb(function)?;
+                    let partial = acc.entry((ci, index(tc, "index")?)).or_default();
+                    partial.absorb(function)?;
+                    // The identifier comes once, on the fragment that opens the call.
+                    if partial.id.is_none() {
+                        partial.id = parse::call_id(tc.get("id"));
+                    }
                 }
             }
             if let Some(fc) = delta.get("function_call").filter(|f| !f.is_null()) {
@@ -233,6 +237,7 @@ fn anthropic(events: &[Value]) -> Option<Vec<ToolCall>> {
                     Some(Partial {
                         name: Some(block.get("name")?.as_str()?.to_string()),
                         arguments: String::new(),
+                        id: parse::call_id(block.get("id")),
                     })
                 } else {
                     None
@@ -412,5 +417,16 @@ data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"input_
     fn anthropic_delta_for_a_block_never_started_fails_closed() {
         let sse = "data: {\"type\":\"content_block_delta\",\"index\":4,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{}\"}}\n\n";
         assert!(extract_stream(sse.as_bytes(), Provider::Anthropic).is_none());
+    }
+
+    #[test]
+    fn streamed_calls_keep_the_identifier_from_the_opening_fragment() {
+        let calls = extract_stream(OPENAI_SSE.as_bytes(), Provider::OpenAi).unwrap();
+        assert_eq!(calls[0].id.as_deref(), Some("c1"));
+        let calls = extract_stream(ANTHROPIC_SSE.as_bytes(), Provider::Anthropic).unwrap();
+        assert_eq!(calls[0].id.as_deref(), Some("tu_1"));
+        let responses = "data: {\"type\":\"response.output_item.added\",\"output_index\":0,\"item\":{\"type\":\"function_call\",\"call_id\":\"call_3\",\"name\":\"shell\",\"arguments\":\"{}\"}}\n\n";
+        let calls = extract_stream(responses.as_bytes(), Provider::OpenAi).unwrap();
+        assert_eq!(calls[0].id.as_deref(), Some("call_3"));
     }
 }

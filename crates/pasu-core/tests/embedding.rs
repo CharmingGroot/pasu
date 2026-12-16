@@ -265,3 +265,26 @@ fn the_audit_record_excludes_tool_arguments() {
         assert!(!format!("{record:?}").contains("synthetic-secret"));
     }
 }
+
+#[test]
+fn a_call_identifier_labels_every_record_and_stays_out_of_the_json() {
+    let sink = Arc::new(Memory::default());
+    let guard = Guard::with_approver(Allowlist, Answer(true), "app").with_sink(sink.clone());
+    let event = tool("send_mail");
+
+    let labelled = match pin!(guard.decide_call(&event, Some("call_1")))
+        .poll(&mut Context::from_waker(Waker::noop()))
+    {
+        Poll::Ready(verdict) => verdict,
+        Poll::Pending => panic!("the decision must be ready"),
+    };
+    assert_eq!(
+        labelled,
+        decide(&guard, &event),
+        "the identifier changes no verdict"
+    );
+
+    let records = sink.0.lock().unwrap();
+    let calls: Vec<_> = records.iter().map(|r| r.call.as_deref()).collect();
+    assert_eq!(calls, [Some("call_1"), Some("call_1"), None, None]);
+}

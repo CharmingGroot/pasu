@@ -48,6 +48,7 @@ impl WireFormat for HouseFormat {
                 .cloned()
                 .unwrap_or(Value::Null)
                 .to_string(),
+            id: None,
         }])
     }
 

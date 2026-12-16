@@ -52,6 +52,12 @@ All notable changes to pasu are documented here. The format follows
   `--events`. The kernel compares the path as the command wrote it, so the
   record is marked partial: relative paths and links are not resolved.
   ([#119](https://github.com/CharmingGroot/pasu/issues/119))
+- **Decisions name the tool call they judged.** The proxy reads the provider's
+  call identifier in every format it parses, and the journal stores it as the
+  same reference a tool request carries. `pasu_core::AuditRecord` gains a `call`
+  field that is not serialized, and `Guard::decide_call` accepts the identifier.
+  A missing or unusable identifier never changes how a call is judged.
+  ([#155](https://github.com/CharmingGroot/pasu/issues/155))
 
 ## [0.3.0] - 2026-12-16
 

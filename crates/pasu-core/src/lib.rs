@@ -200,6 +200,11 @@ pub struct AuditRecord {
     /// Reason for deny/ask, or for an allow that a human approved. None for an
     /// allow the rule engine returned.
     pub reason: Option<String>,
+    /// The provider's identifier for the tool call, when the caller supplied
+    /// one. It joins this record to the request it judged and is left out of
+    /// the serialized record, which keeps its four fields.
+    #[serde(skip)]
+    pub call: Option<String>,
 }
 
 impl AuditRecord {
@@ -219,7 +224,15 @@ impl AuditRecord {
             subject,
             verdict,
             reason,
+            call: None,
         }
+    }
+
+    /// The same record, labelled with the tool call it is about.
+    #[must_use]
+    pub fn with_call(mut self, call: Option<&str>) -> Self {
+        self.call = call.map(str::to_string);
+        self
     }
 }
 
@@ -296,22 +309,29 @@ impl<E: RuleEngine, A: Approver> Guard<E, A> {
     /// the answer before this method returns. An `ask` with no answer was
     /// cancelled, or the process stopped while it was pending.
     pub async fn decide(&self, event: &Event) -> Verdict {
+        self.decide_call(event, None).await
+    }
+
+    /// [`Guard::decide`] for a tool call the provider identified. The
+    /// identifier labels the audit records and changes nothing else: a call
+    /// is judged the same with or without one.
+    pub async fn decide_call(&self, event: &Event, call: Option<&str>) -> Verdict {
         if !self.enabled {
             return Verdict::Allow;
         }
         let verdict = self.engine.evaluate(event);
-        self.audit(&AuditRecord::new(&self.layer, event, &verdict));
+        self.audit(&AuditRecord::new(&self.layer, event, &verdict).with_call(call));
         let Verdict::Ask(reason) = verdict else {
             return verdict;
         };
         if !self.approver.approve(&reason).await {
             let denied = Verdict::Deny(format!("denied by approver (HITL): {reason}"));
-            self.audit(&AuditRecord::new(&self.layer, event, &denied));
+            self.audit(&AuditRecord::new(&self.layer, event, &denied).with_call(call));
             return denied;
         }
         self.audit(&AuditRecord {
             reason: Some(format!("approved by approver (HITL): {reason}")),
-            ..AuditRecord::new(&self.layer, event, &Verdict::Allow)
+            ..AuditRecord::new(&self.layer, event, &Verdict::Allow).with_call(call)
         });
         Verdict::Allow
     }

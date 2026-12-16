@@ -142,6 +142,17 @@ mod tests {
     }
 
     #[test]
+    fn a_call_identifier_is_not_written_to_the_four_field_line() {
+        let sink = JsonlSink::new(Vec::<u8>::new());
+        sink.record(&tool_deny().with_call(Some("call_1")));
+        let out = String::from_utf8(sink.into_inner()).unwrap();
+        assert_eq!(
+            out.trim_end(),
+            r#"{"layer":"proxy-tool","subject":"rm_rf","verdict":"deny","reason":"destructive"}"#
+        );
+    }
+
+    #[test]
     fn tee_hands_every_record_to_every_sink() {
         let (a, b) = (
             std::sync::Arc::new(MemorySink::default()),
