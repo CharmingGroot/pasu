@@ -1,6 +1,6 @@
 [package]
 name = "pasu-rules"
-version = "0.2.0"
+version.workspace = true
 description = "YAML rule engine for pasu: first match wins, unmatched events are denied"
 keywords = ["security", "policy", "agent", "guardrail", "yaml"]
 readme = "README.md"
@@ -15,7 +15,7 @@ repository.workspace = true
 rust-version.workspace = true
 
 [dependencies]
-pasu-core = { version = "0.2.0", path = "../pasu-core" }
+pasu-core.workspace = true
 serde = { workspace = true }
 yaml_serde.workspace = true
 

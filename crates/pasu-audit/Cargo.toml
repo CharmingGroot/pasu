@@ -1,6 +1,6 @@
 [package]
 name = "pasu-audit"
-version = "0.2.0"
+version.workspace = true
 description = "Audit sinks for pasu: JSON Lines, in-memory records and optional OpenTelemetry export"
 keywords = ["audit", "security", "agent", "opentelemetry", "jsonl"]
 readme = "README.md"
@@ -16,7 +16,7 @@ repository.workspace = true
 rust-version.workspace = true
 
 [dependencies]
-pasu-core = { version = "0.2.0", path = "../pasu-core" }
+pasu-core.workspace = true
 serde_json = "1"
 log = { workspace = true }
 
