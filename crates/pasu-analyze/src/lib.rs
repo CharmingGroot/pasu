@@ -10,8 +10,8 @@ use std::path::Path;
 
 use anyhow::Context as _;
 use pasu_correlation::{
-    Analysis, Approval, Cause, CauseLevel, Edge, Incident, Key, Level, Membership, Note, Outcome,
-    Reason,
+    Analysis, Approval, Cause, CauseLevel, Disagreement, Edge, Incident, Key, Level, Membership,
+    Note, Outcome, Reason,
 };
 use pasu_events::{Clock, Event, Time};
 use pasu_journal::{Anchoring, Chain, Finding, Reader, Record};
@@ -49,9 +49,14 @@ pub struct Otlp {
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Input {
     pub records: Vec<Event>,
-    /// Lines and rows that are not `pasu-events` records, such as four-field
-    /// audit lines. They carry no time and no run, so they stay unattributed.
-    pub skipped: u64,
+    /// Four-field audit lines and imported audit rows. They carry no time
+    /// and no run, so they stay unattributed. Nothing is missing because of
+    /// them: they are what a guard writes for a JSONL sink.
+    pub legacy: u64,
+    /// Lines that are neither: not JSON, a version this reader does not
+    /// know, or a record the contract refuses. What they held was not read,
+    /// so the result is incomplete.
+    pub rejected: u64,
     /// Journal rows evicted before they were read.
     pub evicted: u64,
     /// The hash chain check of each journal, in the order given.
@@ -75,7 +80,8 @@ impl Input {
             }
             match Event::decode(&line) {
                 Ok(event) => self.records.push(event),
-                Err(_) => self.skipped += 1,
+                Err(_) if audit_line(&line) => self.legacy += 1,
+                Err(_) => self.rejected += 1,
             }
         }
         Ok(())
@@ -191,10 +197,27 @@ impl Input {
             for (_, record) in page.records {
                 match record {
                     Record::Observation(event) => self.records.push(*event),
-                    Record::Legacy(_) => self.skipped += 1,
+                    Record::Legacy(_) => self.legacy += 1,
                 }
             }
         }
+    }
+}
+
+/// Whether `line` is the four-field line a guard writes for each decision.
+fn audit_line(line: &str) -> bool {
+    const FIELDS: [&str; 4] = ["layer", "subject", "verdict", "reason"];
+    serde_json::from_str::<serde_json::Map<String, Value>>(line).is_ok_and(|object| {
+        object.len() == FIELDS.len() && FIELDS.iter().all(|field| object.contains_key(*field))
+    })
+}
+
+impl Input {
+    /// Whether everything offered was read. False when a line was rejected
+    /// or a journal row was evicted before it was read.
+    #[must_use]
+    pub fn whole(&self) -> bool {
+        self.rejected == 0 && self.evicted == 0
     }
 }
 
@@ -242,8 +265,24 @@ fn note(note: &Note) -> Value {
         Note::OpenRun(run) => json!({"kind": "open_run", "run": run}),
         Note::AmbiguousCall(id) => json!({"kind": "ambiguous_call", "call": id}),
         Note::UnrecordedRun(run) => json!({"kind": "unrecorded_run", "run": run}),
-        Note::ApprovalConflict { source, request } => {
-            json!({"kind": "approval_conflict", "source": source, "request": request})
+        Note::ApprovalConflict {
+            source,
+            request,
+            why,
+            records,
+        } => json!({
+            "kind": "approval_conflict",
+            "source": source,
+            "request": request,
+            "why": match why {
+                Disagreement::Repeated => "repeated",
+                Disagreement::Target => "target",
+                Disagreement::Call => "call",
+            },
+            "records": keys(records),
+        }),
+        Note::PartialDecision(key) => {
+            json!({"kind": "partial_decision", "record": key.to_string()})
         }
     }
 }
@@ -441,7 +480,12 @@ fn outcome(outcome: Outcome) -> &'static str {
 /// One request for approval. The response, whether an approver was
 /// identified and the guard's verdict are separate fields: none is derived
 /// from another here.
-fn approval(a: &Approval) -> Value {
+///
+/// `outcome` is what the guard recorded. `actor_identified` and `refusal`
+/// say whether an approval behind it named anyone. `answer_may_be_unread`
+/// is true for a request with no answer when some input was not read: the
+/// answer may be among it, which is not the same as nobody having answered.
+fn approval(a: &Approval, whole: bool) -> Value {
     json!({
         "source": a.source,
         "request_id": a.request,
@@ -453,16 +497,23 @@ fn approval(a: &Approval) -> Value {
         "actor_id": a.actor,
         "refusal": a.refusal,
         "target": a.target,
+        "target_from": a.target_from.as_ref().map(ToString::to_string),
         "call": a.call,
+        "call_from": a.call_from.as_ref().map(ToString::to_string),
+        "answer_may_be_unread": a.outcome == Outcome::Unanswered && !whole,
     })
 }
 
 /// The analysis as one JSON document. The same records give the same bytes.
 #[must_use]
 pub fn report(input: &Input, analysis: &Analysis) -> Value {
+    // `skipped` is every line that is no record. `legacy` of them are
+    // audit lines, which lose nothing. `rejected` were not read.
     let mut read = json!({
         "records": input.records.len(),
-        "skipped": input.skipped,
+        "skipped": input.legacy + input.rejected,
+        "legacy": input.legacy,
+        "rejected": input.rejected,
         "evicted": input.evicted,
     });
     // Present only when an OTLP/JSON file was given, so a replay of events
@@ -479,9 +530,10 @@ pub fn report(input: &Input, analysis: &Analysis) -> Value {
             "conflicts": otlp.conflicts,
         });
     }
+    let whole = input.whole();
     json!({
         "rules": analysis.rules,
-        "complete": analysis.complete() && input.evicted == 0,
+        "complete": analysis.complete() && input.whole(),
         "input": read,
         // A quality of the stored file, apart from every relation: an intact
         // chain raises no level and a broken one is not hidden.
@@ -489,7 +541,11 @@ pub fn report(input: &Input, analysis: &Analysis) -> Value {
         "notes": analysis.notes.iter().map(note).collect::<Vec<_>>(),
         "incidents": analysis.incidents.iter().map(incident).collect::<Vec<_>>(),
         "unattributed": keys(&analysis.unattributed),
-        "approvals": analysis.approvals.iter().map(approval).collect::<Vec<_>>(),
+        "approvals": analysis
+            .approvals
+            .iter()
+            .map(|a| approval(a, whole))
+            .collect::<Vec<_>>(),
     })
 }
 
@@ -500,9 +556,11 @@ pub fn summary(input: &Input, analysis: &Analysis) -> String {
     let mut out = String::new();
     let _ = writeln!(
         out,
-        "{} record(s) read, {} skipped, {} evicted before reading. Rules {}.",
+        "{} record(s) read, {} audit line(s) without time or run, {} line(s) REJECTED, \
+         {} evicted before reading. Rules {}.",
         input.records.len(),
-        input.skipped,
+        input.legacy,
+        input.rejected,
         input.evicted,
         analysis.rules
     );
@@ -552,9 +610,14 @@ pub fn summary(input: &Input, analysis: &Analysis) -> String {
             .and_then(|kind| kind.as_str().map(str::to_string))
             .unwrap_or_else(|| "none recorded".to_string());
         let by = a.actor.as_deref().unwrap_or("nobody identified");
+        let unread = if a.outcome == Outcome::Unanswered && !input.whole() {
+            "  (some input was not read: an answer may be among it)"
+        } else {
+            ""
+        };
         let _ = writeln!(
             out,
-            "approval {}/{}  outcome: {}  response: {response}  approver: {by}",
+            "approval {}/{}  recorded outcome: {}  response: {response}  approver: {by}{unread}",
             a.source,
             a.request,
             outcome(a.outcome)

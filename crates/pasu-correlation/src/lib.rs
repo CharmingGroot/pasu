@@ -24,7 +24,7 @@ use std::collections::BTreeMap;
 
 use pasu_events::Event;
 
-pub use approval::{Approval, Outcome};
+pub use approval::{Approval, Disagreement, Outcome};
 pub use incident::{Call, Cause, CauseLevel, Excluded, Incident, Membership, Reason, Reference};
 pub use topology::{Edge, Graph, ProcessId};
 
@@ -111,9 +111,19 @@ pub enum Note {
     AmbiguousCall(String),
     /// An application named a run that no launcher recorded.
     UnrecordedRun(String),
-    /// One request key has more than one request or more than one answer.
-    /// The request is left out of [`Analysis::approvals`].
-    ApprovalConflict { source: String, request: String },
+    /// The records of one request key disagree. The request is left out of
+    /// [`Analysis::approvals`]: whatever was decided, these records do not
+    /// establish what was approved.
+    ApprovalConflict {
+        source: String,
+        request: String,
+        why: approval::Disagreement,
+        /// Every record that carries the key, ordered.
+        records: Vec<Key>,
+    },
+    /// A decision whose record says part of it is missing, such as one
+    /// stored without its approval. What it leaves out is not known.
+    PartialDecision(Key),
 }
 
 /// The relations found in one set of records.

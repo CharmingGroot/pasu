@@ -164,6 +164,10 @@ impl Approval {
             return false;
         }
         let approved = self.response_kind == Some(ResponseKind::Approved);
+        // "Nobody was identified" and a name cannot both be true.
+        if self.refusal == Some(Refusal::ActorUnidentified) && self.actor_id.is_some() {
+            return false;
+        }
         match verdict {
             // The request: nothing has been answered yet.
             Some(Verdict::Ask) => {
