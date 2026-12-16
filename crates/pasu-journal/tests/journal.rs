@@ -181,3 +181,38 @@ fn gaps_of_two_runs_are_both_replayed_and_a_resend_is_a_duplicate() {
         vec![(1, first.into()), (2, second.into())]
     );
 }
+
+#[test]
+fn a_reader_pages_by_sequence_and_leaves_the_file_and_cursor_alone() {
+    let d = tempdir().unwrap();
+    let path = d.path().join("log.db");
+    assert!(Reader::open(&path).is_err(), "a reader creates nothing");
+    assert!(!path.exists());
+
+    let mut j = Journal::open(&path, 3).unwrap();
+    for id in ["1", "2", "3", "4", "5"] {
+        j.append(&event(id)).unwrap();
+    }
+    j.ack(4).unwrap();
+    let before = std::fs::read(&path).unwrap();
+
+    // The first two records were evicted. The cursor at 4 is not consulted.
+    let reader = Reader::open(&path).unwrap();
+    let first = reader.page(0, 2).unwrap();
+    assert_eq!(first.missing, 2);
+    assert_eq!(
+        first.records,
+        vec![(3, event("3").into()), (4, event("4").into())]
+    );
+    let rest = reader.page(4, 2).unwrap();
+    assert_eq!((rest.missing, rest.records.len()), (0, 1));
+    assert!(reader.page(5, 2).unwrap().records.is_empty());
+    assert!(matches!(reader.page(0, 0), Err(Error::InvalidLimit)));
+
+    // The writer keeps working while a reader is open.
+    assert_eq!(j.cursor().unwrap(), 4);
+    drop(reader);
+    assert_eq!(std::fs::read(&path).unwrap(), before);
+    j.append(&event("6")).unwrap();
+    assert_eq!(j.cursor().unwrap(), 4);
+}

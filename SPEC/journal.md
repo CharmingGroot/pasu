@@ -14,7 +14,10 @@ trusted paths. The file is plaintext. The host supplies opaque evidence IDs.
    prefix before processing the page. Persist explicit gap records when
    available. Acknowledge only after processing. Repeat unacknowledged work
    after restart. Consumers must tolerate at-least-once delivery.
-4. Treat storage errors as unknown coverage. Report write failures outside
+4. A second process reads through `Reader`. It opens the file read-only,
+   creates and trims nothing, and pages by sequence number without reading
+   or moving the consumer cursor. Evicted rows are reported as missing.
+5. Treat storage errors as unknown coverage. Report write failures outside
    the failed database. The journal cannot measure losses before ingestion.
 
 ## SQLite compatibility
