@@ -1556,6 +1556,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "pasu-observe"
+version = "0.3.0"
+dependencies = [
+ "pasu-events",
+]
+
+[[package]]
 name = "pasu-pii-kr"
 version = "0.3.0"
 dependencies = [

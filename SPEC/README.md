@@ -18,6 +18,7 @@ link it here when the package needs its own instructions.
 | --- | --- |
 | [pasu-journal](../crates/pasu-journal/AGENTS.md) | [SQLite replay](journal.md) |
 | [pasu-events](../crates/pasu-events/AGENTS.md) | Standalone observation contract |
+| [pasu-observe](../crates/pasu-observe/AGENTS.md) | Run binding for host records |
 | [pasu-core](../crates/pasu-core/AGENTS.md) | Guard contracts |
 | [pasu-rules](../crates/pasu-rules/AGENTS.md) | Policy evaluation |
 | [pasu-audit](../crates/pasu-audit/AGENTS.md) | Decision export |
@@ -70,6 +71,7 @@ flowchart TD
 | pasu-journal | pasu-events | Explicit selection for bounded SQLite replay. |
 | pasu-audit `journal` | pasu-events, pasu-journal | Optional sink that stores guard decisions. Off by default. |
 | pasu-events | None | Explicit selection, independent of the guard. |
+| pasu-observe | pasu-events | Explicit selection. Binds host records to one cgroup lifetime. No I/O. |
 | pasu-core | None | Guard contracts and decisions. No concrete engines. |
 | pasu-pii-kr | None | Standalone library. The default features are `yaml` and `ko`. |
 | pasu-rules, pasu-ui, pasu-audit | pasu-core | Independent rule engine, approval UI and audit sinks. |

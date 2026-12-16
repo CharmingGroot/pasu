@@ -1,0 +1,12 @@
+[package]
+name = "pasu-observe"
+version.workspace = true
+publish = false
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Turn host records into pasu-events observations bound to one sandbox run"
+
+[dependencies]
+pasu-events.workspace = true

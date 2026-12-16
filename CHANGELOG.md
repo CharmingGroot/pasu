@@ -18,6 +18,10 @@ All notable changes to pasu are documented here. The format follows
   takes `--journal <path>`. The record holds the verdict, the time and a digest
   of the JSONL line. A lost write never changes a verdict and is reported as a
   gap record. ([#148](https://github.com/CharmingGroot/pasu/issues/148))
+- **`pasu-observe`** binds host records to one sandbox run. A launcher reports
+  each cgroup's lifetime, and a process start, file access or connection is
+  given a scope only when one lifetime contains it. It performs no I/O and is
+  not published yet. ([#119](https://github.com/CharmingGroot/pasu/issues/119))
 
 ## [0.3.0] - 2026-12-16
 
