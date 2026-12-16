@@ -1,8 +1,11 @@
 //! pasu-core — shared types and the layer / rule-engine interfaces (traits).
 //!
 //! Implementations (Falco, eBPF, socket) all live behind these traits. This
-//! crate depends on nothing (pure); other crates depend only on core (acyclic).
-//! Design: docs/repo-structure.md
+//! crate depends on no other pasu crate; its only dependency is serde.
+//!
+//! [`Guard`] is the entry point: it evaluates an [`Event`] with a [`RuleEngine`],
+//! records the decision to an [`AuditSink`] and resolves [`Verdict::Ask`] through
+//! an [`Approver`].
 
 // 프로덕션 빌드에는 unsafe 가 필요 없다. 선언해 두면 향후 유입을 컴파일 타임에 막는다.
 // 테스트에서만 예외인 이유: Approver 퓨처를 런타임 없이 폴링하려고 수동 Waker 를
@@ -12,6 +15,10 @@
 // 공개 API 문서 누락을 조용히 통과시키지 않는다(crates.io 배포 대상).
 #![warn(missing_docs)]
 use serde::Serialize;
+
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+struct ReadmeExamples;
 
 /// A policy decision.
 #[derive(Debug, Clone, PartialEq, Eq)]
