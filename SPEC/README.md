@@ -6,6 +6,7 @@ for [#116](https://github.com/CharmingGroot/pasu/issues/116). The
 [#115](https://github.com/CharmingGroot/pasu/issues/115) and the
 [evidence levels](observation.md#evidence-levels) a reader may assign.
 See the [release plan](releases.md) for scope and acceptance criteria.
+See [CI job selection](ci.md) for which jobs a change reaches.
 
 ## Crate guides
 
