@@ -58,6 +58,19 @@ All notable changes to pasu are documented here. The format follows
   field that is not serialized, and `Guard::decide_call` accepts the identifier.
   A missing or unusable identifier never changes how a call is judged.
   ([#155](https://github.com/CharmingGroot/pasu/issues/155))
+- **Journal totals keep decisions and gap marks apart.** `pasu_journal::Stats`
+  gains `gaps`, and the guards print `journal stored N decision(s) and M gap
+  mark(s), lost K`. A kernel drop reported as the guard stops is stored. The
+  `--journal` help of `pasu run` and `pasu-daemon` no longer promises every
+  drop or the time of the drop: repeats are suppressed in the kernel and the
+  stored time is when pasu read the drop.
+  ([#148](https://github.com/CharmingGroot/pasu/issues/148))
+- **Gap records of separate readers no longer share an identifier.** The
+  identifier carries the start of the lost interval.
+  ([#119](https://github.com/CharmingGroot/pasu/issues/119))
+- **A run identifier inherited from an outer run is always removed** from the
+  resource attributes of the command, also when the new identifier cannot be
+  written in that format. ([#155](https://github.com/CharmingGroot/pasu/issues/155))
 
 ## [0.3.0] - 2026-12-16
 

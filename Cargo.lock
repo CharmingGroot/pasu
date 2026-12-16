@@ -1439,6 +1439,7 @@ dependencies = [
  "pasu-journal",
  "serde_json",
  "sha2",
+ "sqlite",
  "tempfile",
  "tokio",
 ]

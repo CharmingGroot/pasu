@@ -254,6 +254,18 @@ impl Losses {
     }
 }
 
+/// Record every waiting kernel drop.
+fn drain_drops(ring: &mut RingBuf<MapData>, sink: &dyn AuditSink) {
+    while let Some(item) = ring.next() {
+        if item.len() >= core::mem::size_of::<DropEvent>() {
+            // SAFETY: 길이를 확인했고 DropEvent 는 repr(C) Pod 이라 커널이 쓴
+            // 바이트를 그대로 읽어도 된다. 정렬은 read_unaligned 가 처리한다.
+            let event: DropEvent = unsafe { core::ptr::read_unaligned(item.as_ptr().cast()) };
+            record_drop(sink, &event);
+        }
+    }
+}
+
 /// Hand every waiting record to the sink.
 fn drain_observed(ring: &mut RingBuf<MapData>, sink: &dyn Observations) {
     while let Some(item) = ring.next() {
@@ -658,18 +670,7 @@ impl Guard {
                     }
                 }, if drops.is_some() => {
                     if let (Some(mut guard), Some(sink)) = (ready, audit.as_ref()) {
-                        let rb = guard.get_inner_mut();
-                        while let Some(item) = rb.next() {
-                            if item.len() >= core::mem::size_of::<DropEvent>() {
-                                // SAFETY: 길이를 확인했고 DropEvent 는 repr(C) Pod 이라
-                                // 커널이 쓴 바이트를 그대로 읽어도 된다. 정렬은
-                                // read_unaligned 가 처리한다.
-                                let ev: DropEvent = unsafe {
-                                    core::ptr::read_unaligned(item.as_ptr().cast())
-                                };
-                                record_drop(sink.as_ref(), &ev);
-                            }
-                        }
+                        drain_drops(guard.get_inner_mut(), sink.as_ref());
                         guard.clear_ready();
                     }
                 }
@@ -700,6 +701,10 @@ impl Guard {
                 }
                 _ = &mut shutdown => break,
             }
+        }
+        // A drop reported as the guard was told to stop is still in the buffer.
+        if let (Some(fd), Some(sink)) = (drops.as_mut(), audit.as_ref()) {
+            drain_drops(fd.get_mut(), sink.as_ref());
         }
         // What the last processes did is still in the buffer.
         if let (Some(fd), Some(losses)) = (observed.as_mut(), losses.as_mut()) {

@@ -150,3 +150,34 @@ fn appending_past_the_limit_evicts_the_oldest_and_reports_them_missing() {
         vec![(2, event("2").into()), (3, event("3").into())]
     );
 }
+
+/// Two runs on one boot each lose records at their first sequence number.
+/// `pasu-observe` gives the gaps these identifiers.
+#[test]
+fn gaps_of_two_runs_are_both_replayed_and_a_resend_is_a_duplicate() {
+    let gap = |id: &str, lost: u32| {
+        let mut e = event(id);
+        e.version = 2;
+        e.source = "pasu.ebpf".into();
+        e.kind = Kind::Gap;
+        e.quality = Quality::Unknown;
+        e.verdict = None;
+        e.evidence = format!("lost:{lost}");
+        e
+    };
+    let (first, second) = (gap("boot-7:gap:100:1", 3), gap("boot-7:gap:200:1", 5));
+    let d = tempdir().unwrap();
+    let mut j = Journal::open(d.path().join("log.db"), 10).unwrap();
+    assert_eq!(j.append(&first).unwrap(), Write::Stored(1));
+    assert_eq!(j.append(&second).unwrap(), Write::Stored(2));
+    assert_eq!(j.append(&first).unwrap(), Write::Duplicate(1));
+    // A different gap under a stored identifier is refused, not merged.
+    assert!(matches!(
+        j.append(&gap("boot-7:gap:100:1", 4)),
+        Err(Error::Conflict)
+    ));
+    assert_eq!(
+        j.replay(10).unwrap().records,
+        vec![(1, first.into()), (2, second.into())]
+    );
+}

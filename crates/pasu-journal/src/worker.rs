@@ -1,7 +1,7 @@
 //! Single-producer handoff for validated observations. Monitor counters outside
 //! the journal so failed writes remain observable even when SQLite is down.
 use super::{Error, Journal, Write};
-use pasu_events::Event;
+use pasu_events::{Event, Kind};
 use std::{
     sync::{
         atomic::{AtomicU64, Ordering::Relaxed},
@@ -23,7 +23,11 @@ pub enum Submit {
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct Stats {
+    /// Records written, gap marks included.
     pub stored: u64,
+    /// How many of the stored records are gap marks. A gap mark stands for
+    /// lost records and is not one of the records a caller observed.
+    pub gaps: u64,
     pub duplicates: u64,
     pub failed: u64,
     pub dropped: u64,
@@ -38,6 +42,7 @@ impl Stats {
 #[derive(Default)]
 struct Counters {
     stored: AtomicU64,
+    gaps: AtomicU64,
     duplicates: AtomicU64,
     failed: AtomicU64,
     dropped: AtomicU64,
@@ -62,7 +67,12 @@ impl Journal {
             .spawn(move || {
                 for event in rx {
                     let counter = match self.append(&event) {
-                        Ok(Write::Stored(_)) => &metrics.stored,
+                        Ok(Write::Stored(_)) => {
+                            if event.kind == Kind::Gap {
+                                metrics.gaps.fetch_add(1, Relaxed);
+                            }
+                            &metrics.stored
+                        }
                         Ok(Write::Duplicate(_)) => &metrics.duplicates,
                         Err(_) => &metrics.failed,
                     };
@@ -112,6 +122,7 @@ impl Counters {
     fn snapshot(&self) -> Stats {
         Stats {
             stored: self.stored.load(Relaxed),
+            gaps: self.gaps.load(Relaxed),
             duplicates: self.duplicates.load(Relaxed),
             failed: self.failed.load(Relaxed),
             dropped: self.dropped.load(Relaxed),

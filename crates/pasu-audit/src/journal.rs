@@ -12,7 +12,8 @@
 //! **Storage is not on the guard's critical path.** `record` never waits for
 //! the database. A full queue or a failed write loses the record, never the
 //! verdict, and the next record that is accepted is preceded by a gap record
-//! that says how many were lost.
+//! that says how many were lost. A gap record is a stored row that stands for
+//! lost ones: [`Stats::gaps`] counts them apart from the decisions.
 
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -23,7 +24,8 @@ use pasu_core::{AuditRecord, AuditSink, VerdictKind};
 use pasu_events::{
     Clock, Event, Kind, Quality, Reference, Target, Time, Verdict, TOOL_CALL, VERSION,
 };
-use pasu_journal::{Journal, Stats, Submit, Worker};
+pub use pasu_journal::Stats;
+use pasu_journal::{Journal, Submit, Worker};
 use sha2::{Digest, Sha256};
 
 /// Records waiting for the writer thread. More than this many decisions
@@ -191,6 +193,9 @@ impl AuditSink for JournalSink {
                 None,
                 format!("lost:{unreported}"),
             );
+            // A rejected gap is tried again before the next decision. Its
+            // rejection is counted once and stands for this decision, which
+            // the full queue would have refused as well.
             if worker.submit(gap) != Submit::Queued {
                 return;
             }

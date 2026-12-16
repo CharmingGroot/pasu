@@ -252,6 +252,10 @@ impl Observer {
 
     /// A gap record for `count` records the host lost between two boot-clock
     /// times. It names no cgroup: the lost records could belong to any.
+    ///
+    /// `sequence` restarts with every reader, so the identifier also carries
+    /// the start of the interval. Two readers on one boot then never share
+    /// an identifier, and the same gap read again keeps its own.
     #[must_use]
     pub fn lost(
         &self,
@@ -261,7 +265,7 @@ impl Observer {
         to_ns: u64,
         collected: Time,
     ) -> Event {
-        let id = format!("{}:gap:{sequence}", self.host.boot);
+        let id = format!("{}:gap:{from_ns}:{sequence}", self.host.boot);
         let mut event = self.event(id, Kind::Gap, from_ns, collected);
         event.occurred = boot(from_ns, to_ns.saturating_sub(from_ns).max(1));
         event.quality = Quality::Unknown;
