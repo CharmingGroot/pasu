@@ -164,6 +164,136 @@ pub trait Inspector: Send + Sync {
 pub trait Approver: Send + Sync {
     /// Ask a human. `true` allows the action; anything else must deny.
     fn approve(&self, reason: &str) -> impl core::future::Future<Output = bool> + Send;
+
+    /// Ask about one identified request and say how it ended and who
+    /// answered.
+    ///
+    /// The default calls [`Approver::approve`], so an approver written
+    /// before this method existed keeps compiling. Its `true` becomes an
+    /// approval by nobody in particular and its `false` an unclassified
+    /// refusal: neither names an approver, and a guard that requires one
+    /// turns both into a denial.
+    ///
+    /// Set [`ApprovalResponse::actor`] only where the answer was received
+    /// and the approver's credential was verified. A name the browser or a
+    /// plugin supplied is not an identity.
+    fn respond(
+        &self,
+        request: &ApprovalRequest<'_>,
+    ) -> impl core::future::Future<Output = ApprovalResponse> + Send {
+        let answer = self.approve(request.reason);
+        async move { ApprovalResponse::legacy(answer.await) }
+    }
+}
+
+/// One request for approval, as the guard hands it to an [`Approver`].
+#[derive(Debug, Clone, Copy)]
+#[non_exhaustive]
+pub struct ApprovalRequest<'a> {
+    /// The key the guard issued for this request before recording the
+    /// `ask`. It joins the request to its answer. It is not a secret and
+    /// grants nothing: it is not the approval queue's number, the
+    /// provider's call identifier or a transport request identifier.
+    pub id: &'a str,
+    /// Why the policy asks.
+    pub reason: &'a str,
+    /// What is being judged: a tool name or `host:port`.
+    pub subject: &'a str,
+    /// The provider's identifier for the tool call, when there is one.
+    pub call: Option<&'a str>,
+}
+
+/// How a request for approval ended. Only [`ResponseKind::Approved`] can
+/// lead to an allow.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum ResponseKind {
+    /// Someone approved.
+    Approved,
+    /// Someone refused.
+    Denied,
+    /// Nobody answered in time.
+    Expired,
+    /// The request was withdrawn before an answer.
+    Cancelled,
+    /// The connection to the approver ended before an answer.
+    Disconnected,
+    /// The approver failed.
+    Error,
+    /// An approver written against [`Approver::approve`] returned `false`.
+    /// Whether a person refused, or time ran out, is not known.
+    Unclassified,
+}
+
+/// The answer to one [`ApprovalRequest`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct ApprovalResponse {
+    /// How the request ended.
+    pub kind: ResponseKind,
+    /// The opaque identifier of the verified principal that answered. None
+    /// when nobody answered or the approver cannot tell who did.
+    pub actor: Option<String>,
+}
+
+impl ApprovalResponse {
+    /// A response with no identified approver.
+    #[must_use]
+    pub fn new(kind: ResponseKind) -> Self {
+        Self { kind, actor: None }
+    }
+
+    /// The same response, answered by a verified principal.
+    #[must_use]
+    pub fn by(mut self, actor: impl Into<String>) -> Self {
+        self.actor = Some(actor.into());
+        self
+    }
+
+    /// What a `bool` from [`Approver::approve`] amounts to.
+    #[must_use]
+    pub fn legacy(approved: bool) -> Self {
+        Self::new(if approved {
+            ResponseKind::Approved
+        } else {
+            ResponseKind::Unclassified
+        })
+    }
+}
+
+/// Why an approval that was given did not lead to an allow.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum Refusal {
+    /// The guard requires an identified approver and the response named
+    /// none.
+    ActorUnidentified,
+}
+
+/// The approval a decision record belongs to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Approval {
+    /// The request key. The `ask` record and the answer carry the same one.
+    pub request_id: String,
+    /// How the request ended. None on the `ask` record.
+    pub response: Option<ResponseKind>,
+    /// The verified principal that answered, if any.
+    pub actor: Option<String>,
+    /// Set when an approval was given and not accepted.
+    pub refusal: Option<Refusal>,
+}
+
+/// What a sink may know about a decision besides the four audit fields.
+///
+/// It travels beside the [`AuditRecord`] and is never part of the serialized
+/// line. More fields may be added: build it with [`AuditContext::default`].
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct AuditContext {
+    /// Set on the `ask` record of an approval and on its answer. None for a
+    /// decision the rule engine made on its own.
+    pub approval: Option<Approval>,
 }
 
 /// Default approver: denies every `Ask` (fail-closed).
@@ -241,6 +371,15 @@ impl AuditRecord {
 pub trait AuditSink: Send + Sync {
     /// Write one decision. Must not block the guard path.
     fn record(&self, record: &AuditRecord);
+
+    /// Write one decision together with its context. The guard calls this
+    /// once per decision and never calls [`AuditSink::record`] besides. The
+    /// default drops the context, so a sink written before it existed
+    /// receives exactly the records it did.
+    fn record_with(&self, record: &AuditRecord, context: &AuditContext) {
+        let _ = context;
+        self.record(record);
+    }
 }
 
 /// The guard core: the one place that turns an [`Event`] into a final
@@ -257,6 +396,22 @@ pub struct Guard<E: RuleEngine, A: Approver = DenyAll> {
     sink: Option<std::sync::Arc<dyn AuditSink>>,
     enabled: bool,
     layer: String,
+    /// Names this guard among every guard that ever ran: request keys start
+    /// with it.
+    session: String,
+    requests: core::sync::atomic::AtomicU64,
+    identify: bool,
+}
+
+/// A value that differs between guards, also across restarts and between
+/// processes started in the same instant. Not a secret.
+fn session() -> String {
+    static GUARDS: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| since.as_nanos());
+    let guard = GUARDS.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+    format!("{now:x}-{:x}-{guard:x}", std::process::id())
 }
 
 impl<E: RuleEngine> Guard<E, DenyAll> {
@@ -269,6 +424,9 @@ impl<E: RuleEngine> Guard<E, DenyAll> {
             sink: None,
             enabled: true,
             layer: layer.into(),
+            session: session(),
+            requests: core::sync::atomic::AtomicU64::new(0),
+            identify: false,
         }
     }
 }
@@ -282,12 +440,25 @@ impl<E: RuleEngine, A: Approver> Guard<E, A> {
             sink: None,
             enabled: true,
             layer: layer.into(),
+            session: session(),
+            requests: core::sync::atomic::AtomicU64::new(0),
+            identify: false,
         }
     }
 
     /// Record every decision to `sink`.
     pub fn with_sink(mut self, sink: std::sync::Arc<dyn AuditSink>) -> Self {
         self.sink = Some(sink);
+        self
+    }
+
+    /// Whether an approval counts only when the response names a verified
+    /// approver. With it on, an approver that cannot say who answered never
+    /// allows anything, including one written against
+    /// [`Approver::approve`] alone. Off by default.
+    #[must_use]
+    pub fn require_identified_approver(mut self, required: bool) -> Self {
+        self.identify = required;
         self
     }
 
@@ -320,25 +491,72 @@ impl<E: RuleEngine, A: Approver> Guard<E, A> {
             return Verdict::Allow;
         }
         let verdict = self.engine.evaluate(event);
-        self.audit(&AuditRecord::new(&self.layer, event, &verdict).with_call(call));
+        let record = AuditRecord::new(&self.layer, event, &verdict).with_call(call);
         let Verdict::Ask(reason) = verdict else {
+            self.audit(&record, &AuditContext::default());
             return verdict;
         };
-        if !self.approver.approve(&reason).await {
-            let denied = Verdict::Deny(format!("denied by approver (HITL): {reason}"));
-            self.audit(&AuditRecord::new(&self.layer, event, &denied).with_call(call));
+        // The key exists before anything is recorded or anyone is asked, so
+        // the `ask` and its answer carry the same one.
+        let number = self
+            .requests
+            .fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+        let mut approval = Approval {
+            request_id: format!("{}-{number}", self.session),
+            response: None,
+            actor: None,
+            refusal: None,
+        };
+        let context = |approval: &Approval| AuditContext {
+            approval: Some(approval.clone()),
+        };
+        self.audit(&record, &context(&approval));
+        let response = self
+            .approver
+            .respond(&ApprovalRequest {
+                id: &approval.request_id,
+                reason: &reason,
+                subject: &record.subject,
+                call,
+            })
+            .await;
+        approval.response = Some(response.kind);
+        approval.actor = response.actor;
+        let approved = response.kind == ResponseKind::Approved;
+        if approved && self.identify && approval.actor.is_none() {
+            approval.refusal = Some(Refusal::ActorUnidentified);
+        }
+        if !approved || approval.refusal.is_some() {
+            let why = match (response.kind, approval.refusal) {
+                (_, Some(Refusal::ActorUnidentified)) => {
+                    "approval not accepted, approver not identified (HITL)"
+                }
+                (ResponseKind::Expired, _) => "approval expired (HITL)",
+                (ResponseKind::Cancelled, _) => "approval cancelled (HITL)",
+                (ResponseKind::Disconnected, _) => "approver disconnected (HITL)",
+                (ResponseKind::Error, _) => "approval failed (HITL)",
+                _ => "denied by approver (HITL)",
+            };
+            let denied = Verdict::Deny(format!("{why}: {reason}"));
+            self.audit(
+                &AuditRecord::new(&self.layer, event, &denied).with_call(call),
+                &context(&approval),
+            );
             return denied;
         }
-        self.audit(&AuditRecord {
-            reason: Some(format!("approved by approver (HITL): {reason}")),
-            ..AuditRecord::new(&self.layer, event, &Verdict::Allow).with_call(call)
-        });
+        self.audit(
+            &AuditRecord {
+                reason: Some(format!("approved by approver (HITL): {reason}")),
+                ..AuditRecord::new(&self.layer, event, &Verdict::Allow).with_call(call)
+            },
+            &context(&approval),
+        );
         Verdict::Allow
     }
 
-    fn audit(&self, record: &AuditRecord) {
+    fn audit(&self, record: &AuditRecord, context: &AuditContext) {
         if let Some(sink) = &self.sink {
-            sink.record(record);
+            sink.record_with(record, context);
         }
     }
 }
