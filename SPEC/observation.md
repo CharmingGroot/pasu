@@ -126,7 +126,17 @@ Rules that hold for every relation:
 - One visible call does not confirm it as the cause: a background task in the
   same process can perform the same action.
 - A gap in the interval lowers every relation over it to candidate at most,
-  since the lost records could name another actor.
+  since the lost records could name another actor. An observation spans
+  [time, time + precision) and so does a gap. A gap that shares any instant
+  with an observation lowers it, wherever the observation starts. Two
+  intervals that only meet at a boundary share none.
+- A dedicated worker is believed only where the launcher's record of its run
+  does not contradict it: the same host and boot, so that the two boot
+  clocks are one clock, and a lifetime inside the run's. The worker's cgroup
+  is its own and differs from the run's. A worker that starts before its run,
+  ends after it, or sits on another boot or host makes its lifetime unusable:
+  neither its call nor its run is confirmed from it. A worker of a run with
+  no end record is a candidate.
 - Whether a relation can be confirmed at all depends on the deployment.
   Passive observation of an unchanged agent confirms run membership only.
   Confirming the cause of an action needs a tool executor that can be
@@ -146,6 +156,8 @@ Rules that hold for every relation:
 | Request and host clocks cannot be compared | By scope only | Reference | Candidate. Order is not used |
 | Path recorded as passed, not resolved | Candidate. Quality belongs to the whole record, so a partial path lowers its membership too | — | Candidate |
 | Process inside a dedicated worker lifetime | Confirmed | Reference | Confirmed as that worker's action |
+| Worker lifetime outside its run, or on another boot or host | Unknown from the worker | Reference | Unknown from the worker |
+| Worker of a run with no end record | Candidate | Reference | Candidate: that worker's call |
 
 ### Counterexample: a shared worker
 
