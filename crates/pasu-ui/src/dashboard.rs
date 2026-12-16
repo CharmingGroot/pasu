@@ -2,7 +2,7 @@
 //!
 //! Talks to the guard's control-plane admin socket (pasu-egress M10) over its
 //! newline/JSON protocol — pasu-ui does **not** link the eBPF stack, it speaks
-//! the wire protocol. Shows kernel filter coverage, the live allowlist (with
+//! the wire protocol. Shows Kernel filter coverage, the live allowlist (with
 //! add/remove), resolved domains, and a read-only view of the policy ruleset
 //! (each rule's verdict + tool/host guard).
 
@@ -144,7 +144,7 @@ async fn dashboard(State(ui): State<EgressUi>) -> Html<String> {
     let status_html = match ui.admin.status().await {
         Ok(s) => render_status(&s),
         Err(e) => format!(
-            "<div class=card><h2>kernel filter</h2>\
+            "<div class=card><h2>Kernel filter</h2>\
              <div class=err-box>guard not reachable — {}<br>start it with \
              <code>--admin-socket &lt;path&gt;</code></div></div>",
             escape(&e)
@@ -164,12 +164,12 @@ async fn dashboard(State(ui): State<EgressUi>) -> Html<String> {
 
 fn render_status(s: &EgressStatus) -> String {
     let attached = if s.attached {
-        "<span class=\"pill pill-ok\">attached</span>"
+        "<span class=\"pill pill-ok\">Attached</span>"
     } else {
-        "<span class=\"pill pill-err\">detached</span>"
+        "<span class=\"pill pill-err\">Detached</span>"
     };
     let ips = if s.allow_ips.is_empty() {
-        "<p class=empty>none — every outbound connection is dropped</p>".to_string()
+        "<p class=empty>No IP addresses listed.</p>".to_string()
     } else {
         let rows: String = s
             .allow_ips
@@ -179,9 +179,9 @@ fn render_status(s: &EgressStatus) -> String {
                     "<li class=row><span class=mono>{}</span>\
                      <form class=row-form method=post action=/egress/deny>\
                      <input type=hidden name=ip value=\"{}\">\
-                     <button class=\"btn btn-danger btn-sm\">remove</button></form></li>",
+                     <button class=\"btn btn-danger btn-sm\">Remove</button></form></li>",
                     escape(ip),
-                    escape(ip)
+                    escape(ip).replace('"', "&quot;")
                 )
             })
             .collect();
@@ -196,19 +196,19 @@ fn render_status(s: &EgressStatus) -> String {
             .collect()
     };
     format!(
-        "<div class=card><h2>kernel filter</h2>\
-         <p class=sub>default-deny cgroup egress — only these destinations pass</p>\
+        "<div class=card><h2>Kernel filter</h2>\
+         <p class=sub>Outbound traffic for the selected control group.</p>\
          <div class=tiles>\
-         <div class=tile><div class=k>cgroup</div><div class=v>{cg}</div></div>\
-         <div class=tile><div class=k>status</div><div class=v>{attached}</div></div>\
-         <div class=tile><div class=k>domain refresh</div><div class=v>{rs}s</div></div>\
+         <div class=tile><div class=k>Control group</div><div class=v>{cg}</div></div>\
+         <div class=tile><div class=k>Status</div><div class=v>{attached}</div></div>\
+         <div class=tile><div class=k>DNS refresh</div><div class=v>{rs}s</div></div>\
          </div></div>\
-         <div class=card><h2>allowed IPs <span class=count>({n})</span></h2>{ips}\
+         <div class=split><div class=card><h2>Allowed IPs <span class=count>{n}</span></h2>{ips}\
          <form class=inline method=post action=/egress/allow>\
-         <input name=ip placeholder=\"add an IPv4 — e.g. 1.1.1.1\" required>\
-         <button class=\"btn btn-primary\">allow</button></form></div>\
-         <div class=card><h2>allowed domains</h2>\
-         <p class=sub>resolved to IPs and re-resolved on the refresh interval</p><div>{domains}</div></div>",
+         <label class=sr for=destination>IPv4 address</label><input id=destination name=ip placeholder=\"IPv4 address\" required>\
+         <button class=\"btn btn-primary\">Allow IP</button></form></div>\
+         <div class=card><h2>Allowed domains</h2>\
+         <p class=sub>Addresses update at the DNS refresh interval.</p><div>{domains}</div></div></div>",
         cg = escape(&s.cgroup_path),
         rs = s.refresh_secs,
         n = s.allow_ips.len(),
@@ -245,7 +245,7 @@ struct PRuleset {
 
 fn render_policy(path: &std::path::Path) -> String {
     let card = |inner: &str| {
-        format!("<div class=card><h2>policy <span class=count>(read-only)</span></h2><p class=sub>the same ruleset the agent's hook evaluates</p>{inner}</div>")
+        format!("<div class=card><h2>Policy <span class=count>Read only</span></h2><p class=sub>Rules from the configured policy file.</p>{inner}</div>")
     };
     let yaml = match std::fs::read_to_string(path) {
         Ok(y) => y,
@@ -270,7 +270,12 @@ fn render_policy(path: &std::path::Path) -> String {
         .iter()
         .map(|r| {
             let guard = match (&r.matcher.tool, &r.matcher.host) {
-                (Some(t), _) => format!("<span class=chip>tool: {}</span>", escape(t)),
+                (Some(t), Some(h)) => format!(
+                    "<span class=chip>tool: {}</span><span class=chip>host: {}</span>",
+                    escape(t),
+                    escape(h)
+                ),
+                (Some(t), None) => format!("<span class=chip>tool: {}</span>", escape(t)),
                 (_, Some(h)) => format!("<span class=chip>host: {}</span>", escape(h)),
                 _ => "<span class=muted>—</span>".into(),
             };
@@ -285,8 +290,8 @@ fn render_policy(path: &std::path::Path) -> String {
         .collect();
     let default = rs.default.as_deref().unwrap_or("deny");
     let table = format!(
-        "<table><tr><th>rule</th><th>guard</th><th>verdict</th><th>reason</th></tr>{rows}\
-         <tr><td class=muted>default</td><td class=muted>—</td><td>{}</td><td class=muted>fail-closed</td></tr></table>",
+        "<div class=table-wrap tabindex=0><table class=policy><thead><tr><th scope=col>Rule</th><th scope=col>Match</th><th scope=col>Action</th><th scope=col>Reason</th></tr></thead><tbody>{rows}\
+         <tr><td class=muted>default</td><td class=muted>—</td><td>{}</td><td class=muted>No rule matched</td></tr></tbody></table></div>",
         verdict_pill(default)
     );
     card(&table)
@@ -344,5 +349,40 @@ mod tests {
         assert!(html.contains("pill-warn")); // ask
         assert!(html.contains("transfer_funds"));
         assert!(html.contains("pill-err")); // default deny
+    }
+
+    #[tokio::test]
+    async fn unavailable_socket_has_no_edit_form() {
+        let ui = EgressUi::new(EgressAdmin::new("/dev/null/missing.sock"), None);
+        let Html(html) = dashboard(State(ui)).await;
+        assert!(html.contains("guard not reachable"));
+        assert!(!html.contains("action=/egress/allow"));
+    }
+
+    #[test]
+    fn escape_ip_values_in_forms() {
+        let html = render_status(&EgressStatus {
+            cgroup_path: "/test".into(),
+            attached: true,
+            refresh_secs: 30,
+            allow_ips: vec![r#"bad" value="#.into()],
+            allow_domains: vec![],
+        });
+        assert!(html.contains("bad&quot; value="));
+    }
+
+    #[test]
+    fn empty_allowlist_does_not_imply_active_enforcement() {
+        let html = render_status(&EgressStatus {
+            cgroup_path: "/test".into(),
+            attached: false,
+            refresh_secs: 30,
+            allow_ips: vec![],
+            allow_domains: vec![],
+        });
+        assert!(html.contains("Detached"));
+        assert!(html.contains("No IP addresses"));
+        assert!(html.contains("for=destination"));
+        assert!(!html.contains("every outbound connection is dropped"));
     }
 }
