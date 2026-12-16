@@ -37,6 +37,7 @@ journal = ["dep:pasu-events", "dep:pasu-journal", "dep:sha2"]
 otel = ["dep:opentelemetry", "dep:opentelemetry_sdk", "dep:opentelemetry-otlp"]
 
 [dev-dependencies]
+sqlite = { version = "0.37.4", features = ["bundled"] }
 tempfile = "3"
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "time"] }
 

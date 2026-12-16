@@ -218,7 +218,7 @@ fn version_two_rejects_implausible_or_oversized_fields() {
 }
 
 #[test]
-fn version_one_records_still_decode_and_keep_their_bytes() {
+fn version_one_records_still_decode_and_keep_their_meaning() {
     let event = read(sample());
     assert_eq!(event.version, 1);
     assert_eq!(

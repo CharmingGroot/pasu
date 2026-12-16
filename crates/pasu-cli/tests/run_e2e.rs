@@ -411,12 +411,32 @@ fn a_kernel_drop_is_stored_in_the_journal() {
         .lines()
         .find(|line| line.starts_with("journal stored "))
         .unwrap_or_else(|| panic!("no journal totals in: {stdout}"));
-    assert!(totals.ends_with("lost 0"), "{totals}");
-    assert_ne!(
-        totals, "journal stored 0 record(s), lost 0",
-        "the drop was not stored"
+    assert_eq!(
+        totals,
+        "journal stored 1 decision(s) and 0 gap mark(s), lost 0"
     );
     assert!(journal.exists());
+
+    // A datagram is refused and the command is gone at once, so the drop is
+    // reported as the guard is told to stop. It is stored every time.
+    for round in 0..10 {
+        let _ = std::fs::remove_file(&journal);
+        let output = Command::new(PASU_BIN)
+            .arg("run")
+            .arg("--policy")
+            .arg(&policy)
+            .arg("--journal")
+            .arg(&journal)
+            .args(["--", "bash", "-c"])
+            .arg(format!("echo x > /dev/udp/{DENIED_IP}/53; true"))
+            .output()
+            .expect("spawn pasu run");
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            stdout.contains("journal stored 1 decision(s) and 0 gap mark(s), lost 0"),
+            "round {round}: {stdout}"
+        );
+    }
 
     // A path that cannot hold a journal stops the run before the command.
     let marker = std::env::temp_dir().join("pasu-run-e2e/should-not-exist-journal");

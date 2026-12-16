@@ -27,7 +27,9 @@ is an explicit workspace selection. Its wire version is independent of SemVer.
   `cause` names another record by source and ID and is a claim, not proof.
   Prompts, arguments, response bodies and reason text stay out.
 - Readers accept versions 1 and 2. A version 1 record with a version 2 field
-  is rejected, and it serializes to the same bytes it was read from. The
+  is rejected. A version 1 record keeps its meaning: read and written again,
+  it is the same JSON value with no version 2 field added. Key order and
+  whitespace of the original text are not preserved. The
   application constructor strips `parent` with the rest of the host identity.
 - The replay example recognizes four-field audit decisions without assigning
   a run or inventing time. A failed replay has no path to change a verdict.

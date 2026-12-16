@@ -1439,6 +1439,7 @@ dependencies = [
  "pasu-journal",
  "serde_json",
  "sha2",
+ "sqlite",
  "tempfile",
  "tokio",
 ]
@@ -1563,7 +1564,9 @@ name = "pasu-observe"
 version = "0.3.0"
 dependencies = [
  "pasu-events",
+ "pasu-journal",
  "serde_json",
+ "tempfile",
 ]
 
 [[package]]

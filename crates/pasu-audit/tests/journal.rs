@@ -118,34 +118,53 @@ fn a_second_run_adds_to_the_same_journal_without_colliding() {
     assert_eq!(observations(&path).len(), 2);
 }
 
+/// The writer is stopped by holding the database, so the queue overflows on
+/// any disk, and started again by letting go.
 #[test]
 fn lost_records_never_change_a_verdict_and_are_reported_as_a_gap() {
+    let started = std::time::Instant::now();
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("journal.db");
     let sink = Arc::new(JournalSink::open(&path, 10_000, "pasu-test").unwrap());
     let guard = Guard::new(Policy, "app").with_sink(sink.clone());
 
-    // Far more decisions than the queue holds, faster than a disk commits.
-    let total = 5_000;
-    for _ in 0..total {
+    let holder = sqlite::open(&path).unwrap();
+    holder.execute("BEGIN IMMEDIATE").unwrap();
+    // More decisions than the queue holds while nothing can be written.
+    let mut decisions = 0u64;
+    for _ in 0..1_500 {
         assert!(matches!(decide(&guard, &tool("rm")), Verdict::Deny(_)));
         assert_eq!(decide(&guard, &tool("read")), Verdict::Allow);
+        decisions += 2;
     }
-    let settled = loop {
-        let stats = sink.stats().unwrap();
-        if stats.stored + stats.failed + stats.dropped >= 2 * total {
-            break stats;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(5));
-    };
-    let lost = settled.failed + settled.dropped;
-    assert!(lost > 0, "the queue was expected to overflow: {settled:?}");
+    holder.execute("COMMIT").unwrap();
+    drop(holder);
 
-    assert!(matches!(decide(&guard, &tool("rm")), Verdict::Deny(_)));
-    sink.finish().unwrap();
+    // Decide until the queue takes a record again: the gap before that
+    // record reports everything lost so far.
+    let deadline = started + std::time::Duration::from_secs(30);
+    loop {
+        let before = sink.stats().unwrap().dropped;
+        assert!(matches!(decide(&guard, &tool("rm")), Verdict::Deny(_)));
+        decisions += 1;
+        if sink.stats().unwrap().dropped == before {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the queue never drained"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    let stats = sink.finish().unwrap();
+    let lost = stats.failed + stats.dropped;
+    assert!(
+        stats.dropped > 0,
+        "the queue was expected to overflow: {stats:?}"
+    );
 
     let mut journal = Journal::open(&path, 10_000).unwrap();
-    let mut gaps = Vec::new();
+    let (mut stored_decisions, mut reported, mut gaps) = (0u64, 0u64, 0u64);
     let mut last = None;
     loop {
         let page = journal.replay(256).unwrap();
@@ -158,27 +177,33 @@ fn lost_records_never_change_a_verdict_and_are_reported_as_a_gap() {
                 panic!("unexpected legacy record")
             };
             if event.kind == Kind::Gap {
-                gaps.push(*event.clone());
+                assert_eq!(event.quality, Quality::Unknown);
+                gaps += 1;
+                reported += event
+                    .evidence
+                    .strip_prefix("lost:")
+                    .unwrap()
+                    .parse::<u64>()
+                    .unwrap();
+            } else {
+                stored_decisions += 1;
             }
             last = Some(*event);
         }
         journal.ack(seq).unwrap();
     }
-    let reported: u64 = gaps
-        .iter()
-        .map(|gap| {
-            assert_eq!(gap.quality, Quality::Unknown);
-            gap.evidence
-                .strip_prefix("lost:")
-                .unwrap()
-                .parse::<u64>()
-                .unwrap()
-        })
-        .sum();
+    // A gap mark is a stored row and not a decision. The totals keep them apart.
+    assert_eq!(stats.gaps, gaps);
+    assert_eq!(stats.stored, stored_decisions + gaps);
     assert_eq!(reported, lost, "every lost record is accounted for once");
+    // Every decision was either stored or lost. Losses also count gap marks
+    // that could not be written, so they are at least the missing decisions.
+    let missing = decisions - stored_decisions;
+    assert!(missing > 0 && missing <= lost, "{missing} of {lost}");
     let last = last.unwrap();
     assert_eq!(last.kind, Kind::Decision);
     assert_eq!(last.verdict, Some(pasu_events::Verdict::Deny));
+    assert!(started.elapsed() < std::time::Duration::from_secs(60));
 }
 
 #[test]

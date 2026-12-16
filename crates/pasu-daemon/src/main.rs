@@ -37,8 +37,10 @@ struct Opt {
     /// allow/deny). Omit to disable.
     #[clap(long)]
     admin_socket: Option<std::path::PathBuf>,
-    /// Store every kernel drop, with the time it happened, in this journal
-    /// database. The file is created if missing. One guard per file.
+    /// Store the kernel drops pasu reports in this journal database. Repeats
+    /// to one destination inside the suppression window are reported once,
+    /// and the stored time is when pasu read the drop, not when the kernel
+    /// refused it. The file is created if missing. One guard per file.
     #[clap(long, value_name = "PATH")]
     #[cfg(feature = "journal")]
     journal: Option<std::path::PathBuf>,
@@ -94,8 +96,9 @@ fn open_journal(
 fn close_journal(journal: Option<std::sync::Arc<pasu_audit::JournalSink>>) {
     if let Some(stats) = journal.and_then(|sink| sink.finish()) {
         println!(
-            "journal stored {} record(s), lost {}",
-            stats.stored,
+            "journal stored {} decision(s) and {} gap mark(s), lost {}",
+            stats.stored - stats.gaps,
+            stats.gaps,
             stats.failed + stats.dropped
         );
     }

@@ -189,8 +189,9 @@ fn close_journal(journal: Option<Arc<pasu_audit::JournalSink>>) {
         return;
     };
     eprintln!(
-        "pasu-proxy: journal stored {} record(s), lost {}",
-        stats.stored,
+        "pasu-proxy: journal stored {} decision(s) and {} gap mark(s), lost {}",
+        stats.stored - stats.gaps,
+        stats.gaps,
         stats.failed + stats.dropped
     );
 }
