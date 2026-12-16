@@ -68,6 +68,10 @@ uses a mock socket.
 
 The host selects an `AuditSink` for JSONL, in-memory records or optional
 OTLP span export. A quiet feed cannot prove that no actions took place.
+A request held for approval takes two rows: `ask` when it is held, then `allow`
+or `deny` with the answer. An `ask` without an answer was cancelled or
+interrupted. Exclude `ask` when counting final decisions.
+
 See [adapting pasu](adapting.md) for inspector and policy contracts and
 [the custom format test](../crates/pasu-proxy/tests/custom_wire_format.rs)
 for a working provider example.

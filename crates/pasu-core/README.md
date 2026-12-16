@@ -50,8 +50,9 @@ async fn may_run(tool: &str, arguments: &str) -> bool {
   `Deny`.
 - A sink cannot change the verdict. `record` returns nothing, so a sink must
   report its own write failures.
-- The audit record holds the rule engine's verdict. An `Ask` is recorded as
-  `ask` before the approver answers, and the answer is not recorded.
+- An `Ask` produces two audit records: `ask` before the approver is consulted,
+  then `allow` or `deny` with the answer. An `ask` without an answer was
+  cancelled or interrupted. Exclude `ask` when counting final verdicts.
 - The audit subject is the tool name or `host:port`. Tool arguments are excluded.
 - `set_enabled(false)` allows every action without evaluation or an audit record.
 - `EventKind` is non-exhaustive. Give every `match` a wildcard arm that denies.
