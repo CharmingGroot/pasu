@@ -93,6 +93,29 @@ impl From<Event> for Record {
     }
 }
 
+/// Everything a journal held at one instant. See [`Reader::snapshot`].
+pub struct Snapshot {
+    /// The chain check over these rows.
+    pub chain: Chain,
+    /// How the rows relate to the anchor, when one was given.
+    pub anchoring: Option<Anchoring>,
+    /// Every row that is a record, oldest first.
+    pub records: Vec<(i64, Record)>,
+    /// Sequence numbers of rows whose content is not a record this version
+    /// reads. They are part of the chain check and of nothing else.
+    pub rejected: Vec<i64>,
+    /// Sequence numbers before the first row: removed by retention.
+    pub missing: i64,
+}
+
+impl Snapshot {
+    /// The rows read, whether or not they are records.
+    #[must_use]
+    pub fn rows(&self) -> u64 {
+        (self.records.len() + self.rejected.len()) as u64
+    }
+}
+
 pub struct Page {
     /// Unacknowledged records evicted by retention since the durable cursor.
     pub missing: i64,
@@ -163,18 +186,22 @@ fn rows(db: &Connection, after: i64, count: u32) -> Result<Vec<(i64, Record)>, E
         let body = text(&q, 1)?;
         let source = text(&q, 2)?;
         let id = text(&q, 3)?;
-        let record = if source.starts_with(import::PREFIX) {
-            Record::Legacy(LegacyDecision::decode(&body, &source, &id)?)
-        } else {
-            let event = Event::decode(&body).map_err(Error::InvalidEvent)?;
-            if event.source != source || event.id != id {
-                return Err(Error::Encoding);
-            }
-            Record::from(event)
-        };
+        let record = decode(&body, &source, &id)?;
         records.push((q.read::<i64, _>(0)?, record));
     }
     Ok(records)
+}
+
+/// One stored row as a record.
+fn decode(body: &str, source: &str, id: &str) -> Result<Record, Error> {
+    if source.starts_with(import::PREFIX) {
+        return Ok(Record::Legacy(LegacyDecision::decode(body, source, id)?));
+    }
+    let event = Event::decode(body).map_err(Error::InvalidEvent)?;
+    if event.source != source || event.id != id {
+        return Err(Error::Encoding);
+    }
+    Ok(Record::from(event))
 }
 
 /// Reads a journal that someone else writes and consumes.
@@ -234,6 +261,65 @@ impl Reader {
         Ok(self.check(None)?.0)
     }
 
+    /// The chain check and every stored record, read in one transaction.
+    ///
+    /// What [`Snapshot::chain`] says holds for exactly the rows in
+    /// [`Snapshot::records`] and [`Snapshot::rejected`]: a row added, removed
+    /// or replaced while this runs is in both or in neither. Checking first
+    /// and paging afterwards gives no such guarantee.
+    ///
+    /// A writer cannot commit while the rows are being read. They are
+    /// decoded after the transaction ends.
+    ///
+    /// # Errors
+    /// On a storage error, which includes a database another connection
+    /// keeps locked. Nothing is returned for a read that did not complete.
+    pub fn snapshot(&self, anchor: Option<&Anchor>) -> Result<Snapshot, Error> {
+        self.snapshot_between(anchor, &mut || {})
+    }
+
+    /// [`Reader::snapshot`] with a point between the chain check and the
+    /// read of the rows, for tests that change the file there.
+    #[doc(hidden)]
+    pub fn snapshot_between(
+        &self,
+        anchor: Option<&Anchor>,
+        between: &mut dyn FnMut(),
+    ) -> Result<Snapshot, Error> {
+        let tx = Transaction::read(&self.db)?;
+        let (chain, anchoring) = self.scan(anchor)?;
+        between();
+        let mut q = self
+            .db
+            .prepare("SELECT seq,body,source,id FROM events ORDER BY seq")?;
+        let mut raw = Vec::new();
+        while q.next()? == State::Row {
+            let seq: i64 = q.read(0)?;
+            raw.push((seq, text(&q, 1), text(&q, 2), text(&q, 3)));
+        }
+        drop(q);
+        tx.commit()?;
+
+        let missing = raw.first().map_or(0, |(seq, ..)| seq - 1);
+        let (mut records, mut rejected) = (Vec::new(), Vec::new());
+        for (seq, body, source, id) in raw {
+            match (body, source, id) {
+                (Ok(body), Ok(source), Ok(id)) => match decode(&body, &source, &id) {
+                    Ok(record) => records.push((seq, record)),
+                    Err(_) => rejected.push(seq),
+                },
+                _ => rejected.push(seq),
+            }
+        }
+        Ok(Snapshot {
+            chain,
+            anchoring,
+            records,
+            rejected,
+            missing,
+        })
+    }
+
     /// [`Reader::verify`], and how the store relates to `anchor`. Both are
     /// read from one snapshot, so a record added meanwhile is in neither.
     ///
@@ -245,6 +331,14 @@ impl Reader {
     }
 
     fn check(&self, anchor: Option<&Anchor>) -> Result<(Chain, Option<Anchoring>), Error> {
+        let tx = Transaction::read(&self.db)?;
+        let found = self.scan(anchor)?;
+        tx.commit()?;
+        Ok(found)
+    }
+
+    /// The chain check. The caller holds the read transaction.
+    fn scan(&self, anchor: Option<&Anchor>) -> Result<(Chain, Option<Anchoring>), Error> {
         if !self.chained {
             let chain = Chain {
                 store: String::new(),
@@ -257,7 +351,6 @@ impl Reader {
             };
             return Ok((chain, anchor.map(|_| Anchoring::OtherStore)));
         }
-        let tx = Transaction::read(&self.db)?;
         let (origin_seq, mut previous, store) = origin(&self.db)?;
         let mut q = self
             .db
@@ -313,7 +406,6 @@ impl Reader {
                 }
             }
         }
-        tx.commit()?;
         let last = expected - 1;
         let store = hex(&store);
         let anchoring = anchor.map(|anchor| {

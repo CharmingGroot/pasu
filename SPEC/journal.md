@@ -184,6 +184,21 @@ that stamps each decision with the time and submits it to a worker. Build
   read from a GenAI span has.
 - A lost record never changes a verdict. The next accepted record follows a
   `gap` record whose evidence is `lost:<count>`.
+- `Reader::snapshot` checks the chain and reads every row in one read
+  transaction, and `pasu-analyze replay` uses it for each journal. The
+  finding is then about exactly the rows replayed: a row added, removed by
+  retention or replaced meanwhile is in both or in neither. A check followed
+  by separate page reads gives no such guarantee, and a limit on the
+  sequence number would not notice a row replaced under its own number.
+  `integrity[].rows` is the number of rows read with the check.
+- A snapshot holds the file's read lock while it scans, and a writer cannot
+  commit in that time. A writer waits 50 ms for the lock and then counts the
+  record as lost, followed by a gap record. Reading a large journal beside a
+  running guard can therefore cost the guard a record; it never changes a
+  verdict. A file that is locked against the reader fails the replay with an
+  error and no report.
+- A row that is no record this version reads is counted in
+  `input.rejected`, and the replay is not complete.
 - An approval takes two decision records, `ask` and the answer. Both are
   [version 3](events.md) records with the same `approval.request_id`. The
   answer carries how the request ended and the approver the approval server

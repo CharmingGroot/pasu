@@ -61,6 +61,8 @@ pub struct Input {
     pub evicted: u64,
     /// The hash chain check of each journal, in the order given.
     pub chains: Vec<Chain>,
+    /// For each journal, the rows read together with its chain check.
+    pub journal_rows: Vec<u64>,
     /// Set once an OTLP/JSON file was read.
     pub otlp: Option<Otlp>,
 }
@@ -174,33 +176,32 @@ impl Input {
 
     /// Add every record of a journal, from the oldest row it still holds.
     ///
+    /// A row that is no record this version reads is counted as rejected,
+    /// like such a line of a record file.
+    ///
     /// # Errors
-    /// When the file is not a journal or a stored record no longer validates.
+    /// When the file is not a journal or cannot be read, which includes a
+    /// file another connection keeps locked.
     pub fn read_journal(&mut self, path: &Path) -> anyhow::Result<()> {
         let reader =
             Reader::open(path).with_context(|| format!("open journal {}", path.display()))?;
-        self.chains.push(
-            reader
-                .verify()
-                .with_context(|| format!("check journal {}", path.display()))?,
-        );
-        let mut after = 0;
-        loop {
-            let page = reader
-                .page(after, 256)
-                .with_context(|| format!("read journal {}", path.display()))?;
-            let Some((last, _)) = page.records.last() else {
-                return Ok(());
-            };
-            after = *last;
-            self.evicted += u64::try_from(page.missing).unwrap_or(0);
-            for (_, record) in page.records {
-                match record {
-                    Record::Observation(event) => self.records.push(*event),
-                    Record::Legacy(_) => self.legacy += 1,
-                }
+        // The check and the rows come from one read of the file. Checked
+        // first and paged afterwards, a row committed in between would be
+        // replayed under a check that never saw it.
+        let snapshot = reader
+            .snapshot(None)
+            .with_context(|| format!("read journal {}", path.display()))?;
+        self.evicted += u64::try_from(snapshot.missing).unwrap_or(0);
+        self.rejected += snapshot.rejected.len() as u64;
+        self.journal_rows.push(snapshot.rows());
+        self.chains.push(snapshot.chain);
+        for (_, record) in snapshot.records {
+            match record {
+                Record::Observation(event) => self.records.push(*event),
+                Record::Legacy(_) => self.legacy += 1,
             }
         }
+        Ok(())
     }
 }
 
@@ -537,7 +538,18 @@ pub fn report(input: &Input, analysis: &Analysis) -> Value {
         "input": read,
         // A quality of the stored file, apart from every relation: an intact
         // chain raises no level and a broken one is not hidden.
-        "integrity": input.chains.iter().map(chain).collect::<Vec<_>>(),
+        // `rows` were read in the same transaction as the check, so the
+        // finding is about exactly the rows that were replayed.
+        "integrity": input
+            .chains
+            .iter()
+            .zip(&input.journal_rows)
+            .map(|(checked, rows)| {
+                let mut out = chain(checked);
+                out["rows"] = (*rows).into();
+                out
+            })
+            .collect::<Vec<_>>(),
         "notes": analysis.notes.iter().map(note).collect::<Vec<_>>(),
         "incidents": analysis.incidents.iter().map(incident).collect::<Vec<_>>(),
         "unattributed": keys(&analysis.unattributed),
@@ -577,8 +589,12 @@ pub fn summary(input: &Input, analysis: &Analysis) -> String {
             otlp.conflicts
         );
     }
-    for checked in &input.chains {
-        let _ = writeln!(out, "journal {}", chain_line(checked, None));
+    for (checked, rows) in input.chains.iter().zip(&input.journal_rows) {
+        let _ = writeln!(
+            out,
+            "journal {} {rows} row(s) replayed, read together with this check.",
+            chain_line(checked, None)
+        );
     }
     for incident in &analysis.incidents {
         let state = if incident.complete {
