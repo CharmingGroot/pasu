@@ -26,3 +26,71 @@ pub struct DropEvent {
 
 #[cfg(feature = "user")]
 unsafe impl aya::Pod for DropEvent {}
+
+/// Longest executable path an [`ObsEvent`] carries, in bytes.
+pub const OBS_PATH_MAX: usize = 256;
+/// [`ObsEvent::kind`]: a program was executed.
+pub const OBS_EXEC: u8 = 1;
+/// [`ObsEvent::kind`]: a connection was attempted.
+pub const OBS_CONNECT: u8 = 2;
+/// Index into the `OBS_CONFIG` map: the cgroup id to watch.
+pub const CFG_CGROUP: u32 = 0;
+/// Index into the `OBS_CONFIG` map: offset of `child_pid` in the
+/// `sched_process_fork` record. It moved between kernel versions, so user
+/// space reads it from tracefs.
+pub const CFG_FORK_CHILD_PID: u32 = 1;
+/// Index into the `OBS_CONFIG` map: offset of the `filename` locator in the
+/// `sched_process_exec` record.
+pub const CFG_EXEC_FILENAME: u32 = 2;
+/// Number of `OBS_CONFIG` slots.
+pub const CFG_SLOTS: u32 = 3;
+
+/// One thing a process in the watched cgroup did. Times are nanoseconds on
+/// the boot clock, which keeps counting while the machine is suspended.
+///
+/// `#[repr(C)]`, no pointers, no implicit padding.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct ObsEvent {
+    /// [`OBS_EXEC`] or [`OBS_CONNECT`].
+    pub kind: u8,
+    /// Address family of `addr`: 4, 6, or 0 when there is none.
+    pub family: u8,
+    /// Destination port, host byte order.
+    pub port: u16,
+    /// Process id (thread group id).
+    pub pid: u32,
+    /// Parent process id, or 0 when the kernel program did not see the fork.
+    pub ppid: u32,
+    /// Bytes of `path` in use, without a terminator.
+    pub path_len: u32,
+    /// The cgroup id of the acting process.
+    pub cgroup: u64,
+    /// When it happened.
+    pub at_ns: u64,
+    /// When the process was first seen, or 0 when unknown.
+    pub start_ns: u64,
+    /// When the parent was first seen, or 0 when unknown.
+    pub parent_start_ns: u64,
+    /// Destination address, network byte order. IPv4 uses the first 4 bytes.
+    pub addr: [u8; 16],
+    /// The executed path, for [`OBS_EXEC`].
+    pub path: [u8; OBS_PATH_MAX],
+}
+
+/// What the kernel program remembers about a process it saw start.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct ProcInfo {
+    /// When the process was first seen.
+    pub start_ns: u64,
+    /// When its parent was first seen, or 0.
+    pub parent_start_ns: u64,
+    /// Parent process id, or 0.
+    pub ppid: u32,
+    /// Explicit padding.
+    pub _pad: u32,
+}
+
+#[cfg(feature = "user")]
+unsafe impl aya::Pod for ObsEvent {}

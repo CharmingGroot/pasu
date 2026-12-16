@@ -39,7 +39,8 @@ pub enum Action {
 /// One record as the host read it, before any run is known.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Raw {
-    /// Position in the host's stream. Unique per source within one boot.
+    /// Position in the host's stream since the host started reading. With
+    /// the time and process id it identifies the record within one boot.
     pub sequence: u64,
     /// What happened.
     pub action: Action,
@@ -208,7 +209,12 @@ impl Observer {
             Action::FileAccess => (Kind::FileAccess, "file"),
             Action::Connect => (Kind::ConnectAttempt, "connect"),
         };
-        let id = format!("{}:{name}:{}", self.host.boot, raw.sequence);
+        // A restarted host counts from zero again, so the sequence alone
+        // would repeat. The time and process id keep the identity unique.
+        let id = format!(
+            "{}:{name}:{}:{}:{}",
+            self.host.boot, raw.at_ns, raw.pid, raw.sequence
+        );
         let mut event = self.event(id, kind, raw.at_ns, collected);
         let Some(generation) = lifetimes.generation(raw.cgroup, raw.at_ns) else {
             event.quality = Quality::Unknown;

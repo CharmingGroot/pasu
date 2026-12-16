@@ -94,6 +94,7 @@ fn load(opt: Opt) -> anyhow::Result<GuardConfig> {
         refresh_secs: opt.refresh_secs,
         admin_socket: opt.admin_socket,
         audit: Some(std::sync::Arc::new(JsonlSink::new(std::io::stderr()))),
+        observe: None,
     })
 }
 

@@ -177,7 +177,8 @@ fn concurrent_runs_record_separate_lifetimes() {
     assert!(second.wait().expect("second").success());
 
     let written = events_in(&events);
-    assert_eq!(written.len(), 4, "{written:?}");
+    let launcher = written.iter().filter(|e| e.source == "pasu.run").count();
+    assert_eq!(launcher, 4, "{written:?}");
     let run = |id: &str| {
         let of = |kind| {
             written
@@ -210,8 +211,11 @@ fn a_run_with_a_process_left_behind_has_no_end_record() {
     assert!(status.success());
 
     let written = events_in(&events);
-    assert_eq!(written.len(), 1, "{written:?}");
     assert_eq!(written[0].kind, Kind::RunStart);
+    assert!(
+        written.iter().all(|e| e.kind != Kind::RunEnd),
+        "{written:?}"
+    );
     assert!(!written[0].claimed_run.as_deref().unwrap_or("").is_empty());
 }
 
@@ -232,4 +236,100 @@ fn an_unwritable_events_file_fails_closed() {
     .expect("spawn");
     assert!(!status.success());
     assert!(!marker.exists(), "the command must not start");
+}
+
+/// Two guarded commands act at the same moment and contact the same
+/// destination. Every kernel record must land in the run that made it.
+#[test]
+fn kernel_records_of_concurrent_runs_are_never_mixed() {
+    use pasu_events::{Attribution, Kind, Quality, Run, Target, attribute};
+    if should_skip() {
+        return;
+    }
+    let events = std::env::temp_dir().join("pasu-run-e2e/events-kernel.jsonl");
+    let _ = std::fs::remove_file(&events);
+    // A closed loopback port: the attempt is observed without any network.
+    let script = "sleep 0.3; (exec 3<>/dev/tcp/127.0.0.1/9) 2>/dev/null; /usr/bin/true";
+    let mut first = pasu_run_recorded(&events, Some("run-a"), &["bash", "-c", script])
+        .spawn()
+        .expect("spawn first");
+    let mut second = pasu_run_recorded(&events, Some("run-b"), &["bash", "-c", script])
+        .spawn()
+        .expect("spawn second");
+    assert!(first.wait().expect("first").success());
+    assert!(second.wait().expect("second").success());
+
+    let written = events_in(&events);
+    let run = |id: &str| {
+        let of = |kind| {
+            written
+                .iter()
+                .find(|e| e.kind == kind && e.claimed_run.as_deref() == Some(id))
+                .unwrap_or_else(|| panic!("{id} has no {kind:?}"))
+        };
+        Run::from_launcher(of(Kind::RunStart), Some(of(Kind::RunEnd))).expect("a complete run")
+    };
+    let runs = [run("run-a"), run("run-b")];
+    assert!(
+        runs[0].start_ns < runs[1].end_ns.unwrap() && runs[1].start_ns < runs[0].end_ns.unwrap()
+    );
+
+    let kernel: Vec<_> = written.iter().filter(|e| e.source == "pasu.ebpf").collect();
+    assert!(
+        kernel.iter().all(|e| e.kind != Kind::Gap),
+        "records were lost: {kernel:?}"
+    );
+    for id in ["run-a", "run-b"] {
+        let own = runs.iter().find(|r| r.id == id).unwrap();
+        let mine: Vec<_> = kernel
+            .iter()
+            .filter(|e| e.scope.as_ref() == Some(&own.scope))
+            .collect();
+        // Every record from this run's cgroup is confirmed as this run's.
+        for event in &mine {
+            assert_eq!(event.quality, Quality::Observed, "{event:?}");
+            assert_eq!(
+                attribute(event, &runs),
+                Attribution::Confirmed(id),
+                "{event:?}"
+            );
+        }
+        let connects = mine
+            .iter()
+            .filter(|e| {
+                e.kind == Kind::ConnectAttempt
+                    && e.target
+                        == Some(Target::Endpoint {
+                            host: "127.0.0.1".into(),
+                            port: 9,
+                        })
+            })
+            .count();
+        assert_eq!(connects, 1, "{id}: {mine:?}");
+        let executed: Vec<_> = mine
+            .iter()
+            .filter(|e| e.kind == Kind::ProcessStart)
+            .filter_map(|e| match &e.target {
+                Some(Target::Path(path)) => Some((path.as_str(), e.parent.is_some())),
+                _ => None,
+            })
+            .collect();
+        // The command itself entered the cgroup after its fork, so the kernel
+        // saw no parent. bash runs its last command in place, which keeps
+        // that identity. What it forked inside the cgroup has a parent.
+        let has = |name: &str, parent: bool| {
+            executed
+                .iter()
+                .any(|(path, with_parent)| path.ends_with(name) && *with_parent == parent)
+        };
+        assert!(has("/bash", false), "{executed:?}");
+        assert!(has("/true", false), "{executed:?}");
+        assert!(has("/sleep", true), "{executed:?}");
+    }
+    // Nothing was bound to a cgroup that is not one of the two runs.
+    assert!(kernel.iter().all(|e| {
+        e.scope
+            .as_ref()
+            .is_none_or(|scope| runs.iter().any(|r| &r.scope == scope))
+    }));
 }

@@ -10,15 +10,19 @@
 
 use std::fs::File;
 use std::io::Write as _;
+use std::net::{Ipv4Addr, Ipv6Addr};
 use std::os::unix::fs::{MetadataExt as _, OpenOptionsExt as _};
 use std::path::Path;
+use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::Context as _;
-use pasu_events::{Clock, Event, Time};
-use pasu_observe::{Host, Observer};
+use pasu_egress::guard::{OBS_CONNECT, OBS_EXEC, ObsEvent, Observations};
+use pasu_events::{Clock, Event, Process, Target, Time};
+use pasu_observe::{Action, Host, Lifetimes, Observer, Raw};
 
 const SOURCE: &str = "pasu.run";
+const KERNEL_SOURCE: &str = "pasu.ebpf";
 const MACHINE_ID: &str = "/etc/machine-id";
 const BOOT_ID: &str = "/proc/sys/kernel/random/boot_id";
 const RANDOM_UUID: &str = "/proc/sys/kernel/random/uuid";
@@ -29,9 +33,95 @@ const UNIX_PRECISION_NS: u64 = 1_000;
 pub struct RunLog {
     file: File,
     observer: Observer,
+    kernel: Observer,
+    lifetimes: Lifetimes,
+    sequence: u64,
     run: String,
     cgroup: u64,
     generation: u64,
+}
+
+/// A [`RunLog`] the guard can report kernel records to while the launcher
+/// keeps it for the end record.
+#[derive(Clone)]
+pub struct SharedLog(Arc<Mutex<RunLog>>);
+
+impl SharedLog {
+    pub fn new(log: RunLog) -> Self {
+        Self(Arc::new(Mutex::new(log)))
+    }
+
+    /// See [`RunLog::end`].
+    pub fn end(&self, cgroup_dir: &Path) -> anyhow::Result<bool> {
+        let mut log = self
+            .0
+            .lock()
+            .map_err(|_| anyhow::anyhow!("run log poisoned"))?;
+        log.end(cgroup_dir)
+    }
+}
+
+impl Observations for SharedLog {
+    fn observed(&self, event: &ObsEvent) {
+        let Ok(mut log) = self.0.lock() else {
+            return;
+        };
+        if let Err(e) = log.observed(event) {
+            eprintln!("pasu: a kernel record was not written: {e:#}");
+        }
+    }
+
+    fn lost(&self, count: u64) {
+        let Ok(mut log) = self.0.lock() else {
+            return;
+        };
+        if let Err(e) = log.lost(count) {
+            eprintln!("pasu: {count} lost kernel record(s) were not reported: {e:#}");
+        }
+    }
+}
+
+/// The host record for one kernel record, or None for a kind this version
+/// does not know.
+fn raw(event: &ObsEvent, sequence: u64) -> Option<Raw> {
+    let (action, target) = match event.kind {
+        OBS_EXEC => {
+            let len = (event.path_len as usize).min(event.path.len());
+            let path = String::from_utf8_lossy(&event.path[..len]).into_owned();
+            (
+                Action::Exec,
+                (!path.is_empty()).then_some(Target::Path(path)),
+            )
+        }
+        OBS_CONNECT => {
+            let host = match event.family {
+                4 => Ipv4Addr::new(event.addr[0], event.addr[1], event.addr[2], event.addr[3])
+                    .to_string(),
+                6 => Ipv6Addr::from(event.addr).to_string(),
+                _ => return None,
+            };
+            let target = Target::Endpoint {
+                host,
+                port: event.port,
+            };
+            (Action::Connect, Some(target))
+        }
+        _ => return None,
+    };
+    Some(Raw {
+        sequence,
+        action,
+        cgroup: event.cgroup,
+        pid: event.pid,
+        process_start_ns: (event.start_ns != 0).then_some(event.start_ns),
+        parent: (event.ppid != 0 && event.parent_start_ns != 0).then_some(Process {
+            pid: event.ppid,
+            start_ns: event.parent_start_ns,
+        }),
+        target,
+        at_ns: event.at_ns,
+        complete: true,
+    })
 }
 
 impl RunLog {
@@ -60,12 +150,20 @@ impl RunLog {
             .mode(0o600)
             .open(path)
             .with_context(|| format!("open events file {}", path.display()))?;
+        let generation = boot_ns()?;
+        let mut lifetimes = Lifetimes::default();
+        lifetimes
+            .open(cgroup, generation)
+            .map_err(|e| anyhow::anyhow!("register the cgroup lifetime: {e}"))?;
         let mut log = Self {
             file,
-            observer: Observer::new(SOURCE, host),
+            observer: Observer::new(SOURCE, host.clone()),
+            kernel: Observer::new(KERNEL_SOURCE, host),
+            lifetimes,
+            sequence: 0,
             run,
             cgroup,
-            generation: boot_ns()?,
+            generation,
         };
         let start = log
             .observer
@@ -83,7 +181,7 @@ impl RunLog {
     ///
     /// A process left behind may still act, so its run has no end: a reader
     /// then keeps later observations as candidates instead of losing them.
-    pub fn end(mut self, cgroup_dir: &Path) -> anyhow::Result<bool> {
+    pub fn end(&mut self, cgroup_dir: &Path) -> anyhow::Result<bool> {
         let procs = cgroup_dir.join("cgroup.procs");
         let left =
             std::fs::read_to_string(&procs).with_context(|| format!("read {}", procs.display()))?;
@@ -99,6 +197,27 @@ impl RunLog {
         );
         self.write(&end)?;
         Ok(true)
+    }
+
+    /// Write one kernel record, bound to this run when its cgroup and time
+    /// fall inside the run's lifetime.
+    fn observed(&mut self, event: &ObsEvent) -> anyhow::Result<()> {
+        self.sequence += 1;
+        let Some(raw) = raw(event, self.sequence) else {
+            return Ok(());
+        };
+        let record = self.kernel.observe(&raw, &self.lifetimes, unix_now());
+        self.write(&record)
+    }
+
+    /// Write a gap for records the kernel could not store.
+    fn lost(&mut self, count: u64) -> anyhow::Result<()> {
+        self.sequence += 1;
+        let now = boot_ns()?;
+        let gap = self
+            .kernel
+            .lost(self.sequence, count, self.generation, now, unix_now());
+        self.write(&gap)
     }
 
     fn write(&mut self, event: &Event) -> anyhow::Result<()> {
@@ -181,7 +300,7 @@ mod tests {
     fn an_empty_cgroup_gets_a_start_and_an_end_that_form_one_run() {
         let cgroup = fake_cgroup("closed", "");
         let path = cgroup.join("events.jsonl");
-        let log = RunLog::start_on(&path, host(), "run-a".into(), &cgroup).unwrap();
+        let mut log = RunLog::start_on(&path, host(), "run-a".into(), &cgroup).unwrap();
         assert_eq!(
             records(&path).len(),
             1,
@@ -203,7 +322,7 @@ mod tests {
     fn a_cgroup_with_a_process_left_behind_gets_no_end() {
         let cgroup = fake_cgroup("open", "4242\n");
         let path = cgroup.join("events.jsonl");
-        let log = RunLog::start_on(&path, host(), "run-b".into(), &cgroup).unwrap();
+        let mut log = RunLog::start_on(&path, host(), "run-b".into(), &cgroup).unwrap();
         assert!(!log.end(&cgroup).unwrap());
 
         let written = records(&path);
@@ -221,8 +340,8 @@ mod tests {
         let first = fake_cgroup("first", "");
         let second = fake_cgroup("second", "");
         let path = first.join("events.jsonl");
-        let a = RunLog::start_on(&path, host(), "run-a".into(), &first).unwrap();
-        let b = RunLog::start_on(&path, host(), "run-b".into(), &second).unwrap();
+        let mut a = RunLog::start_on(&path, host(), "run-a".into(), &first).unwrap();
+        let mut b = RunLog::start_on(&path, host(), "run-b".into(), &second).unwrap();
         b.end(&second).unwrap();
         a.end(&first).unwrap();
 
@@ -231,6 +350,78 @@ mod tests {
         assert_ne!(written[0].scope, written[1].scope);
         let ids: std::collections::BTreeSet<_> = written.iter().map(|e| e.id.clone()).collect();
         assert_eq!(ids.len(), 4);
+    }
+
+    fn kernel(kind: u8, cgroup: u64, at_ns: u64) -> ObsEvent {
+        let mut path = [0u8; 256];
+        path[..13].copy_from_slice(b"/usr/bin/curl");
+        ObsEvent {
+            kind,
+            family: 4,
+            port: 443,
+            pid: 700,
+            ppid: 650,
+            path_len: 13,
+            cgroup,
+            at_ns,
+            start_ns: at_ns,
+            parent_start_ns: at_ns - 1,
+            addr: [203, 0, 113, 9, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+            path,
+        }
+    }
+
+    #[test]
+    fn kernel_records_are_bound_to_the_run_only_inside_its_cgroup_and_lifetime() {
+        use pasu_events::{Attribution, Quality, attribute};
+        let cgroup = fake_cgroup("kernel", "");
+        let path = cgroup.join("events.jsonl");
+        let log = SharedLog::new(RunLog::start_on(&path, host(), "run-k".into(), &cgroup).unwrap());
+        let id = std::fs::metadata(&cgroup).unwrap().ino();
+        let now = boot_ns().unwrap();
+
+        log.observed(&kernel(OBS_EXEC, id, now));
+        log.observed(&kernel(OBS_CONNECT, id, now + 1));
+        log.observed(&kernel(OBS_CONNECT, id + 1, now + 2)); // another cgroup
+        log.observed(&kernel(OBS_CONNECT, id, 5)); // before the run began
+        log.observed(&kernel(99, id, now + 3)); // unknown kind: skipped
+        log.lost(7);
+        assert!(log.end(&cgroup).unwrap());
+
+        let written = records(&path);
+        assert_eq!(written.len(), 7, "{written:?}");
+        let run = Run::from_launcher(&written[0], written.last()).unwrap();
+        let runs = [run];
+        assert_eq!(written[1].kind, Kind::ProcessStart);
+        assert_eq!(
+            written[1].target,
+            Some(Target::Path("/usr/bin/curl".into()))
+        );
+        assert_eq!(written[1].parent.map(|p| p.pid), Some(650));
+        assert_eq!(
+            attribute(&written[1], &runs),
+            Attribution::Confirmed("run-k")
+        );
+        assert_eq!(
+            written[2].target,
+            Some(Target::Endpoint {
+                host: "203.0.113.9".into(),
+                port: 443
+            })
+        );
+        assert_eq!(
+            attribute(&written[2], &runs),
+            Attribution::Confirmed("run-k")
+        );
+        for stray in [&written[3], &written[4]] {
+            assert_eq!(stray.quality, Quality::Unknown);
+            assert!(stray.scope.is_none());
+            assert_eq!(attribute(stray, &runs), Attribution::Unknown);
+        }
+        assert_eq!(written[5].kind, Kind::Gap);
+        assert_eq!(written[5].evidence, "lost:7");
+        let ids: std::collections::BTreeSet<_> = written.iter().map(|e| e.id.clone()).collect();
+        assert_eq!(ids.len(), 7);
     }
 
     #[test]

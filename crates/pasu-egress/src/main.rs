@@ -92,6 +92,7 @@ impl From<Config> for GuardConfig {
             // 커널이 막은 것을 기록으로 남긴다. 어떤 로그 파이프라인이든
             // 받을 수 있도록 stderr JSONL 로 낸다.
             audit: Some(std::sync::Arc::new(JsonlSink::new(std::io::stderr()))),
+            observe: None,
         }
     }
 }
