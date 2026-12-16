@@ -22,6 +22,12 @@ Keep [operational metrics](https://github.com/CharmingGroot/pasu/issues/69) and
 [per-run drop summaries](https://github.com/CharmingGroot/pasu/issues/92) in
 their original issues.
 
+Package boundaries in v0.5 follow [the responsibilities](README.md#responsibilities),
+tracked in [#175](https://github.com/CharmingGroot/pasu/issues/175): composition checks in [#176](https://github.com/CharmingGroot/pasu/issues/176), the proxy
+split decision in [#177](https://github.com/CharmingGroot/pasu/issues/177), egress modules in [#178](https://github.com/CharmingGroot/pasu/issues/178) and the
+registry lists in [#179](https://github.com/CharmingGroot/pasu/issues/179). Moving or renaming packages
+([#181](https://github.com/CharmingGroot/pasu/issues/181)) has no target.
+
 Analysis never requires a change to agent source. It works without an external
 SIEM. The guard and analysis contracts stay independent: `pasu-core` and
 `pasu-events` do not import each other.
