@@ -197,7 +197,8 @@ pub struct AuditRecord {
     pub subject: String,
     /// The outcome.
     pub verdict: VerdictKind,
-    /// Reason for deny/ask (None for allow).
+    /// Reason for deny/ask, or for an allow that a human approved. None for an
+    /// allow the rule engine returned.
     pub reason: Option<String>,
 }
 
@@ -290,23 +291,34 @@ impl<E: RuleEngine, A: Approver> Guard<E, A> {
     /// Decide an event: evaluate the policy, record it, and resolve `Ask`
     /// through the approver (approved → `Allow`, else fail-closed `Deny`).
     /// The returned verdict is final — callers only see `Allow` / `Deny`.
+    ///
+    /// An `Ask` produces two records: `ask` before the approver is consulted and
+    /// the answer before this method returns. An `ask` with no answer was
+    /// cancelled, or the process stopped while it was pending.
     pub async fn decide(&self, event: &Event) -> Verdict {
         if !self.enabled {
             return Verdict::Allow;
         }
         let verdict = self.engine.evaluate(event);
-        if let Some(sink) = &self.sink {
-            sink.record(&AuditRecord::new(&self.layer, event, &verdict));
+        self.audit(&AuditRecord::new(&self.layer, event, &verdict));
+        let Verdict::Ask(reason) = verdict else {
+            return verdict;
+        };
+        if !self.approver.approve(&reason).await {
+            let denied = Verdict::Deny(format!("denied by approver (HITL): {reason}"));
+            self.audit(&AuditRecord::new(&self.layer, event, &denied));
+            return denied;
         }
-        match verdict {
-            Verdict::Ask(reason) => {
-                if self.approver.approve(&reason).await {
-                    Verdict::Allow
-                } else {
-                    Verdict::Deny(format!("denied by approver (HITL): {reason}"))
-                }
-            }
-            other => other,
+        self.audit(&AuditRecord {
+            reason: Some(format!("approved by approver (HITL): {reason}")),
+            ..AuditRecord::new(&self.layer, event, &Verdict::Allow)
+        });
+        Verdict::Allow
+    }
+
+    fn audit(&self, record: &AuditRecord) {
+        if let Some(sink) = &self.sink {
+            sink.record(record);
         }
     }
 }

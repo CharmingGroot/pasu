@@ -147,7 +147,8 @@ buffered before relay.
 
 Run the binary with `--ui <addr>` to attach human-in-the-loop approval — a web
 queue (`/`) for pending `Ask` verdicts plus an audit view (`/audit`). Without
-it, `Ask` fails closed.
+it, `Ask` fails closed. The audit trail holds one row for the `ask` and one for
+the answer (`allow` or `deny`).
 
 Deploy it as a sidecar — a slim, **unprivileged** image
 ([`deploy/proxy/Dockerfile`](deploy/proxy/Dockerfile)) and an agent + proxy pod

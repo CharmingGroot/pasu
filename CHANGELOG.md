@@ -24,6 +24,11 @@ All notable changes to pasu are documented here. The format follows
 
 ### Added
 
+- **The answer to an approval request is audited.** `Guard` recorded `ask` and
+  never what the human decided. It now writes a second record, `allow` or `deny`,
+  before returning the verdict. The four fields are unchanged, so an `Ask` takes
+  two rows: exclude `ask` when counting final verdicts.
+  ([#140](https://github.com/CharmingGroot/pasu/issues/140))
 - **The proxy inspects requests, not only responses.** It forwarded every
   request untouched, so a prompt carrying whatever an agent had just read out of
   a file or a database row reached the provider unexamined. The kernel layer
