@@ -12,7 +12,7 @@ use pasu_correlation::{
     Analysis, Cause, CauseLevel, Edge, Incident, Key, Level, Membership, Note, Reason,
 };
 use pasu_events::Event;
-use pasu_journal::{Chain, Finding, Reader, Record};
+use pasu_journal::{Anchoring, Chain, Finding, Reader, Record};
 use serde_json::{json, Value};
 
 /// What was read, and what was not.
@@ -179,6 +179,56 @@ pub fn chain_line(chain: &Chain, expected_head: Option<&str>) -> String {
         ),
         _ => "no chain: the file was written before chains existed and nothing can be said."
             .to_string(),
+    }
+}
+
+/// How a journal relates to an anchor, as JSON. `anchored_through` is the
+/// last sequence number tied to the anchor and `local_only` counts the
+/// records after it, which are checked against nothing outside the file.
+#[must_use]
+pub fn anchoring(found: &Anchoring) -> Value {
+    match found {
+        Anchoring::Matches { seq, after } => {
+            json!({"status": "matches", "anchored_through": seq, "local_only": after})
+        }
+        Anchoring::Conflict { seq } => json!({"status": "conflict", "seq": seq}),
+        Anchoring::Ahead { seq, last } => json!({"status": "ahead", "seq": seq, "last": last}),
+        Anchoring::Older { seq, first } => {
+            json!({"status": "older_than_retained", "seq": seq, "first": first})
+        }
+        Anchoring::OtherStore => json!({"status": "other_store"}),
+        Anchoring::NotReached { seq } => json!({"status": "not_reached", "seq": seq}),
+    }
+}
+
+/// One line for an anchor comparison. The anchor is only as trustworthy as
+/// the place it was kept: a file the journal's writer can change proves
+/// nothing.
+#[must_use]
+pub fn anchoring_line(found: &Anchoring) -> String {
+    match found {
+        Anchoring::Matches { seq, after } => format!(
+            "anchor matches at sequence {seq}. {after} later record(s) are checked \
+             against each other only."
+        ),
+        Anchoring::Conflict { seq } => format!(
+            "anchor CONFLICT at sequence {seq}: this store has another link there. \
+             The file was rewritten."
+        ),
+        Anchoring::Ahead { seq, last } => format!(
+            "anchor is AHEAD: it names sequence {seq} and the store ends at {last}. \
+             Newer records were removed or an older copy was restored."
+        ),
+        Anchoring::Older { seq, first } => format!(
+            "anchor cannot be connected: it names sequence {seq} and retention left \
+             records from {first}. Nothing is confirmed."
+        ),
+        Anchoring::OtherStore => {
+            "anchor belongs to another store or kind of chain. Nothing is confirmed.".to_string()
+        }
+        Anchoring::NotReached { seq } => {
+            format!("anchor at sequence {seq} is not reached: the chain breaks before it.")
+        }
     }
 }
 

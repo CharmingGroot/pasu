@@ -1,7 +1,9 @@
 use std::path::PathBuf;
 
 use clap::{Parser, Subcommand, ValueEnum};
-use pasu_analyze::{chain, chain_line, chain_passes, report, summary, Input};
+use pasu_analyze::{
+    anchoring, anchoring_line, chain, chain_line, chain_passes, report, summary, Input,
+};
 use pasu_correlation::{analyze, Limits, Trust};
 
 /// Read stored pasu records and print what they establish. Nothing here can
@@ -31,6 +33,17 @@ struct Verify {
     /// reach. Without it, a rewrite of the whole file passes.
     #[clap(long, value_name = "HEX")]
     expect_head: Option<String>,
+    /// An anchor written earlier by --export-anchor and kept where the
+    /// journal's writer cannot change it. The journal must still hold the
+    /// anchored point. Records after it are not covered.
+    #[clap(long, value_name = "FILE")]
+    anchor: Option<PathBuf>,
+    /// Write an anchor for the newest verified record to a new file. Nothing
+    /// is written unless every check passes, and an existing file is never
+    /// replaced. Move the file out of reach of the journal's writer: left
+    /// beside the journal it anchors nothing.
+    #[clap(long, value_name = "FILE")]
+    export_anchor: Option<PathBuf>,
     #[clap(long, value_enum, default_value_t = Format::Text)]
     format: Format,
 }
@@ -67,19 +80,64 @@ enum Format {
 
 fn verify(opt: &Verify) -> anyhow::Result<bool> {
     use anyhow::Context as _;
-    let checked = pasu_journal::Reader::open(&opt.journal)
-        .and_then(|reader| reader.verify())
-        .with_context(|| format!("check journal {}", opt.journal.display()))?;
+    use pasu_journal::{Anchor, Anchoring, Reader};
+    use std::io::Write as _;
+
+    let given = match &opt.anchor {
+        Some(path) => {
+            let text = std::fs::read_to_string(path)
+                .with_context(|| format!("read anchor {}", path.display()))?;
+            Some(Anchor::parse(&text).with_context(|| format!("anchor {}", path.display()))?)
+        }
+        None => None,
+    };
+    let context = || format!("check journal {}", opt.journal.display());
+    let reader = Reader::open(&opt.journal).with_context(context)?;
+    // The chain and the anchored point are read from one snapshot.
+    let (checked, found) = match &given {
+        Some(anchor) => {
+            let (checked, found) = reader.verify_against(anchor).with_context(context)?;
+            (checked, Some(found))
+        }
+        None => (reader.verify().with_context(context)?, None),
+    };
     let expected = opt.expect_head.as_deref();
-    let passes = chain_passes(&checked, expected);
+    let passes = chain_passes(&checked, expected)
+        && found
+            .as_ref()
+            .is_none_or(|found| matches!(found, Anchoring::Matches { .. }));
+    let mut exported = false;
+    if let (Some(path), true) = (&opt.export_anchor, passes) {
+        let anchor = checked.anchor().context("an intact chain has an anchor")?;
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(path)
+            .with_context(|| format!("create anchor {}", path.display()))?;
+        file.write_all(anchor.encode().as_bytes())
+            .with_context(|| format!("write anchor {}", path.display()))?;
+        exported = true;
+    }
     match opt.format {
         Format::Json => {
             let mut out = chain(&checked);
             out["passes"] = passes.into();
             out["expected_head"] = expected.into();
+            out["anchor"] = found.as_ref().map(anchoring).into();
+            out["exported"] = exported.into();
             println!("{}", serde_json::to_string_pretty(&out)?);
         }
-        Format::Text => println!("{}", chain_line(&checked, expected)),
+        Format::Text => {
+            println!("{}", chain_line(&checked, expected));
+            if let Some(found) = &found {
+                println!("{}", anchoring_line(found));
+            }
+            if exported {
+                println!("anchor written. It is independent only once it is kept out of reach of the journal's writer.");
+            } else if opt.export_anchor.is_some() {
+                println!("no anchor written: the checks did not pass.");
+            }
+        }
     }
     Ok(passes)
 }

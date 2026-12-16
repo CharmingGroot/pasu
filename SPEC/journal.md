@@ -71,9 +71,70 @@ The command exits with 1 for a finding or a different head, and prints the
 first sequence number concerned. `pasu-analyze replay` reports the same check
 under `integrity`, apart from every relation.
 
-Not decided: signing the head, where a signing key would live, and how the
-head is exported during a run. A key readable by the guard process protects
-nothing against that process. Run record files written by `pasu run --events`
+### Anchors
+
+An anchor writes one point of the chain down so that it can be kept elsewhere
+and compared later. The format is pasu's own. It is not a transparency log
+checkpoint: the journal is a linear chain with gaps left by retention, so its
+sequence number is not a tree size and its head is not a Merkle root. Decided
+in [#158](https://github.com/CharmingGroot/pasu/issues/158#issuecomment-7761832409).
+
+```text
+pasu-anchor v1
+medium journal
+domain pasu-journal-chain-v1
+store <32 lowercase hex digits>
+origin-seq <decimal>
+origin-link <64 lowercase hex digits>
+last-seq <decimal>
+head <64 lowercase hex digits>
+unchained <decimal>
+```
+
+- The text is the anchor. It is ASCII, at most 1024 bytes, and every line
+  ends in one line feed. Fields appear once, in this order. Decimals have no
+  sign and no leading zero and fit a signed 64-bit integer. A reader refuses
+  another version, a missing, repeated or unknown line, and any other
+  spelling of a value. A signature, when one is added, covers these bytes.
+- `last-seq` is the position of the last verified record in the store, not
+  the number of records kept. `origin-seq` and `origin-link` are where the
+  chain started at that time. An empty chain has `last-seq` equal to
+  `origin-seq` and `head` equal to `origin-link`. `unchained` counts records
+  outside the chain, such as rows from schema 1.
+- A store that is created again has another `store` value.
+
+`pasu-analyze verify --export-anchor <file>` writes the anchor of the newest
+verified record. It writes only when every check passes and never replaces a
+file. `--anchor <file>` compares the journal with an earlier anchor, reading
+the chain and the anchored position from one snapshot.
+
+| Result | Meaning | Exit |
+| --- | --- | --- |
+| `matches` | The store has the anchored link at the anchored position. `local_only` records follow it and are checked against each other only | 0 |
+| `conflict` | The same store has another link there: the file was rewritten | 1 |
+| `ahead` | The anchor is past the end of the store: newer records were removed or an older copy was put back | 1 |
+| `older_than_retained` | Retention removed the anchored record and the ones after it. Nothing connects the anchor to what is left | 1 |
+| `other_store` | Another store identifier, medium or domain, or a schema 1 file | 1 |
+| `not_reached` | The chain breaks before the anchored position | 1 |
+
+At the retention boundary the anchored record is gone and its link is kept as
+the start of the chain, so the comparison is with that kept link.
+
+What an anchor does and does not establish:
+
+- An anchor is independent only when it is kept where the journal's writer
+  cannot change it. Exporting a file is not that. Choosing the trusted place
+  and the newest trusted anchor is the operator's task, or that of a keeper
+  with separate permissions. The guard holds no signing key.
+- Records after the anchored position are local only. A record that existed
+  only after the last anchor and was then removed, with SQLite's counter
+  reset, is not found.
+- `--expect-head` stays an exact comparison with the current head. Use an
+  anchor for a journal that keeps growing.
+- No check here reads the network, changes the journal or moves a cursor.
+
+Sending anchors to an external log, signing them and witness policies are
+tracked in [#171](https://github.com/CharmingGroot/pasu/issues/171). Run record files written by `pasu run --events`
 have no chain yet.
 
 ## Offline audit import
