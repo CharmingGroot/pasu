@@ -1,4 +1,4 @@
-# SQLite replay v1
+# SQLite replay
 
 Use a dedicated local database in a private directory, one writer and one
 consumer. The host runs blocking calls outside the decision path. Open only
@@ -26,9 +26,55 @@ Keep the workspace Rust 1.86 minimum. Both lockfiles select the bundled
 SQLite 3.54.1 source through `sqlite` 0.37.4. Before opening a file, reject
 linked SQLite versions below 3.54.0 because of
 [RUSTSEC-2026-0459](https://rustsec.org/advisories/RUSTSEC-2026-0459.html).
-Check the runtime version even when dependency scans pass. Preserve the v1
-schema, require valid UTF-8 and validate complete records before replay.
+Check the runtime version even when dependency scans pass. Keep schema 1
+readable, require valid UTF-8 and validate complete records before replay.
 Storage errors in this unpublished draft wrap `sqlite::Error`.
+
+## Hash chain
+
+Schema 2 adds a hash chain, so that a change made to the file after a record
+was written can be found. Tracked in
+[#158](https://github.com/CharmingGroot/pasu/issues/158).
+
+- Each row stores a link: SHA-256 over the domain `pasu-journal-chain-v1` and
+  a zero byte, the link before it, the sequence number as eight big-endian
+  bytes, and the body exactly as stored. The body is not normalized again.
+  A change to what a link covers needs a new domain and a new schema version.
+- The first link of a file follows SHA-256 of the domain and a random 16-byte
+  store identifier, which is set when the chain starts and names the file.
+- Retention moves the start of the chain to the newest row it removes and
+  keeps that row's link. What remains verifies from there. A row removed any
+  other way leaves a sequence number without a record.
+- `Reader::verify` reads the file and reports the first of: a record or link
+  that is not what was written, including two records that were exchanged or
+  renumbered, or sequence numbers whose records are gone, including a removed
+  tail that SQLite's own counter still remembers. Otherwise it returns the
+  head: the link of the newest record.
+- A writer upgrades a schema 1 file on open. Rows already present stay
+  outside the chain and are counted apart. A reader upgrades nothing and
+  reports that a schema 1 file has no chain.
+- An intact chain says the file was not changed in a way the chain covers.
+  It does not say the records were true when written, and it raises no
+  evidence level.
+
+What the chain cannot show without a head kept elsewhere: whoever can write
+the file can rewrite every link, or remove the newest rows and reset SQLite's
+counter. Keep the head outside the reach of the guarded command and of the
+guard's own file permissions, and pass it back to the check.
+
+```sh
+pasu-analyze verify --journal journal.db
+pasu-analyze verify --journal journal.db --expect-head <hex>
+```
+
+The command exits with 1 for a finding or a different head, and prints the
+first sequence number concerned. `pasu-analyze replay` reports the same check
+under `integrity`, apart from every relation.
+
+Not decided: signing the head, where a signing key would live, and how the
+head is exported during a run. A key readable by the guard process protects
+nothing against that process. Run record files written by `pasu run --events`
+have no chain yet.
 
 ## Offline audit import
 

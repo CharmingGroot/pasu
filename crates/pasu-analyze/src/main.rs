@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 
 use clap::{Parser, Subcommand, ValueEnum};
-use pasu_analyze::{report, summary, Input};
+use pasu_analyze::{chain, chain_line, chain_passes, report, summary, Input};
 use pasu_correlation::{analyze, Limits, Trust};
 
 /// Read stored pasu records and print what they establish. Nothing here can
@@ -17,6 +17,22 @@ struct Opt {
 enum Command {
     /// Compute per-run relations from run record files and journals.
     Replay(Replay),
+    /// Check the hash chain of a journal. Exits with 1 when a record was
+    /// changed or removed, or when the head differs from --expect-head.
+    Verify(Verify),
+}
+
+#[derive(Debug, clap::Args)]
+struct Verify {
+    /// A journal database written by a guard. Opened read-only.
+    #[clap(long, value_name = "DB")]
+    journal: PathBuf,
+    /// The head printed by an earlier check and kept outside the journal's
+    /// reach. Without it, a rewrite of the whole file passes.
+    #[clap(long, value_name = "HEX")]
+    expect_head: Option<String>,
+    #[clap(long, value_enum, default_value_t = Format::Text)]
+    format: Format,
 }
 
 #[derive(Debug, clap::Args)]
@@ -49,8 +65,35 @@ enum Format {
     Json,
 }
 
+fn verify(opt: &Verify) -> anyhow::Result<bool> {
+    use anyhow::Context as _;
+    let checked = pasu_journal::Reader::open(&opt.journal)
+        .and_then(|reader| reader.verify())
+        .with_context(|| format!("check journal {}", opt.journal.display()))?;
+    let expected = opt.expect_head.as_deref();
+    let passes = chain_passes(&checked, expected);
+    match opt.format {
+        Format::Json => {
+            let mut out = chain(&checked);
+            out["passes"] = passes.into();
+            out["expected_head"] = expected.into();
+            println!("{}", serde_json::to_string_pretty(&out)?);
+        }
+        Format::Text => println!("{}", chain_line(&checked, expected)),
+    }
+    Ok(passes)
+}
+
 fn main() -> anyhow::Result<()> {
-    let Command::Replay(opt) = Opt::parse().command;
+    let opt = match Opt::parse().command {
+        Command::Replay(opt) => opt,
+        Command::Verify(opt) => {
+            if !verify(&opt)? {
+                std::process::exit(1);
+            }
+            return Ok(());
+        }
+    };
     anyhow::ensure!(
         !opt.events.is_empty() || !opt.journal.is_empty(),
         "nothing to read: pass --events or --journal"

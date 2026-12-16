@@ -21,4 +21,5 @@ clap = { workspace = true, features = ["derive"] }
 serde_json.workspace = true
 
 [dev-dependencies]
+sqlite = { version = "0.37.4", features = ["bundled"] }
 tempfile = "3"
