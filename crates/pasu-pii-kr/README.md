@@ -8,11 +8,18 @@ use pasu_pii_kr::{Filter, Verdict};
 
 let filter = Filter::builtin();               // 기동 시 한 번. 이후 불변이라 Arc로 공유
 
-match filter.check(&prompt) {
-    Verdict::Deny(hit) => return Err(format!("차단: 규칙 {}", hit.rule)),
-    Verdict::Allow => upstream.send(&prompt),
+match filter.check("카드 4242-4242-4242-4242 로 결제해줘") {
+    Verdict::Deny(hit) => println!("차단: 규칙 {}", hit.rule),
+    Verdict::Allow => println!("통과"),
 }
 ```
+
+Rust 1.86 이상이 필요하다.
+
+| 기능 | 기본값 | 내용 |
+|---|---|---|
+| `ko` | 켜짐 | 주민등록번호·사업자등록번호·휴대전화 규칙과 검증기. 끄면 카드 규칙만 남는다. |
+| `yaml` | 켜짐 | YAML 규칙 파일 로딩. 끄면 내장 규칙만 사용한다. |
 
 > `pasu` 계열이지만 **pasu에 의존하지 않는다.** 이 크레이트 하나만 넣으면 되고,
 > eBPF나 프록시가 딸려오지 않는다.
@@ -40,7 +47,7 @@ LLM Guard 등). 이 크레이트는 세 가지가 다르다.
 
 **3. 가볍다.** 최소 구성의 직접 의존성은 `regex` 하나다.
 
-```
+```text
 $ cargo tree --no-default-features --features ko
 pasu-pii-kr
 └── regex
@@ -75,8 +82,12 @@ rules:
     action: deny             # deny | allow
 ```
 
-```rust
+```rust,no_run
+use std::path::Path;
+use pasu_pii_kr::Filter;
+
 let filter = Filter::from_dir(Path::new("rules"))?;
+# Ok::<(), pasu_pii_kr::Error>(())
 ```
 
 `rules/user/*.yaml`이 `rules/default/*.yaml`보다 **먼저** 평가된다.
@@ -125,12 +136,6 @@ cargo run --release --example bench
 `tests/corpus/*.yaml`은 **언어 중립 명세**다. 나중에 다른 언어 구현이 생기면
 같은 코퍼스를 통과해야 한다. 구현이 갈라지는 것을 구조적으로 막기 위한 장치이며,
 보안 라이브러리에서 "A 언어에선 막혔는데 B 언어에선 통과"는 곧 취약점이다.
-
-## 로드맵
-
-- v0.1 — 라이브러리 (현재)
-- v0.2 — 사이드카 프록시. 에이전트의 `base_url`만 바꾸면 게이트웨이 밖에서 검사한다
-- v0.3 — PyO3 바인딩 (`pip install`)
 
 ## 라이선스
 

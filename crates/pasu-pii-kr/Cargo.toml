@@ -5,9 +5,21 @@ description = "한국 개인식별정보(PII)를 탐지해 차단 판정을 내�
 keywords = ["pii", "privacy", "korea", "llm", "filter"]
 categories = ["text-processing"]
 readme = "README.md"
+# 허용 목록. rules/user 의 사용자 규칙과 로컬 지침 파일은 배포하지 않는다.
+include = [
+    "/src/**/*.rs",
+    "/tests/**/*.rs",
+    "/tests/corpus/*.yaml",
+    "/examples/**/*.rs",
+    "/rules/default/*.yaml",
+    "/rules/user/README.md",
+    "/README.md",
+    "/LICENSE",
+]
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
+rust-version.workspace = true
 
 [dependencies]
 # 유일한 필수 의존성. 백트래킹이 없어 입력에 대해 선형 시간이 보장된다(ReDoS 면역).
