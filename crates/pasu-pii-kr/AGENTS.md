@@ -8,4 +8,4 @@ Keep the scanner independent of pasu. Preserve rule identifiers, UTF-8 byte boun
 
 ## Verification
 
-Follow [PII CI](../../.github/workflows/pii.yml). Test default and `--no-default-features --features ko --lib` configurations. The latter must have regex as its only direct normal dependency.
+Follow [PII CI](../../.github/workflows/pii.yml). Test the default features and `--no-default-features` alone, with `ko` and with `yaml`. Without `yaml`, regex must be the only direct normal dependency.

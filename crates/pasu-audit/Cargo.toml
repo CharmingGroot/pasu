@@ -1,6 +1,15 @@
 [package]
 name = "pasu-audit"
 version = "0.2.0"
+description = "Audit sinks for pasu: JSON Lines, in-memory records and optional OpenTelemetry export"
+keywords = ["audit", "security", "agent", "opentelemetry", "jsonl"]
+readme = "README.md"
+include = [
+    "/src/**/*.rs",
+    "/examples/**/*.rs",
+    "/README.md",
+    "/LICENSE",
+]
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
@@ -22,6 +31,9 @@ otel = ["dep:opentelemetry", "dep:opentelemetry_sdk", "dep:opentelemetry-otlp"]
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "time"] }
+
+[package.metadata.docs.rs]
+all-features = true
 
 [[example]]
 name = "otel_demo"

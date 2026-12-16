@@ -18,7 +18,7 @@ use pasu_rules::RulesetEngine;
 use serde_json::{json, Value};
 use tower::ServiceExt;
 
-const PRODUCTION_RULES: &str = include_str!("../../../deploy/rules.yaml");
+const PRODUCTION_RULES: &str = include_str!("production-rules.yaml");
 const RRN: &str = "900101-1234567";
 
 fn app(redact: bool, api_key: Option<&str>) -> Router {

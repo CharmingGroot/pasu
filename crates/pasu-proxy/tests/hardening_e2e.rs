@@ -20,7 +20,7 @@ use pasu_rules::RulesetEngine;
 use serde_json::{json, Value};
 use tower::ServiceExt;
 
-const PRODUCTION_RULES: &str = include_str!("../../../deploy/rules.yaml");
+const PRODUCTION_RULES: &str = include_str!("production-rules.yaml");
 
 /// What the mock provider answers with, whatever it was asked.
 #[derive(Clone)]
@@ -76,7 +76,7 @@ async fn upstream(canned: Canned) -> (String, Arc<std::sync::Mutex<Option<Header
     };
     let app = Router::new()
         .route("/", any(handler.clone()))
-        .route("/*rest", any(handler))
+        .route("/{*rest}", any(handler))
         .layer(axum::extract::DefaultBodyLimit::disable());
     tokio::spawn(async move {
         let _ = axum::serve(listener, app).await;

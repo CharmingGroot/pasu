@@ -20,7 +20,7 @@
 //! # What it does not do
 //!
 //! It does not decide anything. It returns text; whether that text is allowed is
-//! [`pasu_pii_kr`]'s question and the proxy's to act on.
+//! `pasu_pii_kr`'s question and the proxy's to act on.
 
 use serde_json::Value;
 

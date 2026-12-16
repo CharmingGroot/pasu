@@ -5,6 +5,11 @@ description = "Use pasu-pii-kr as a pasu Inspector"
 keywords = ["pii", "korea", "privacy", "llm", "guardrail"]
 categories = ["text-processing"]
 readme = "README.md"
+include = [
+    "/src/**/*.rs",
+    "/README.md",
+    "/LICENSE",
+]
 edition.workspace = true
 license.workspace = true
 repository.workspace = true

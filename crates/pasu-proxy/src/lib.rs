@@ -37,3 +37,7 @@ pub use judge::{Judge, ProxyOptions};
 pub use parse::{extract, Provider, Route, ToolCall};
 pub use proxy::{router, ProxyState};
 pub use stream::extract_stream;
+
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+struct ReadmeExamples;
