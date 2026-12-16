@@ -1427,6 +1427,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "pasu-analyze"
+version = "0.3.0"
+dependencies = [
+ "anyhow",
+ "clap",
+ "pasu-correlation",
+ "pasu-events",
+ "pasu-journal",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "pasu-audit"
 version = "0.3.0"
 dependencies = [

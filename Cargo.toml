@@ -5,6 +5,7 @@ members = [
     "crates/pasu-events",
     "crates/pasu-observe",
     "crates/pasu-correlation",
+    "crates/pasu-analyze",
     "crates/pasu-core",
     "crates/pasu-rules",
     "crates/pasu-ui",
@@ -59,6 +60,7 @@ pasu-egress = { version = "0.3.0", path = "crates/pasu-egress" }
 pasu-events = { version = "0.3.0", path = "crates/pasu-events" }
 pasu-observe = { version = "0.3.0", path = "crates/pasu-observe" }
 pasu-journal = { version = "0.3.0", path = "crates/pasu-journal" }
+pasu-correlation = { version = "0.3.0", path = "crates/pasu-correlation" }
 pasu-inspect-pii-kr = { version = "0.3.0", path = "crates/pasu-inspect-pii-kr" }
 pasu-inspect-presidio = { version = "0.3.0", path = "crates/pasu-inspect-presidio" }
 pasu-pii-kr = { version = "0.3.0", path = "crates/pasu-pii-kr" }

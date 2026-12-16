@@ -1,0 +1,82 @@
+{
+  "complete": true,
+  "incidents": [
+    {
+      "causes": [
+        {
+          "action": "pasu.ebpf/boot-1:open:3500:700",
+          "calls": [
+            "run-1/call_a",
+            "run-1/call_b"
+          ],
+          "evidence": [
+            "app.otlp/trace-run-1:call_a",
+            "app.otlp/trace-run-1:call_b"
+          ],
+          "excluded": [],
+          "level": "candidate",
+          "reason": {
+            "rule": "claimed_for_run"
+          }
+        }
+      ],
+      "complete": true,
+      "memberships": [
+        {
+          "level": "confirmed",
+          "reason": {
+            "rule": "contained"
+          },
+          "record": "pasu.ebpf/boot-1:exec:1200:700"
+        },
+        {
+          "level": "candidate",
+          "reason": {
+            "rule": "not_fully_bounded"
+          },
+          "record": "pasu.ebpf/boot-1:open:3500:700"
+        }
+      ],
+      "observed": [
+        {
+          "kind": "opened",
+          "path": "/srv/records/secret.txt",
+          "process": {
+            "pid": 700,
+            "start_ns": 1200
+          },
+          "record": "pasu.ebpf/boot-1:open:3500:700"
+        }
+      ],
+      "references": [
+        {
+          "call": "run-1/call_a",
+          "decisions": [
+            "pasu-proxy/1-0"
+          ],
+          "requests": [
+            "app.otlp/trace-run-1:call_a"
+          ]
+        },
+        {
+          "call": "run-1/call_b",
+          "decisions": [
+            "pasu-proxy/1-1"
+          ],
+          "requests": [
+            "app.otlp/trace-run-1:call_b"
+          ]
+        }
+      ],
+      "run": "run-1"
+    }
+  ],
+  "input": {
+    "evicted": 0,
+    "records": 8,
+    "skipped": 0
+  },
+  "notes": [],
+  "rules": "pasu-correlation/1",
+  "unattributed": []
+}

@@ -76,6 +76,11 @@ All notable changes to pasu are documented here. The format follows
   membership, call references and the candidates for the cause of an action.
   A cause is confirmed only inside a worker lifetime recorded by a trusted
   broker. ([#120](https://github.com/CharmingGroot/pasu/issues/120))
+- **`pasu-analyze replay`, unpublished.** Reads run record files and journals
+  read-only and prints per-run relations as text or JSON. `pasu_journal::Reader`
+  pages a journal by sequence number without reading or moving the consumer
+  cursor. ([#120](https://github.com/CharmingGroot/pasu/issues/120),
+  [#148](https://github.com/CharmingGroot/pasu/issues/148))
 
 ## [0.3.0] - 2026-12-16
 

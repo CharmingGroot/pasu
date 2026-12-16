@@ -110,6 +110,76 @@ fn trim(db: &Connection, limit: u32) -> Result<(), Error> {
     Ok(())
 }
 
+/// The records after sequence `after`, oldest first.
+fn rows(db: &Connection, after: i64, count: u32) -> Result<Vec<(i64, Record)>, Error> {
+    let mut q =
+        db.prepare("SELECT seq,body,source,id FROM events WHERE seq>?1 ORDER BY seq LIMIT ?2")?;
+    q.bind(&[after, i64::from(count)][..])?;
+    let mut records = Vec::new();
+    while q.next()? == State::Row {
+        let body = text(&q, 1)?;
+        let source = text(&q, 2)?;
+        let id = text(&q, 3)?;
+        let record = if source.starts_with(import::PREFIX) {
+            Record::Legacy(LegacyDecision::decode(&body, &source, &id)?)
+        } else {
+            let event = Event::decode(&body).map_err(Error::InvalidEvent)?;
+            if event.source != source || event.id != id {
+                return Err(Error::Encoding);
+            }
+            Record::from(event)
+        };
+        records.push((q.read::<i64, _>(0)?, record));
+    }
+    Ok(records)
+}
+
+/// Reads a journal that someone else writes and consumes.
+///
+/// The file is opened read-only and is never created, trimmed or migrated.
+/// Pages are addressed by sequence number, so the consumer's cursor is
+/// neither read nor moved.
+pub struct Reader {
+    db: Connection,
+}
+
+impl Reader {
+    /// # Errors
+    /// When the file is missing, is not a version 1 journal or cannot be read.
+    pub fn open(path: impl AsRef<Path>) -> Result<Self, Error> {
+        if sqlite::version() < 3_054_000 {
+            return Err(Error::UnsupportedSqlite);
+        }
+        let mut db = Connection::open_with_flags(path, OpenFlags::new().with_read_only())?;
+        db.set_busy_timeout(BUSY_TIMEOUT_MS)?;
+        if integer(&db, "PRAGMA user_version")? != 1
+            || integer(&db, "PRAGMA application_id")? != 1347638602
+        {
+            return Err(Error::Schema);
+        }
+        Ok(Self { db })
+    }
+
+    /// Up to `count` records after sequence `after`. `missing` counts the
+    /// sequence numbers between `after` and the first record returned, which
+    /// were evicted or never read. Pass the last sequence of a page to get
+    /// the next one, starting from 0.
+    ///
+    /// # Errors
+    /// For a count outside 1–256, a stored record that no longer validates,
+    /// or a storage error.
+    pub fn page(&self, after: i64, count: u32) -> Result<Page, Error> {
+        if count == 0 || count > PAGE_MAX || after < 0 {
+            return Err(Error::InvalidLimit);
+        }
+        let tx = Transaction::read(&self.db)?;
+        let records = rows(&self.db, after, count)?;
+        tx.commit()?;
+        let missing = records.first().map_or(0, |(seq, _)| seq - after - 1);
+        Ok(Page { records, missing })
+    }
+}
+
 impl Journal {
     /// Use a dedicated file. The oldest records are trimmed on open and append.
     pub fn open(path: impl AsRef<Path>, limit: u32) -> Result<Self, Error> {
@@ -200,26 +270,7 @@ impl Journal {
         }
         let tx = Transaction::read(&self.db)?;
         let cursor = self.cursor()?;
-        let mut q = self
-            .db
-            .prepare("SELECT seq,body,source,id FROM events WHERE seq>?1 ORDER BY seq LIMIT ?2")?;
-        q.bind(&[cursor, i64::from(count)][..])?;
-        let mut records = Vec::new();
-        while q.next()? == State::Row {
-            let body = text(&q, 1)?;
-            let source = text(&q, 2)?;
-            let id = text(&q, 3)?;
-            let record = if source.starts_with(import::PREFIX) {
-                Record::Legacy(LegacyDecision::decode(&body, &source, &id)?)
-            } else {
-                let event = Event::decode(&body).map_err(Error::InvalidEvent)?;
-                if event.source != source || event.id != id {
-                    return Err(Error::Encoding);
-                }
-                Record::from(event)
-            };
-            records.push((q.read::<i64, _>(0)?, record));
-        }
+        let records = rows(&self.db, cursor, count)?;
         tx.commit()?;
         let missing = records.first().map_or(0, |(seq, _)| seq - cursor - 1);
         Ok(Page { records, missing })

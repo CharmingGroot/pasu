@@ -188,6 +188,18 @@ ruled out and whatever limits the result: a gap, a run without an end, a
 conflict or a record limit. The same records give the same result in any
 order, with duplicates or in overlapping pages.
 
+`pasu-analyze replay` is the analysis application chosen in
+[#148](https://github.com/CharmingGroot/pasu/issues/148). It reads run record
+files and journals read-only and prints the relations as text or JSON.
+[`examples/replay-shared-worker.json`](examples/replay-shared-worker.json) is
+its output for the shared-worker control. The launcher source is trusted by
+default and a broker source only when named. The operator authenticates the
+files before naming a source.
+
+```sh
+pasu-analyze replay --events run.jsonl --journal journal.db --format json
+```
+
 The controls that an analysis must pass are built in
 [#166](https://github.com/CharmingGroot/pasu/issues/166). Relations and incidents are
 computed in [#120](https://github.com/CharmingGroot/pasu/issues/120) and shown in
