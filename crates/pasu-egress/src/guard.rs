@@ -14,7 +14,8 @@ use std::time::Duration;
 use anyhow::Context as _;
 use aya::maps::{Array, HashMap as AyaHashMap, MapData, PerCpuArray, RingBuf};
 use aya::programs::{
-    CgroupSkb, CgroupSkbAttachType, CgroupSockAddr, TracePoint, links::CgroupAttachMode,
+    CgroupSkb, CgroupSkbAttachType, CgroupSockAddr, RawTracePoint, TracePoint,
+    links::CgroupAttachMode,
 };
 #[rustfmt::skip]
 use log::{debug, warn};
@@ -24,8 +25,13 @@ use tokio::signal;
 use tokio::sync::{mpsc, oneshot};
 
 use pasu_core::{AuditRecord, AuditSink, Event, EventKind, Verdict};
-use pasu_ebpf_common::{CFG_CGROUP, CFG_EXEC_FILENAME, CFG_FORK_CHILD_PID, DropEvent};
-pub use pasu_ebpf_common::{OBS_CONNECT, OBS_EXEC, ObsEvent};
+use pasu_ebpf_common::{
+    CFG_CGROUP, CFG_EXEC_FILENAME, CFG_FORK_CHILD_PID, CFG_NR_OPENAT, CFG_NR_OPENAT2,
+    CFG_REGS_ARG1, CFG_REGS_NR, DropEvent, WatchPath,
+};
+pub use pasu_ebpf_common::{
+    OBS_CONNECT, OBS_EXEC, OBS_OPEN, ObsEvent, WATCH_PATHS_MAX, WATCH_PREFIX_MAX,
+};
 
 use crate::admin::{self, Command, Status};
 
@@ -52,6 +58,10 @@ pub struct GuardConfig {
     /// Where process starts and connection attempts in the cgroup are
     /// reported. None attaches no observation program.
     pub observe: Option<Arc<dyn Observations>>,
+    /// Absolute path prefixes whose opens are reported to `observe`. At most
+    /// [`WATCH_PATHS_MAX`] prefixes of at most [`WATCH_PREFIX_MAX`] bytes.
+    /// Empty attaches no file program.
+    pub watch_paths: Vec<String>,
 }
 
 /// Receives what the kernel saw processes in the guarded cgroup do.
@@ -81,15 +91,15 @@ fn field_offset(format: &str, field: &str) -> Option<u64> {
     offset.trim().parse().ok().filter(|offset| *offset != 0)
 }
 
-fn tracepoint_offset(event: &str, field: &str) -> anyhow::Result<u64> {
+fn tracepoint_offset(category: &str, event: &str, field: &str) -> anyhow::Result<u64> {
     for root in TRACEFS {
-        let path = format!("{root}/events/sched/{event}/format");
+        let path = format!("{root}/events/{category}/{event}/format");
         if let Ok(text) = std::fs::read_to_string(&path) {
             return field_offset(&text, field)
                 .with_context(|| format!("no field `{field}` in {path}"));
         }
     }
-    anyhow::bail!("cannot read the format of sched/{event} from tracefs")
+    anyhow::bail!("cannot read the format of {category}/{event} from tracefs")
 }
 
 /// Load and attach the observation programs for the cgroup at `cfg.cgroup_path`.
@@ -106,12 +116,12 @@ fn attach_observation(ebpf: &mut aya::Ebpf, cfg: &GuardConfig) -> anyhow::Result
     config.set(CFG_CGROUP, cgroup_id, 0)?;
     config.set(
         CFG_FORK_CHILD_PID,
-        tracepoint_offset("sched_process_fork", "child_pid")?,
+        tracepoint_offset("sched", "sched_process_fork", "child_pid")?,
         0,
     )?;
     config.set(
         CFG_EXEC_FILENAME,
-        tracepoint_offset("sched_process_exec", "filename")?,
+        tracepoint_offset("sched", "sched_process_exec", "filename")?,
         0,
     )?;
 
@@ -126,6 +136,7 @@ fn attach_observation(ebpf: &mut aya::Ebpf, cfg: &GuardConfig) -> anyhow::Result
         tracepoint.load()?;
         tracepoint.attach("sched", event)?;
     }
+    attach_file_observation(ebpf, &cfg.watch_paths)?;
     for program in ["pasu_connect4", "pasu_connect6"] {
         let cgroup = std::fs::File::open(&cfg.cgroup_path)
             .with_context(|| format!("{}", cfg.cgroup_path.display()))?;
@@ -136,6 +147,89 @@ fn attach_observation(ebpf: &mut aya::Ebpf, cfg: &GuardConfig) -> anyhow::Result
         connect.load()?;
         connect.attach(cgroup, CgroupAttachMode::default())?;
     }
+    Ok(())
+}
+
+/// The watch list as the kernel program reads it.
+///
+/// A prefix the kernel cannot hold is an error: a path the operator asked to
+/// watch and that silently is not watched would be reported as never opened.
+fn watch_list(paths: &[String]) -> anyhow::Result<Vec<WatchPath>> {
+    anyhow::ensure!(
+        paths.len() <= WATCH_PATHS_MAX as usize,
+        "at most {WATCH_PATHS_MAX} paths can be watched"
+    );
+    paths
+        .iter()
+        .map(|path| {
+            let bytes = path.as_bytes();
+            anyhow::ensure!(
+                path.starts_with('/'),
+                "watched path `{path}` is not absolute"
+            );
+            anyhow::ensure!(
+                bytes.len() <= WATCH_PREFIX_MAX,
+                "watched path `{path}` is longer than {WATCH_PREFIX_MAX} bytes"
+            );
+            let mut prefix = [0u8; WATCH_PREFIX_MAX];
+            prefix[..bytes.len()].copy_from_slice(bytes);
+            Ok(WatchPath {
+                len: bytes.len() as u32,
+                prefix,
+            })
+        })
+        .collect()
+}
+
+/// Where the saved user registers keep the system call number and the second
+/// system call argument, in bytes. The layout is part of each architecture's
+/// user ABI. The number is read as 32 bits.
+fn saved_registers() -> anyhow::Result<(u64, u64)> {
+    if cfg!(all(target_arch = "x86_64", target_endian = "little")) {
+        // struct pt_regs: orig_ax, si.
+        Ok((120, 104))
+    } else if cfg!(all(target_arch = "aarch64", target_endian = "little")) {
+        // struct pt_regs: syscallno after the 272 bytes of user_pt_regs and
+        // orig_x0, regs[1].
+        Ok((280, 8))
+    } else {
+        anyhow::bail!("watching file opens is not supported on this architecture")
+    }
+}
+
+/// Report opens under the watched prefixes. Nothing attaches for an empty list.
+fn attach_file_observation(ebpf: &mut aya::Ebpf, paths: &[String]) -> anyhow::Result<()> {
+    let list = watch_list(paths)?;
+    if list.is_empty() {
+        return Ok(());
+    }
+    let mut watched: Array<_, WatchPath> = Array::try_from(
+        ebpf.map_mut("WATCH_PATHS")
+            .context("WATCH_PATHS map not found")?,
+    )?;
+    for (slot, entry) in list.iter().enumerate() {
+        watched.set(slot as u32, *entry, 0)?;
+    }
+    let (regs_nr, regs_arg1) = saved_registers()?;
+    let mut config: Array<_, u64> = Array::try_from(
+        ebpf.map_mut("OBS_CONFIG")
+            .context("OBS_CONFIG map not found")?,
+    )?;
+    // Stored plus one: an unset slot is zero and matches nothing.
+    for (slot, value) in [
+        (CFG_NR_OPENAT, libc::SYS_openat as u64),
+        (CFG_NR_OPENAT2, libc::SYS_openat2 as u64),
+        (CFG_REGS_NR, regs_nr),
+        (CFG_REGS_ARG1, regs_arg1),
+    ] {
+        config.set(slot, value + 1, 0)?;
+    }
+    let exit: &mut RawTracePoint = ebpf
+        .program_mut("pasu_sys_exit")
+        .context("program pasu_sys_exit not found")?
+        .try_into()?;
+    exit.load()?;
+    exit.attach("sys_exit")?;
     Ok(())
 }
 
@@ -659,7 +753,29 @@ async fn shutdown_signal() {
 
 #[cfg(test)]
 mod observation_tests {
-    use super::field_offset;
+    use super::{field_offset, watch_list};
+
+    #[test]
+    fn the_watch_list_refuses_what_the_kernel_cannot_hold() {
+        let ok = watch_list(&["/etc/shadow".into(), "/home/agent/.ssh/".into()]).unwrap();
+        assert_eq!(ok[0].len, 11);
+        assert_eq!(&ok[0].prefix[..11], b"/etc/shadow");
+        assert!(watch_list(&[]).unwrap().is_empty());
+        assert!(watch_list(&["etc/shadow".into()]).is_err(), "relative");
+        assert!(
+            watch_list(&[format!("/{}", "a".repeat(60))]).is_err(),
+            "too long"
+        );
+        assert!(watch_list(&vec!["/a".to_string(); 9]).is_err(), "too many");
+    }
+
+    #[test]
+    fn the_openat_filename_offset_is_read_from_the_format() {
+        let format = "\tfield:int __syscall_nr;\toffset:8;\tsize:4;\tsigned:1;\n\
+\tfield:int dfd;\toffset:16;\tsize:8;\tsigned:0;\n\
+\tfield:const char * filename;\toffset:24;\tsize:8;\tsigned:0;\n";
+        assert_eq!(field_offset(format, "filename"), Some(24));
+    }
 
     const OLD: &str = "\tfield:int common_pid;\toffset:4;\tsize:4;\tsigned:1;\n\
 \tfield:char parent_comm[16];\toffset:8;\tsize:16;\tsigned:0;\n\

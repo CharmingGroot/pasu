@@ -42,8 +42,36 @@ pub const CFG_FORK_CHILD_PID: u32 = 1;
 /// Index into the `OBS_CONFIG` map: offset of the `filename` locator in the
 /// `sched_process_exec` record.
 pub const CFG_EXEC_FILENAME: u32 = 2;
+/// Index into the `OBS_CONFIG` map: the number of the `openat` system call,
+/// plus one so that an unset slot matches nothing.
+pub const CFG_NR_OPENAT: u32 = 3;
+/// Index into the `OBS_CONFIG` map: the same for `openat2`.
+pub const CFG_NR_OPENAT2: u32 = 4;
+/// Index into the `OBS_CONFIG` map: offset of the system call number in the
+/// saved user registers, plus one. Both offsets depend on the architecture,
+/// so user space supplies them.
+pub const CFG_REGS_NR: u32 = 5;
+/// Index into the `OBS_CONFIG` map: offset of the second system call argument
+/// in the saved user registers, plus one.
+pub const CFG_REGS_ARG1: u32 = 6;
 /// Number of `OBS_CONFIG` slots.
-pub const CFG_SLOTS: u32 = 3;
+pub const CFG_SLOTS: u32 = 7;
+/// [`ObsEvent::kind`]: a watched path was opened.
+pub const OBS_OPEN: u8 = 3;
+/// How many path prefixes can be watched.
+pub const WATCH_PATHS_MAX: u32 = 8;
+/// Longest watched prefix, in bytes.
+pub const WATCH_PREFIX_MAX: usize = 60;
+
+/// One path prefix the kernel program reports opens under.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct WatchPath {
+    /// Bytes of `prefix` in use. Zero leaves the slot empty.
+    pub len: u32,
+    /// The prefix, without a terminator.
+    pub prefix: [u8; WATCH_PREFIX_MAX],
+}
 
 /// One thing a process in the watched cgroup did. Times are nanoseconds on
 /// the boot clock, which keeps counting while the machine is suspended.
@@ -94,3 +122,5 @@ pub struct ProcInfo {
 
 #[cfg(feature = "user")]
 unsafe impl aya::Pod for ObsEvent {}
+#[cfg(feature = "user")]
+unsafe impl aya::Pod for WatchPath {}

@@ -48,6 +48,10 @@ All notable changes to pasu are documented here. The format follows
 - `pasu run` and `pasu-daemon` built with the `journal` feature take
   `--journal <path>` and store kernel drops with their time and destination.
   ([#148](https://github.com/CharmingGroot/pasu/issues/148))
+- **`pasu run --watch-path <prefix>`** reports opens of paths under a prefix to
+  `--events`. The kernel compares the path as the command wrote it, so the
+  record is marked partial: relative paths and links are not resolved.
+  ([#119](https://github.com/CharmingGroot/pasu/issues/119))
 
 ## [0.3.0] - 2026-12-16
 
