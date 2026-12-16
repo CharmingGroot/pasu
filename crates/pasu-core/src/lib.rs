@@ -1,8 +1,11 @@
 //! pasu-core — shared types and the layer / rule-engine interfaces (traits).
 //!
 //! Implementations (Falco, eBPF, socket) all live behind these traits. This
-//! crate depends on nothing (pure); other crates depend only on core (acyclic).
-//! Design: docs/repo-structure.md
+//! crate depends on no other pasu crate; its only dependency is serde.
+//!
+//! [`Guard`] is the entry point: it evaluates an [`Event`] with a [`RuleEngine`],
+//! records the decision to an [`AuditSink`] and resolves [`Verdict::Ask`] through
+//! an [`Approver`].
 
 // 프로덕션 빌드에는 unsafe 가 필요 없다. 선언해 두면 향후 유입을 컴파일 타임에 막는다.
 // 테스트에서만 예외인 이유: Approver 퓨처를 런타임 없이 폴링하려고 수동 Waker 를
@@ -12,6 +15,10 @@
 // 공개 API 문서 누락을 조용히 통과시키지 않는다(crates.io 배포 대상).
 #![warn(missing_docs)]
 use serde::Serialize;
+
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+struct ReadmeExamples;
 
 /// A policy decision.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -34,7 +41,36 @@ pub struct Event {
 }
 
 /// The kind of action, with the fields each layer needs to judge it.
+///
+/// New kinds may be added in a compatible release, so a `match` outside this
+/// crate needs a wildcard arm. A rule engine must deny there: the action is one
+/// its policy has never considered.
+///
+/// ```
+/// use pasu_core::{EventKind, Verdict};
+///
+/// fn judge(kind: &EventKind) -> Verdict {
+///     match kind {
+///         EventKind::ToolCall { .. } | EventKind::Egress { .. } => Verdict::Allow,
+///         _ => Verdict::Deny("unsupported event kind".into()),
+///     }
+/// }
+/// ```
+///
+/// Omitting the wildcard does not compile:
+///
+/// ```compile_fail,E0004
+/// use pasu_core::EventKind;
+///
+/// fn label(kind: &EventKind) -> &'static str {
+///     match kind {
+///         EventKind::ToolCall { .. } => "tool",
+///         EventKind::Egress { .. } => "egress",
+///     }
+/// }
+/// ```
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub enum EventKind {
     /// LLM-API proxy (parsed tool_call) — a tool call.
     ToolCall {
@@ -55,7 +91,8 @@ pub enum EventKind {
 /// Rule engine interface. The initial implementation borrows Falco rules
 /// (pasu-rules). Swappable later for OPA / a custom DSL — callers see only this trait.
 pub trait RuleEngine {
-    /// Judge one event against the ruleset.
+    /// Judge one event against the ruleset. Return [`Verdict::Deny`] for an
+    /// [`EventKind`] the engine does not handle, whatever its default action is.
     fn evaluate(&self, event: &Event) -> Verdict;
 }
 
