@@ -5,29 +5,40 @@
 
 use pasu_pii_kr::{Filter, Verdict};
 
-const RRN: &str = "900101-1234567";
+const SAMPLES: &[(&str, &str)] = &[
+    ("4242-4242-4242-4242", "card"),
+    #[cfg(feature = "ko")]
+    ("900101-1234567", "ko-rrn"),
+];
 
 /// 마스킹의 전제. 하나만 가리고 나머지를 보내면 가리지 않은 것과 다르지 않다.
 #[test]
 fn 한_문장에_여러_건이_있으면_전부_돌려준다() {
     let filter = Filter::builtin();
-    let text = format!("첫 번째 {RRN}, 두 번째 {RRN} 입니다");
+    for &(value, rule) in SAMPLES {
+        let text = format!("첫 번째 {value}, 두 번째 {value} 입니다");
 
-    let all = filter.check_all(&text);
+        let all = filter.check_all(&text);
 
-    assert_eq!(all.len(), 2, "{all:?}");
-    assert!(all.iter().all(|h| h.rule == "ko-rrn"));
-    assert_ne!(all[0].span, all[1].span, "같은 자리를 두 번 세면 안 된다");
+        assert_eq!(all.len(), 2, "{all:?}");
+        assert!(all.iter().all(|h| h.rule == rule));
+        assert_ne!(all[0].span, all[1].span, "같은 자리를 두 번 세면 안 된다");
+        for hit in all {
+            assert_eq!(&text[hit.span], value);
+        }
+    }
 }
 
 /// 첫 매치만 보는 `check` 와 어긋나지 않는다.
 #[test]
 fn check_가_차단하면_check_all_도_반드시_무언가를_찾는다() {
     let filter = Filter::builtin();
-    let text = format!("주민번호 {RRN}");
+    for &(value, _) in SAMPLES {
+        let text = format!("번호 {value}");
 
-    assert!(matches!(filter.check(&text), Verdict::Deny(_)));
-    assert!(!filter.check_all(&text).is_empty());
+        assert!(matches!(filter.check(&text), Verdict::Deny(_)));
+        assert!(!filter.check_all(&text).is_empty());
+    }
 }
 
 /// 그리고 그 역도 성립해야 한다.
@@ -48,9 +59,13 @@ fn check_가_통과시키면_check_all_은_비어_있다() {
 #[test]
 fn 여러_건이어도_값은_실리지_않는다() {
     let filter = Filter::builtin();
-    let text = format!("{RRN} 그리고 {RRN}");
+    for &(value, _) in SAMPLES {
+        let text = format!("{value} 그리고 {value}");
 
-    for hit in filter.check_all(&text) {
-        assert!(!format!("{hit:?}").contains(RRN), "{hit:?}");
+        let hits = filter.check_all(&text);
+        assert_eq!(hits.len(), 2);
+        for hit in hits {
+            assert!(!format!("{hit:?}").contains(value), "{hit:?}");
+        }
     }
 }

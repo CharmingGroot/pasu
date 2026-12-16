@@ -15,6 +15,13 @@ All notable changes to pasu are documented here. The format follows
   `yaml_serde::Error` in place of `serde_yaml::Error`.
   ([#134](https://github.com/CharmingGroot/pasu/issues/134))
 
+### Breaking
+
+- `pasu_core::EventKind` is `#[non_exhaustive]`. A `match` in another crate needs
+  a wildcard arm, and a rule engine must deny there. `pasu-rules` denies a kind it
+  does not support even when the policy default is `allow`.
+  ([#139](https://github.com/CharmingGroot/pasu/issues/139))
+
 ### Added
 
 - **The proxy inspects requests, not only responses.** It forwarded every

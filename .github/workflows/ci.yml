@@ -119,6 +119,23 @@ jobs:
       - name: build (포터블 crate)
         run: cargo build --locked
 
+  # Only the crates prepared for crates.io. This job verifies and never publishes.
+  package:
+    name: crates.io package contents
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.86.0
+      - uses: Swatinem/rust-cache@v2
+      - name: pasu-core
+        run: packaging/check-crate.sh pasu-core
+      - name: pasu-pii-kr
+        run: |
+          packaging/check-crate.sh pasu-pii-kr
+          packaging/check-crate.sh pasu-pii-kr --no-default-features
+          packaging/check-crate.sh pasu-pii-kr --no-default-features --features ko
+          packaging/check-crate.sh pasu-pii-kr --no-default-features --features yaml
+
   supply-chain:
     name: cargo-deny (advisories · licenses · sources)
     runs-on: ubuntu-latest
