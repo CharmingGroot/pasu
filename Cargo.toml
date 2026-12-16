@@ -3,6 +3,7 @@ resolver = "2"
 members = [
     "crates/pasu-journal",
     "crates/pasu-events",
+    "crates/pasu-observe",
     "crates/pasu-core",
     "crates/pasu-rules",
     "crates/pasu-ui",
