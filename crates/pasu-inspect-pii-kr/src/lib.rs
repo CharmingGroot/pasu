@@ -25,6 +25,10 @@
 
 use pasu_core::{Finding, Inspector};
 
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+struct ReadmeExamples;
+
 /// Korean PII, via [`pasu_pii_kr`].
 pub struct PiiKr {
     filter: pasu_pii_kr::Filter,

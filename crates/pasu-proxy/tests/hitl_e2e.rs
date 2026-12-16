@@ -16,10 +16,10 @@ use axum::{
     routing::post,
     Json, Router,
 };
-use pasu_core::Guard;
-use pasu_proxy::{router, Provider, ProxyState};
+use pasu_core::{Guard, VerdictKind};
+use pasu_proxy::{router, Judge, Provider, ProxyState};
 use pasu_rules::RulesetEngine;
-use pasu_ui::UiApprover;
+use pasu_ui::{AuditFeed, UiApprover};
 use tower::ServiceExt;
 
 // `ask` 규칙이 있는 운영형 룰셋. 나머지는 fail-closed.
@@ -62,22 +62,38 @@ async fn spawn_mock_upstream() -> String {
 }
 
 /// 프록시 + UI 승인자를 실제 배선대로 묶는다(`--ui` 를 준 것과 같은 구성).
-fn proxy_with_ui(upstream_base: String) -> (Router, pasu_ui::AppState) {
-    let approver = UiApprover::with_timeout(Duration::from_secs(5));
+fn proxy_with_ui(upstream_base: String) -> (Router, pasu_ui::AppState, AuditFeed) {
+    proxy_with_timeout(upstream_base, Duration::from_secs(5))
+}
+
+fn proxy_with_timeout(
+    upstream_base: String,
+    timeout: Duration,
+) -> (Router, pasu_ui::AppState, AuditFeed) {
+    let approver = UiApprover::with_timeout(timeout);
     let approvals = approver.state();
+    let feed = AuditFeed::new(8);
     let state = Arc::new(ProxyState {
-        guard: Guard::with_approver(
-            RulesetEngine::from_yaml(RULES).expect("ruleset"),
-            approver,
-            "llm-proxy",
-        ),
+        judge: Judge {
+            guard: Guard::with_approver(
+                RulesetEngine::from_yaml(RULES).expect("ruleset"),
+                approver,
+                "llm-proxy",
+            )
+            .with_sink(Arc::new(feed.clone())),
+            provider: Arc::new(Provider::OpenAi),
+            inspectors: Vec::new(),
+            redaction: Default::default(),
+            options: Default::default(),
+        },
         client: reqwest::Client::new(),
         upstream_base,
-        provider: Arc::new(Provider::OpenAi),
-        inspectors: Vec::new(),
-        redaction: Default::default(),
     });
-    (router(state), approvals)
+    (router(state), approvals, feed)
+}
+
+fn verdicts(feed: &AuditFeed) -> Vec<VerdictKind> {
+    feed.recent().iter().map(|r| r.verdict).collect()
 }
 
 fn request_for(tool: &str) -> Request<Body> {
@@ -102,7 +118,7 @@ async fn wait_for_pending(approvals: &pasu_ui::AppState) -> (u64, String) {
 
 #[tokio::test]
 async fn ask_is_held_then_approved_and_the_call_proceeds() {
-    let (app, approvals) = proxy_with_ui(spawn_mock_upstream().await);
+    let (app, approvals, feed) = proxy_with_ui(spawn_mock_upstream().await);
 
     // 요청을 띄워 둔다 — ask 판정이라 응답이 곧바로 오지 않아야 한다.
     let pending_req = tokio::spawn(async move { app.oneshot(request_for("transfer_funds")).await });
@@ -112,6 +128,12 @@ async fn ask_is_held_then_approved_and_the_call_proceeds() {
     assert!(
         reason.contains("moves money"),
         "규칙의 reason 이 사람에게 전달되어야 한다: {reason:?}"
+    );
+
+    assert_eq!(
+        verdicts(&feed),
+        [VerdictKind::Ask],
+        "응답 전에 요청이 남아야 한다"
     );
 
     // 사람이 승인한다.
@@ -134,11 +156,12 @@ async fn ask_is_held_then_approved_and_the_call_proceeds() {
         approvals.list().is_empty(),
         "해소된 항목은 대기열에서 빠진다"
     );
+    assert_eq!(verdicts(&feed), [VerdictKind::Ask, VerdictKind::Allow]);
 }
 
 #[tokio::test]
 async fn ask_is_held_then_denied_and_the_call_is_blocked() {
-    let (app, approvals) = proxy_with_ui(spawn_mock_upstream().await);
+    let (app, approvals, feed) = proxy_with_ui(spawn_mock_upstream().await);
     let pending_req = tokio::spawn(async move { app.oneshot(request_for("transfer_funds")).await });
 
     let (id, _) = wait_for_pending(&approvals).await;
@@ -153,27 +176,16 @@ async fn ask_is_held_then_denied_and_the_call_is_blocked() {
         StatusCode::FORBIDDEN,
         "거부했으므로 tool call 이 차단되어야 한다"
     );
+    assert_eq!(verdicts(&feed), [VerdictKind::Ask, VerdictKind::Deny]);
 }
 
 /// 아무도 결정하지 않으면 열어두지 않는다 — 타임아웃은 거부다.
 #[tokio::test]
 async fn ask_without_a_decision_fails_closed() {
-    let upstream = spawn_mock_upstream().await;
-    let approver = UiApprover::with_timeout(Duration::from_millis(150));
-    let state = Arc::new(ProxyState {
-        guard: Guard::with_approver(
-            RulesetEngine::from_yaml(RULES).expect("ruleset"),
-            approver,
-            "llm-proxy",
-        ),
-        client: reqwest::Client::new(),
-        upstream_base: upstream,
-        provider: Arc::new(Provider::OpenAi),
-        inspectors: Vec::new(),
-        redaction: Default::default(),
-    });
+    let (app, _, feed) =
+        proxy_with_timeout(spawn_mock_upstream().await, Duration::from_millis(150));
 
-    let resp = router(state)
+    let resp = app
         .oneshot(request_for("transfer_funds"))
         .await
         .expect("프록시 응답");
@@ -182,12 +194,13 @@ async fn ask_without_a_decision_fails_closed() {
         StatusCode::FORBIDDEN,
         "결정이 없으면 fail-closed 여야 한다"
     );
+    assert_eq!(verdicts(&feed), [VerdictKind::Ask, VerdictKind::Deny]);
 }
 
 /// ask 규칙이 다른 도구의 판정을 바꾸지 않는다(오탐 회귀).
 #[tokio::test]
 async fn allowed_tool_is_not_sent_to_the_approval_queue() {
-    let (app, approvals) = proxy_with_ui(spawn_mock_upstream().await);
+    let (app, approvals, feed) = proxy_with_ui(spawn_mock_upstream().await);
 
     let resp = app
         .oneshot(request_for("web_search"))
@@ -198,4 +211,5 @@ async fn allowed_tool_is_not_sent_to_the_approval_queue() {
         approvals.list().is_empty(),
         "allow 판정은 사람을 부르지 않는다"
     );
+    assert_eq!(verdicts(&feed), [VerdictKind::Allow]);
 }

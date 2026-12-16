@@ -4,16 +4,22 @@
 //! pending request and awaits a human decision (approve/deny) from the web UI.
 //! **Fail-closed**: a timeout or dropped channel denies.
 //!
-//! Deliberately minimal — server-rendered HTML with a meta-refresh, no SPA, one
-//! binary (axum). The egress observability dashboard (roadmap M6) plugs in later
-//! on top of the observability stream (M5). Design: roadmap.md
+//! Server-rendered approval, audit and optional egress views.
+//! Assets are embedded and work without a network connection.
 
 // 이 crate 에는 unsafe 가 필요 없다. 선언해 두면 향후 유입을 컴파일 타임에 막는다.
 #![forbid(unsafe_code)]
 // 공개 API 문서 누락을 조용히 통과시키지 않는다(crates.io 배포 대상).
 #![warn(missing_docs)]
+pub mod access;
 pub mod dashboard;
 pub mod shutdown;
+
+pub use access::{Access, AccessError};
+
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+struct ReadmeExamples;
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -150,7 +156,7 @@ impl Approver for UiApprover {
     }
 }
 
-// --- web UI (server-rendered, meta-refresh) ---
+// --- web UI (server-rendered) ---
 
 /// A bounded ring buffer of recent audit records, exposed at `/audit`.
 /// Implements [`AuditSink`], so layers record into it via `with_sink`.
@@ -206,8 +212,10 @@ fn routes(approvals: AppState, feed: AuditFeed) -> Router {
 }
 
 /// axum router: approval UI (`/`, `/decision`) + audit view (`/audit`).
-pub fn router(approvals: AppState, feed: AuditFeed) -> Router {
-    routes(approvals, feed).layer(Extension(Nav { egress: false }))
+///
+/// Every route requires `access`; there is no unauthenticated form of the UI.
+pub fn router(approvals: AppState, feed: AuditFeed, access: Access) -> Router {
+    router_with_dashboard(approvals, feed, None, access)
 }
 
 /// Router including the egress dashboard (`/egress`) when an admin client is
@@ -216,6 +224,7 @@ pub fn router_with_dashboard(
     approvals: AppState,
     feed: AuditFeed,
     egress: Option<dashboard::EgressUi>,
+    access: Access,
 ) -> Router {
     let egress_on = egress.is_some();
     let base = routes(approvals, feed);
@@ -223,7 +232,9 @@ pub fn router_with_dashboard(
         Some(ui) => base.merge(dashboard::router(ui)),
         None => base,
     };
-    combined.layer(Extension(Nav { egress: egress_on }))
+    combined.layer(Extension(Nav { egress: egress_on })).layer(
+        axum::middleware::from_fn_with_state(access, access::require),
+    )
 }
 
 /// Serve the UI on `addr` until the process exits.
@@ -231,8 +242,9 @@ pub async fn serve(
     addr: std::net::SocketAddr,
     approvals: AppState,
     feed: AuditFeed,
+    access: Access,
 ) -> std::io::Result<()> {
-    serve_all(addr, approvals, feed, None).await
+    serve_all(addr, approvals, feed, None, access).await
 }
 
 /// Serve the UI plus the egress dashboard (when `egress` is provided).
@@ -241,13 +253,17 @@ pub async fn serve_all(
     approvals: AppState,
     feed: AuditFeed,
     egress: Option<dashboard::EgressUi>,
+    access: Access,
 ) -> std::io::Result<()> {
     let listener = tokio::net::TcpListener::bind(addr).await?;
     // 종료 신호를 받으면 처리 중인 요청을 마친 뒤 닫는다. 승인 대기 중인
     // 요청이 응답 없이 끊기면 호출자 쪽에서 fail-closed 로 처리된다.
-    axum::serve(listener, router_with_dashboard(approvals, feed, egress))
-        .with_graceful_shutdown(shutdown::signal())
-        .await
+    axum::serve(
+        listener,
+        router_with_dashboard(approvals, feed, egress, access),
+    )
+    .with_graceful_shutdown(shutdown::signal())
+    .await
 }
 
 async fn audit_index(
@@ -256,7 +272,7 @@ async fn audit_index(
 ) -> Html<String> {
     let recent = feed.recent();
     let inner = if recent.is_empty() {
-        "<p class=empty>no decisions yet</p>".to_string()
+        "<p class=empty>No decisions recorded in this session.</p>".to_string()
     } else {
         let rows: String = recent
             .iter()
@@ -273,12 +289,13 @@ async fn audit_index(
             })
             .collect();
         format!(
-            "<table><tr><th>verdict</th><th>subject</th><th>layer</th><th>reason</th></tr>{rows}</table>"
+            "<div class=table-wrap tabindex=0><table class=audit><thead><tr><th scope=col>Decision</th><th scope=col>Subject</th><th scope=col>Layer</th><th scope=col>Reason</th></tr></thead><tbody>{rows}</tbody></table></div>"
         )
     };
     let body = format!(
-        "<div class=card><h2>recent decisions</h2>\
-         <p class=sub>every allow / ask / deny from both layers (newest first)</p>{inner}</div>"
+        "<div class=card><h2>Recent decisions <span class=count>{}</span></h2>\
+         <p class=sub>Decisions in this session, newest first.</p>{inner}</div>",
+        recent.len()
     );
     Html(page("/audit", &body, nav.egress))
 }
@@ -286,20 +303,20 @@ async fn audit_index(
 async fn index(State(state): State<AppState>, Extension(nav): Extension<Nav>) -> Html<String> {
     let pending = state.list();
     let inner = if pending.is_empty() {
-        "<p class=empty>nothing waiting — the agent is clear to proceed</p>".to_string()
+        "<p class=empty>No requests are waiting for your approval.</p>".to_string()
     } else {
         let rows: String = pending
             .iter()
             .map(|(id, reason)| {
                 format!(
                     "<li class=row><span><span class=muted>#{id}</span> {reason}</span>\
-                     <span>\
+                     <span class=actions>\
                      <form class=row-form method=post action=/decision>\
                      <input type=hidden name=id value={id}>\
-                     <button class=\"btn btn-ok btn-sm\" name=approve value=true>approve</button></form>\
+                     <button class=\"btn btn-ok btn-sm\" name=approve value=true>Approve</button></form>\
                      <form class=row-form method=post action=/decision>\
                      <input type=hidden name=id value={id}>\
-                     <button class=\"btn btn-danger btn-sm\" name=approve value=false>deny</button></form>\
+                     <button class=\"btn btn-danger btn-sm\" name=approve value=false>Deny</button></form>\
                      </span></li>",
                     reason = escape(reason)
                 )
@@ -309,10 +326,15 @@ async fn index(State(state): State<AppState>, Extension(nav): Extension<Nav>) ->
     };
     let n = pending.len();
     let body = format!(
-        "<div class=card><h2>pending approvals <span class=count>({n})</span></h2>\
-         <p class=sub>human-in-the-loop — a <code>Verdict::Ask</code> waits here (fail-closed on timeout)</p>{inner}</div>"
+        "<div class=card><h2>Pending approvals <span class=count>{n}</span></h2>\
+         <p class=sub>Requests expire automatically. An unanswered request is denied.</p>{inner}</div>"
     );
-    Html(page("/", &body, nav.egress))
+    let html = page("/", &body, nav.egress);
+    // Poll only the idle queue. Never replace a form while someone is reviewing it.
+    if pending.is_empty() {
+        return Html(html.replace("</head>", "<meta http-equiv=refresh content=4></head>"));
+    }
+    Html(html)
 }
 
 #[derive(Deserialize)]
@@ -334,79 +356,39 @@ pub(crate) fn escape(s: &str) -> String {
 
 // --- shared design system (self-contained: no external assets) ---
 
-/// The pasu mark (gate + flows), inline so the UI has no external requests.
-pub(crate) const LOGO: &str =
-    "<svg class=logo viewBox='0 0 200 200' xmlns='http://www.w3.org/2000/svg' aria-hidden=true>\
-<rect width=200 height=200 rx=46 fill=#403aa8/>\
-<rect x=34 y=59 width=52 height=14 rx=7 fill=#6b74a0/>\
-<rect x=34 y=127 width=52 height=14 rx=7 fill=#6b74a0/>\
-<rect x=34 y=93 width=122 height=14 rx=7 fill=#5f9bff/>\
-<path d='M153 90 L178 100 L153 110 Z' fill=#7fb0ff/>\
-<rect x=88 y=46 width=16 height=46 rx=6 fill=#e2e6ff/>\
-<rect x=88 y=108 width=16 height=46 rx=6 fill=#e2e6ff/></svg>";
+const LOGO: &str = include_str!("mark.svg");
+const STYLE: &str = include_str!("console.css");
 
-pub(crate) const STYLE: &str = "\
-:root{--bg:#f6f7fb;--panel:#fff;--border:#e6e8f0;--text:#1b1f2a;--muted:#6b7280;--brand:#4f46e5;--brand-2:#3f7ef7;\
---ok:#1f9d57;--ok-bg:#e6f6ec;--warn:#b7791f;--warn-bg:#fdf3e3;--err:#d64550;--err-bg:#fbe9ea;\
---mono:ui-monospace,SFMono-Regular,Menlo,monospace;--shadow:0 1px 2px rgba(16,24,40,.06),0 1px 3px rgba(16,24,40,.08)}\
-@media(prefers-color-scheme:dark){:root{--bg:#0f1117;--panel:#171a22;--border:#252a36;--text:#e7e9ef;--muted:#9aa1b2;\
---brand:#8b8cf0;--brand-2:#6f9dff;--ok:#4ade80;--ok-bg:#12271b;--warn:#fbbf24;--warn-bg:#2a2113;--err:#f87171;--err-bg:#2a1517;\
---shadow:0 1px 2px rgba(0,0,0,.4)}}\
-*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:15px/1.55 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}\
-header{max-width:880px;margin:0 auto;padding:24px 20px 10px;display:flex;align-items:center;gap:14px}\
-.logo{width:40px;height:40px;flex:0 0 auto;border-radius:11px;box-shadow:var(--shadow)}\
-.brand{font-weight:800;font-size:20px;letter-spacing:.2px;line-height:1}.tag{color:var(--muted);font-size:12px;margin-top:3px}\
-nav{margin-left:auto;display:flex;gap:4px}nav a{padding:7px 14px;border-radius:10px;color:var(--muted);text-decoration:none;font-weight:600;font-size:14px}\
-nav a:hover{background:var(--panel)}nav a.active{background:var(--brand);color:#fff}\
-main{max-width:880px;margin:0 auto;padding:8px 20px 56px}\
-.card{background:var(--panel);border:1px solid var(--border);border-radius:16px;padding:18px 20px;margin:16px 0;box-shadow:var(--shadow)}\
-.card h2{margin:0 0 3px;font-size:16px}.card .sub{color:var(--muted);font-size:13px;margin:0 0 14px}\
-.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin-bottom:4px}\
-.tile{background:var(--bg);border:1px solid var(--border);border-radius:12px;padding:12px 14px}\
-.tile .k{color:var(--muted);font-size:11px;text-transform:uppercase;letter-spacing:.5px}\
-.tile .v{font-weight:700;margin-top:5px;font-family:var(--mono);font-size:13px;word-break:break-all}\
-.pill{display:inline-block;padding:2px 11px;border-radius:999px;font-size:12px;font-weight:700}\
-.pill-ok{background:var(--ok-bg);color:var(--ok)}.pill-warn{background:var(--warn-bg);color:var(--warn)}.pill-err{background:var(--err-bg);color:var(--err)}\
-.list{list-style:none;margin:8px 0 0;padding:0}.row{display:flex;align-items:center;gap:10px;justify-content:space-between;padding:9px 12px;border-radius:10px}\
-.row:hover{background:var(--bg)}.mono{font-family:var(--mono);font-size:14px}\
-.chip{display:inline-block;font-family:var(--mono);font-size:12px;background:var(--bg);border:1px solid var(--border);border-radius:8px;padding:3px 9px;margin:3px 5px 0 0}\
-.muted{color:var(--muted)}.count{color:var(--muted);font-weight:600;font-size:13px}\
-form.inline{display:flex;gap:8px;margin-top:14px}form.row-form{display:inline;margin:0}\
-input:not([type=hidden]){flex:1;min-width:0;padding:9px 12px;border:1px solid var(--border);border-radius:10px;background:var(--bg);color:var(--text);font:inherit}\
-.btn{border:1px solid var(--border);background:var(--panel);color:var(--text);border-radius:10px;padding:9px 15px;font:inherit;font-weight:600;cursor:pointer}\
-.btn:hover{border-color:var(--brand)}.btn-primary{background:var(--brand);border-color:var(--brand);color:#fff}.btn-primary:hover{filter:brightness(1.06)}\
-.btn-ok{background:var(--ok);border-color:var(--ok);color:#fff}.btn-sm{padding:5px 11px;font-size:13px}\
-.btn-danger{color:var(--err);border-color:transparent;background:transparent}.btn-danger:hover{background:var(--err-bg)}\
-table{width:100%;border-collapse:collapse;font-size:14px;margin-top:6px}\
-th{text-align:left;color:var(--muted);font-size:11px;text-transform:uppercase;letter-spacing:.5px;padding:6px 10px;border-bottom:1px solid var(--border)}\
-td{padding:10px;border-bottom:1px solid var(--border);vertical-align:middle}tr:last-child td{border-bottom:0}\
-.empty{color:var(--muted);font-style:italic;padding:10px 2px}\
-.err-box{background:var(--err-bg);color:var(--err);border-radius:10px;padding:12px 14px;font-size:14px}\
-.err-box code{background:rgba(0,0,0,.06)}\
-@media(max-width:560px){header{flex-wrap:wrap}nav{margin-left:0;width:100%;margin-top:8px}}";
-
-/// Full HTML page with the shared header/nav; `active` is the current path.
-/// `egress` gates the egress tab so it only appears when the dashboard is mounted.
 pub(crate) fn page(active: &str, body: &str, egress: bool) -> String {
+    let title = match active {
+        "/audit" => "Audit",
+        "/egress" => "Egress",
+        _ => "Approvals",
+    };
     let tab = |href: &str, label: &str| {
-        let cls = if active == href { " class=active" } else { "" };
-        format!("<a{cls} href=\"{href}\">{label}</a>")
+        let current = if active == href {
+            " aria-current=page"
+        } else {
+            ""
+        };
+        format!(r#"<a{current} href="{href}">{label}</a>"#)
     };
     let egress_tab = if egress {
-        tab("/egress", "egress")
+        tab("/egress", "Egress")
     } else {
         String::new()
     };
     format!(
-        "<!doctype html><html lang=en><head><meta charset=utf-8>\
-         <meta name=viewport content=\"width=device-width,initial-scale=1\">\
-         <meta http-equiv=refresh content=4>\
-         <title>pasu</title><style>{STYLE}</style></head><body>\
-         <header>{LOGO}<div><div class=brand>pasu</div><div class=tag>egress guard</div></div>\
-         <nav>{}{}{}</nav></header><main>{body}</main></body></html>",
-        tab("/", "approvals"),
-        tab("/audit", "audit"),
-        egress_tab,
+        r#"<!doctype html><html lang=en><head><meta charset=utf-8>
+        <meta name=viewport content="width=device-width,initial-scale=1">
+        <title>{title} · pasu</title><style>{STYLE}</style></head>
+        <body><header><div class=bar>
+        <div class=brand><span aria-hidden=true>{LOGO}</span>pasu</div>
+        <nav aria-label="Workspace">{}{}{egress_tab}</nav>
+        <a class=refresh href="{active}"><svg aria-hidden=true viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M14 7a6 6 0 1 0-.7 4M14 2v5H9"/></svg>Refresh</a>
+        </div></header><main><div class=heading><h1>{title}</h1></div>{body}</main></body></html>"#,
+        tab("/", "Approvals"),
+        tab("/audit", "Audit")
     )
 }
 
@@ -514,5 +496,47 @@ mod tests {
         assert!(page("/", "body", true).contains("href=\"/egress\""));
         // The always-present tabs stay regardless.
         assert!(page("/", "body", false).contains("href=\"/audit\""));
+    }
+
+    #[test]
+    fn console_names_current_route_and_keeps_focus_during_review() {
+        let html = page("/audit", "body", true);
+        assert_eq!(html.matches("aria-current=").count(), 1);
+        assert!(html.contains("<title>Audit · pasu</title>"));
+        assert!(!html.contains("http-equiv=refresh"));
+        assert!(!html.contains("<script"));
+    }
+
+    #[tokio::test]
+    async fn only_the_idle_queue_refreshes_automatically() {
+        let Html(html) = index(State(AppState::default()), Extension(Nav { egress: false })).await;
+        assert!(html.contains("http-equiv=refresh"));
+        let Html(html) =
+            audit_index(State(AuditFeed::new(3)), Extension(Nav { egress: false })).await;
+        assert!(html.contains("No decisions recorded"));
+        assert!(!html.contains("http-equiv=refresh"));
+    }
+
+    #[tokio::test]
+    async fn approvals_keep_both_choices_and_escape_reasons() {
+        let state = AppState::default();
+        let (_, _reply) = state.park("review <sample>");
+        let Html(html) = index(State(state), Extension(Nav { egress: false })).await;
+        assert!(html.contains("review &lt;sample&gt;"));
+        assert!(html.contains("name=approve value=true"));
+        assert!(html.contains("name=approve value=false"));
+        assert!(html.contains("Pending approvals"));
+        assert!(!html.contains("http-equiv=refresh"));
+    }
+
+    #[tokio::test]
+    async fn audit_shows_recent_records_in_order_without_inventing_context() {
+        let feed = AuditFeed::new(3);
+        feed.record(&rec("first"));
+        feed.record(&rec("<second>"));
+        let Html(html) = audit_index(State(feed), Extension(Nav { egress: false })).await;
+        assert!(html.contains("Recent decisions"));
+        assert!(html.find("&lt;second&gt;").unwrap() < html.find(">first:443<").unwrap());
+        assert!(html.contains("scope=col"));
     }
 }

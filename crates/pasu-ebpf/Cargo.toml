@@ -1,12 +1,12 @@
 [package]
 name = "pasu-ebpf"
-version = "0.2.0"
+version.workspace = true
 edition = "2024"
 license.workspace = true
 rust-version.workspace = true
 
 [dependencies]
-pasu-ebpf-common = { version = "0.2.0", path = "../pasu-ebpf-common" }
+pasu-ebpf-common.workspace = true
 
 aya-ebpf = { workspace = true }
 aya-log-ebpf = { workspace = true }

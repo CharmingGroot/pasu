@@ -1,0 +1,275 @@
+//! Portable observations. Only trusted host data may supply scope and process
+//! fields. Treat application trace and run identifiers as claims.
+#![forbid(unsafe_code)]
+
+use serde::{Deserialize, Serialize};
+
+/// Maximum size of one JSON observation, in bytes.
+pub const MAX_BYTES: usize = 64 * 1024;
+/// Supported wire format.
+pub const VERSION: u16 = 1;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Error {
+    TooLarge,
+    Malformed,
+    UnsupportedVersion(u16),
+    InvalidFields,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Clock {
+    Boot,
+    Unix,
+}
+
+/// Time interval [ns, ns + precision_ns). Boot time is local to one boot.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Time {
+    pub clock: Clock,
+    pub ns: u64,
+    pub precision_ns: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Scope {
+    pub host: String,
+    pub boot: String,
+    pub cgroup: u64,
+    pub generation: u64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Process {
+    pub pid: u32,
+    pub start_ns: u64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Kind {
+    RunStart,
+    RunEnd,
+    ToolRequest,
+    Decision,
+    ProcessStart,
+    FileAccess,
+    ConnectAttempt,
+    Transfer,
+    Gap,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Quality {
+    Observed,
+    Partial,
+    Unknown,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Verdict {
+    Allow,
+    Ask,
+    Deny,
+}
+
+/// Decode through [Event::decode]. The producer must validate constructed values
+/// before persistence. Evidence is an opaque reference into a separate store.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Event {
+    pub version: u16,
+    pub source: String,
+    pub id: String,
+    pub evidence: String,
+    pub occurred: Time,
+    pub collected: Time,
+    pub quality: Quality,
+    pub kind: Kind,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub scope: Option<Scope>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub process: Option<Process>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub claimed_run: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub verdict: Option<Verdict>,
+}
+
+fn valid_id(s: &str) -> bool {
+    !s.trim().is_empty() && s.len() <= 256 && !s.chars().any(char::is_control)
+}
+
+impl Event {
+    pub fn decode(line: &str) -> Result<Self, Error> {
+        if line.len() > MAX_BYTES {
+            return Err(Error::TooLarge);
+        }
+        let event: Self = serde_json::from_str(line).map_err(|_| Error::Malformed)?;
+        event.validate()?;
+        Ok(event)
+    }
+
+    pub fn validate(&self) -> Result<(), Error> {
+        if self.version != VERSION {
+            return Err(Error::UnsupportedVersion(self.version));
+        }
+        for time in [self.occurred, self.collected] {
+            if time.precision_ns == 0 || time.ns.checked_add(time.precision_ns).is_none() {
+                return Err(Error::InvalidFields);
+            }
+        }
+        if ![&self.source, &self.id, &self.evidence]
+            .iter()
+            .all(|s| valid_id(s))
+            || self.claimed_run.as_ref().is_some_and(|s| !valid_id(s))
+            || self
+                .scope
+                .as_ref()
+                .is_some_and(|s| !valid_id(&s.host) || !valid_id(&s.boot))
+            || self.process.is_some_and(|p| {
+                self.scope.is_none()
+                    || p.pid == 0
+                    || (self.occurred.clock == Clock::Boot && p.start_ns > self.occurred.ns)
+            })
+            || (self.kind == Kind::Decision) != self.verdict.is_some()
+            || (self.kind == Kind::Gap && self.quality == Quality::Observed)
+            || (matches!(self.kind, Kind::RunStart | Kind::RunEnd)
+                && (self.scope.is_none()
+                    || self.claimed_run.is_none()
+                    || self.occurred.clock != Clock::Boot))
+        {
+            return Err(Error::InvalidFields);
+        }
+        Ok(())
+    }
+
+    /// Host PID alone is insufficient because the kernel reuses PIDs.
+    pub fn process_key(&self) -> Option<(&str, &str, u32, u64)> {
+        let s = self.scope.as_ref()?;
+        let p = self.process?;
+        Some((&s.host, &s.boot, p.pid, p.start_ns))
+    }
+}
+
+/// Launcher evidence supplied by the host through a trusted channel.
+#[derive(Debug, Clone)]
+pub struct Run {
+    pub id: String,
+    pub scope: Scope,
+    pub start_ns: u64,
+    pub end_ns: Option<u64>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Attribution<'a> {
+    Unknown,
+    Candidate(&'a str),
+    Confirmed(&'a str),
+}
+
+/// Match a trusted host observation against launcher lifetimes. Never supply
+/// scope values copied from untrusted app input. Collection time is independent.
+pub fn attribute<'a>(event: &Event, runs: &'a [Run]) -> Attribution<'a> {
+    use Attribution::*;
+    if event.validate().is_err()
+        || event.occurred.clock != Clock::Boot
+        || event.quality == Quality::Unknown
+        || !matches!(
+            event.kind,
+            Kind::ProcessStart | Kind::FileAccess | Kind::ConnectAttempt | Kind::Transfer
+        )
+    {
+        return Unknown;
+    }
+    let Some(scope) = event.scope.as_ref() else {
+        return Unknown;
+    };
+    let start = event.occurred.ns;
+    let end = start + event.occurred.precision_ns;
+    let mut matches = runs.iter().filter(|r| {
+        r.scope == *scope && r.start_ns < end && r.end_ns.is_none_or(|stop| start < stop)
+    });
+    let Some(run) = matches.next() else {
+        return Unknown;
+    };
+    if matches.next().is_some()
+        || !valid_id(&run.id)
+        || run.end_ns.is_some_and(|stop| stop <= run.start_ns)
+        || event.claimed_run.as_ref().is_some_and(|id| *id != run.id)
+        || runs.iter().filter(|r| r.id == run.id).count() != 1
+    {
+        return Unknown;
+    }
+    if event.quality == Quality::Observed
+        && run.start_ns <= start
+        && run.end_ns.is_some_and(|stop| end <= stop)
+    {
+        return Confirmed(&run.id);
+    }
+    Candidate(&run.id)
+}
+
+impl Event {
+    /// Strip untrusted scope assertions before consuming application data.
+    /// The adapter supplies the authoritative source namespace separately.
+    pub fn from_application(line: &str) -> Result<Self, Error> {
+        let mut event = Self::decode(line)?;
+        event.scope = None;
+        event.process = None;
+        event.validate()?;
+        Ok(event)
+    }
+}
+
+impl Run {
+    /// Only call on records from an authenticated launcher. Bound the interval
+    /// conservatively if timestamps are coarse.
+    pub fn from_launcher(start: &Event, end: Option<&Event>) -> Result<Self, Error> {
+        start.validate()?;
+        if start.kind != Kind::RunStart || start.quality != Quality::Observed {
+            return Err(Error::InvalidFields);
+        }
+        let start_ns = start.occurred.ns + start.occurred.precision_ns - 1;
+        let end_ns = if let Some(stop) = end {
+            stop.validate()?;
+            if stop.kind != Kind::RunEnd
+                || stop.quality != Quality::Observed
+                || stop.source != start.source
+                || stop.id == start.id
+                || stop.scope != start.scope
+                || stop.claimed_run != start.claimed_run
+                || stop.occurred.ns <= start_ns
+            {
+                return Err(Error::InvalidFields);
+            }
+            Some(stop.occurred.ns)
+        } else {
+            None
+        };
+        Ok(Self {
+            id: start.claimed_run.clone().ok_or(Error::InvalidFields)?,
+            scope: start.scope.clone().ok_or(Error::InvalidFields)?,
+            start_ns,
+            end_ns,
+        })
+    }
+}
+
+impl std::fmt::Display for Error {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Malformed => f.write_str("malformed event"),
+            Self::TooLarge => f.write_str("event exceeds size limit"),
+            Self::UnsupportedVersion(v) => write!(f, "unsupported event version {v}"),
+            Self::InvalidFields => f.write_str("invalid event fields"),
+        }
+    }
+}
+impl std::error::Error for Error {}

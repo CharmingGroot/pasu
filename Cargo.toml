@@ -1,6 +1,7 @@
 [workspace]
 resolver = "2"
 members = [
+    "crates/pasu-events",
     "crates/pasu-core",
     "crates/pasu-rules",
     "crates/pasu-ui",
@@ -30,6 +31,8 @@ default-members = [
 ]
 
 [workspace.package]
+# Every package shares this version. Raise the pasu entries below with it.
+version = "0.3.0"
 edition = "2021"
 # MSRV. 올릴 때는 CHANGELOG 에 적고 CI 의 msrv 잡도 함께 올린다.
 # 사용자 툴체인이 이보다 낮으면 알 수 없는 컴파일 에러 대신 명확한 안내가 나온다.
@@ -45,8 +48,20 @@ license = "Apache-2.0"
 repository = "https://github.com/CharmingGroot/pasu"
 
 [workspace.dependencies]
+pasu-audit = { version = "0.3.0", path = "crates/pasu-audit" }
+pasu-core = { version = "0.3.0", path = "crates/pasu-core" }
+pasu-ebpf = { version = "0.3.0", path = "crates/pasu-ebpf" }
+pasu-ebpf-common = { version = "0.3.0", path = "crates/pasu-ebpf-common" }
+pasu-egress = { version = "0.3.0", path = "crates/pasu-egress" }
+pasu-inspect-pii-kr = { version = "0.3.0", path = "crates/pasu-inspect-pii-kr" }
+pasu-inspect-presidio = { version = "0.3.0", path = "crates/pasu-inspect-presidio" }
+pasu-pii-kr = { version = "0.3.0", path = "crates/pasu-pii-kr" }
+pasu-rules = { version = "0.3.0", path = "crates/pasu-rules" }
+pasu-ui = { version = "0.3.0", path = "crates/pasu-ui" }
+
+yaml_serde = "0.10.7"
 serde = { version = "1", features = ["derive"] }
-serde_json = { version = "1", default-features = false, features = ["std"] }
+serde_json = { version = "1.0.157", default-features = false, features = ["std"] }
 # eBPF stack (aya). Pinned to git until aya's next crates.io release.
 aya = { git = "https://github.com/aya-rs/aya", rev = "773ca715", default-features = false }
 aya-build = { git = "https://github.com/aya-rs/aya", rev = "773ca715", default-features = false }

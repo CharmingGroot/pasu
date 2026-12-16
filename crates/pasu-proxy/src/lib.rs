@@ -10,7 +10,8 @@
 //! covers every SDK — no per-SDK hook. Intent only; a tool's actual egress is
 //! enforced by the kernel layer (`pasu-egress`).
 //!
-//! Scope today: OpenAI (+ compatible), Anthropic, and Gemini — non-streaming
+//! Scope today: OpenAI Chat Completions and Responses (+ compatible), Anthropic,
+//! and Gemini — non-streaming
 //! bodies and streaming (SSE) bodies alike. The proxy buffers the full response,
 //! so SSE tool calls are reassembled from their deltas and guarded the same way
 //! (no incremental relay).
@@ -21,13 +22,22 @@
 #![forbid(unsafe_code)]
 // 공개 API 문서 누락을 조용히 통과시키지 않는다(crates.io 배포 대상).
 #![warn(missing_docs)]
+#[cfg(feature = "ext-proc")]
+pub mod ext_proc;
 pub mod inspect;
+pub mod judge;
+pub mod litellm;
 pub mod parse;
 pub mod prompt;
 pub mod proxy;
 pub mod stream;
 
 pub use inspect::{inspect, Inspection};
-pub use parse::{extract, Provider, ToolCall};
+pub use judge::{Judge, ProxyOptions};
+pub use parse::{extract, Provider, Route, ToolCall};
 pub use proxy::{router, ProxyState};
 pub use stream::extract_stream;
+
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+struct ReadmeExamples;

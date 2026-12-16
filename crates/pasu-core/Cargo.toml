@@ -1,6 +1,10 @@
 [package]
 name = "pasu-core"
-version = "0.2.0"
+version.workspace = true
+description = "Guard contracts for AI agents: rule engine, approval, audit and content inspection traits"
+keywords = ["security", "agent", "guardrail", "policy", "audit"]
+readme = "README.md"
+include = ["/src/**/*.rs", "/tests/**/*.rs", "/README.md", "/LICENSE"]
 edition.workspace = true
 license.workspace = true
 repository.workspace = true

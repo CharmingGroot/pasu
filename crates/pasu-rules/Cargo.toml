@@ -1,15 +1,23 @@
 [package]
 name = "pasu-rules"
-version = "0.2.0"
+version.workspace = true
+description = "YAML rule engine for pasu: first match wins, unmatched events are denied"
+keywords = ["security", "policy", "agent", "guardrail", "yaml"]
+readme = "README.md"
+include = [
+    "/src/**/*.rs",
+    "/README.md",
+    "/LICENSE",
+]
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
 rust-version.workspace = true
 
 [dependencies]
-pasu-core = { version = "0.2.0", path = "../pasu-core" }
+pasu-core.workspace = true
 serde = { workspace = true }
-serde_yaml = "0.9"
+yaml_serde.workspace = true
 
 [dev-dependencies]
 criterion = { version = "0.5", default-features = false, features = ["cargo_bench_support"] }

@@ -1,0 +1,81 @@
+# Running pasu
+
+## Pick the boundary
+
+Run the proxy to inspect supported model responses and optionally check prompt
+text. An agent that talks to the provider directly is outside this path. Run the
+kernel guard separately to restrict the addresses reachable from a dedicated
+Linux cgroup. A connection to an allowed address can still carry sensitive data.
+
+For a private deployment, set the model upstream and any optional telemetry
+destinations to your own services. Check DNS and egress policy for each process.
+The proxy forwards actual requests to the configured upstream.
+
+## Proxy container
+
+Build from the repository root. The example uses the default upstream in the
+[proxy image](../deploy/proxy/Dockerfile). Review the policy and destination
+before sending a request.
+
+```sh
+docker build -f deploy/proxy/Dockerfile -t pasu-proxy .
+docker run --rm -p 127.0.0.1:8788:8788 \
+  -v "$PWD/deploy/rules.yaml:/etc/pasu/rules.yaml:ro" pasu-proxy
+```
+
+In the client shell, set `OPENAI_BASE_URL=http://127.0.0.1:8788/v1` for clients
+that support that variable. For other clients, configure the provider URL
+directly. See the [sidecar example](../deploy/proxy/k8s-sidecar.yaml) for a
+shared pod.
+
+## Guard and administration
+
+The [deployment guide](deployment.md) covers cgroup selection. Run the agent
+with an appropriate unprivileged identity. The guard's privileges and the
+agent's privileges are separate concerns. Avoid launching untrusted workloads
+as root. For a direct loader configuration, use a dedicated existing cgroup.
+
+```sh
+sudo pasu-egress --cgroup-path /sys/fs/cgroup/my-agent --allow-domain api.openai.com
+```
+
+For a disposable Linux test environment, see [the container demo](../deploy/demo.sh).
+
+```sh
+docker build -f deploy/Dockerfile -t pasu-egress:latest .
+./deploy/demo.sh
+```
+
+Enable the optional control socket with `--admin-socket /run/pasu.sock` only
+where access is restricted to trusted operators. The socket changes live
+policy. Keep it out of the workload's reach. These examples use a documentation
+address and require `socat`.
+
+```sh
+echo status | socat - UNIX-CONNECT:/run/pasu.sock
+echo 'allow 192.0.2.9' | socat - UNIX-CONNECT:/run/pasu.sock
+echo 'deny 192.0.2.9' | socat - UNIX-CONNECT:/run/pasu.sock
+```
+
+The console prints a URL carrying an access token at startup. Open it once to
+sign in. Requests without the token are refused. Keep the startup output away
+from the guarded agent, which could otherwise approve its own requests.
+
+The console provides approvals at `/` and recent decisions at `/audit`.
+The optional `/egress` page requires a host that mounts an
+[`EgressUi`](../crates/pasu-ui/src/dashboard.rs) with an admin client.
+A policy file shown on that page is a read-only view. Check the live filter
+and active IPs separately. The [local demo](../crates/pasu-ui/examples/ui_demo.rs)
+uses a mock socket.
+
+## Audit and extension points
+
+The host selects an `AuditSink` for JSONL, in-memory records or optional
+OTLP span export. A quiet feed cannot prove that no actions took place.
+A request held for approval takes two rows: `ask` when it is held, then `allow`
+or `deny` with the answer. An `ask` without an answer was cancelled or
+interrupted. Exclude `ask` when counting final decisions.
+
+See [adapting pasu](adapting.md) for inspector and policy contracts and
+[the custom format test](../crates/pasu-proxy/tests/custom_wire_format.rs)
+for a working provider example.

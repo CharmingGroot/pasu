@@ -20,6 +20,10 @@ use std::path::{Path, PathBuf};
 use pasu_core::{Event, EventKind, RuleEngine, Verdict};
 use serde::Deserialize;
 
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+struct ReadmeExamples;
+
 /// What to do when a rule matches (or as the ruleset default).
 #[derive(Debug, Clone, Copy, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -59,6 +63,8 @@ pub struct Rule {
     #[serde(default)]
     pub reason: Option<String>,
 }
+
+const UNSUPPORTED_KIND_REASON: &str = "event kind is not supported by this rule engine";
 
 fn default_action() -> Action {
     Action::Deny
@@ -123,8 +129,8 @@ const SUFFIX_SKIP_REASON: &str = "suffix host patterns cannot be enumerated in t
 
 impl Ruleset {
     /// Load a ruleset from YAML (the same document `RulesetEngine::from_yaml` reads).
-    pub fn from_yaml(yaml: &str) -> Result<Self, serde_yaml::Error> {
-        serde_yaml::from_str(yaml)
+    pub fn from_yaml(yaml: &str) -> Result<Self, yaml_serde::Error> {
+        yaml_serde::from_str(yaml)
     }
 
     /// Lower this ruleset to the kernel egress allowlist.
@@ -247,6 +253,7 @@ impl Match {
                 Some(h) => host == h,
                 None => false,
             },
+            _ => false,
         }
     }
 }
@@ -277,13 +284,21 @@ impl RulesetEngine {
     }
 
     /// Load a ruleset from YAML.
-    pub fn from_yaml(yaml: &str) -> Result<Self, serde_yaml::Error> {
-        Ok(Self::new(serde_yaml::from_str(yaml)?))
+    pub fn from_yaml(yaml: &str) -> Result<Self, yaml_serde::Error> {
+        Ok(Self::new(yaml_serde::from_str(yaml)?))
     }
 }
 
 impl RuleEngine for RulesetEngine {
     fn evaluate(&self, event: &Event) -> Verdict {
+        // No rule can name a kind this engine does not know, so `default: allow`
+        // would let it through unreviewed.
+        if !matches!(
+            event.kind,
+            EventKind::ToolCall { .. } | EventKind::Egress { .. }
+        ) {
+            return Verdict::Deny(UNSUPPORTED_KIND_REASON.into());
+        }
         for rule in &self.ruleset.rules {
             if rule.matcher.matches(event) {
                 return rule.action.to_verdict(rule.reason.as_deref(), &rule.name);
@@ -384,6 +399,23 @@ rules:
     action: ask
 default: deny
 "#;
+
+    #[test]
+    fn yaml_policy_preserves_quoted_tools_and_rejects_ambiguous_defaults() {
+        let policy = "rules:\n  - name: exact\n    match: { tool: 'true' }\n    action: allow\n";
+        let engine = RulesetEngine::from_yaml(policy).unwrap();
+        assert_eq!(engine.evaluate(&tool("true")), Verdict::Allow);
+        assert!(matches!(engine.evaluate(&tool("other")), Verdict::Deny(_)));
+
+        for invalid in [
+            "rules: []\ndefault: deny\ndefault: allow",
+            "rules: []\ndefault: deny\n---\nrules: []\ndefault: allow",
+            "rules: [",
+        ] {
+            assert!(Ruleset::from_yaml(invalid).is_err());
+            assert!(RulesetEngine::from_yaml(invalid).is_err());
+        }
+    }
 
     fn engine() -> RulesetEngine {
         RulesetEngine::from_yaml(YAML).expect("valid yaml")

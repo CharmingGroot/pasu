@@ -6,8 +6,178 @@ All notable changes to pasu are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-16
+
+### Security
+
+- **The approval UI answers only to whoever started it.** Any process that could
+  reach its port could approve a pending `Ask` with one form post, and ids are
+  sequential. The guarded agent can reach it: the kernel layer always passes
+  loopback, so an allowed shell tool was enough to approve the agent's own
+  calls, and on the dashboard to add an address to the kernel allowlist. Any web
+  page the operator had open could do the same cross-site. Every UI request now
+  needs a token generated at startup; the printed URL carries it once, after
+  which it lives in a `SameSite=Strict`, `HttpOnly` cookie, and a state change
+  whose `Origin` names another host is refused. `pasu_ui::router`, `serve` and
+  `serve_all` take an `Access`; there is no unauthenticated form.
+
+- **Tool calls in the OpenAI Responses API were not guarded at all.** The
+  parser read Chat Completions only, and every field of that shape defaulted, so
+  a Responses body parsed as "a completion with no tool calls". An agent on the
+  Responses API — the default for OpenAI's own agent tooling — ran a
+  `function_call`, `local_shell_call` or `custom_tool_call` under a `default:
+  deny` policy. `output[]` items are now read, streamed and not; any `*_call`
+  item the provider does not execute itself is a tool call, including types
+  newer than this code. The same gap covered the deprecated `function_call`
+  field of Chat Completions and Gemini's `streamGenerateContent` answered as a
+  JSON array; both are read now.
+- **A stream event the parser did not understand was skipped, and a tool call
+  with it.** Several `data:` lines in one event — valid SSE — were read as
+  separate JSON documents and dropped. Events are now framed as the SSE spec
+  frames them, and data that is not JSON, or argument fragments that belong to
+  no named call, make the stream unreadable instead of silently shorter.
+- **OpenAI tool arguments reach the guard decoded.** They arrive as a JSON
+  string the model wrote, escapes included; `\u002fetc` is `/etc` to the agent
+  but not to a rule reading the raw string. Arguments that parse are
+  re-serialized before the guard sees them, as Anthropic and Gemini arguments
+  already were.
+
+- **The proxy forwards only endpoints it can guard, and refuses what it cannot
+  read.** Every path went upstream, and a completion response that did not parse
+  was relayed unchecked — so a body in a shape the parser did not know carried
+  its tool calls straight to the agent, and `/v1/files` or `/v1/embeddings`
+  carried a prompt past every inspector. `WireFormat::route` now names each
+  endpoint: a completion's response must parse or it is refused; token counting
+  is screened but not parsed; model listing passes; anything else is refused
+  before it leaves, unless the operator names it with `--passthrough-path`,
+  which is announced at every start. With an inspector on, a prompt that cannot
+  be read is refused rather than sent unread, and Responses API prompts
+  (`input`, `instructions`, tool output) are read. Provider errors are relayed
+  with their status and headers instead of being judged. The default `route`
+  treats every path as a completion, so an out-of-tree format gets the strict
+  reading.
+- **The upstream is asked for an uncompressed body.** Client headers went
+  upstream as sent, `Accept-Encoding: gzip` included, and a compressed response
+  is bytes the parser cannot read. The proxy now sends `Accept-Encoding:
+  identity`, drops hop-by-hop headers (including those a `Connection` header
+  lists), and refuses a completion the provider compressed anyway: what was
+  checked must be what the agent decodes.
+- **Both directions are bounded.** axum's 2 MiB request default refused vision
+  payloads and long contexts, and the response was buffered without limit — the
+  read timeout is idle-only, so a stream that kept sending was buffered forever.
+  `--max-request-bytes` (32 MiB) and `--max-response-bytes` (64 MiB) set both; a
+  response over the cap is refused, not truncated.
+- Update the TLS, URL, JSON and async dependencies in the workspace lockfile.
+  Replace the archived YAML parser dependency with `yaml_serde` in the policy
+  engine, dashboard and inspectors. Callers naming the error returned by
+  `Ruleset::from_yaml` or `RulesetEngine::from_yaml` must use
+  `yaml_serde::Error` in place of `serde_yaml::Error`.
+  ([#134](https://github.com/CharmingGroot/pasu/issues/134))
+
+### Breaking
+
+- `pasu_core::EventKind` is `#[non_exhaustive]`. A `match` in another crate needs
+  a wildcard arm, and a rule engine must deny there. `pasu-rules` denies a kind it
+  does not support even when the policy default is `allow`.
+  ([#139](https://github.com/CharmingGroot/pasu/issues/139))
+- `pasu-ui` and `pasu-proxy` expose axum 0.8 routers. A host that merges them
+  needs axum 0.8, where path parameters are written `{name}` instead of `:name`.
+  ([#126](https://github.com/CharmingGroot/pasu/issues/126))
+- `pasu_ui::router`, `serve` and `serve_all` take an `Access`. The judging fields
+  of `pasu_proxy::ProxyState` moved into `Judge`, and an endpoint the provider
+  format does not name is refused unless `--passthrough-path` lists it.
+  ([#142](https://github.com/CharmingGroot/pasu/issues/142))
+
+### Changed
+
+- The console separates approvals, audit and egress, works with the keyboard and
+  on narrow screens, and stops refreshing while a request is under review.
+  ([#124](https://github.com/CharmingGroot/pasu/issues/124))
+
 ### Added
 
+- **[`pasu-events`](crates/pasu-events/README.md)**, a versioned contract for
+  security observations and for tying host activity to one sandbox run. It does
+  not depend on the guard.
+  ([#117](https://github.com/CharmingGroot/pasu/issues/117))
+- **Nine packages for crates.io**, sharing one version: `pasu-core`,
+  `pasu-events`, `pasu-pii-kr`, `pasu-rules`, `pasu-audit`, `pasu-ui`,
+  `pasu-inspect-pii-kr`, `pasu-inspect-presidio` and `pasu-proxy`. The Linux
+  packages stay on the container images.
+  ([#126](https://github.com/CharmingGroot/pasu/issues/126))
+- **The answer to an approval request is audited.** `Guard` recorded `ask` and
+  never what the human decided. It now writes a second record, `allow` or `deny`,
+  before returning the verdict. The four fields are unchanged, so an `Ask` takes
+  two rows: exclude `ask` when counting final verdicts.
+  ([#140](https://github.com/CharmingGroot/pasu/issues/140))
+- **`integrations/skills/pasu-setup`** — an agent skill that switches pasu on:
+  finds where the agent's traffic goes, picks the front-end, drafts the policy,
+  and proves pasu is in the path with a probe that fails when it is not. It
+  configures the guard and decides nothing.
+- **The ext_proc server accepts `STREAMED` and `FULL_DUPLEX_STREAMED` bodies.**
+  It refused them (500), and agentgateway defaults to full duplex while Envoy
+  Gateway offers `Streamed`. pasu still sees the whole body before any of it
+  goes on: under `STREAMED` each piece is answered by clearing it and the last
+  one carries the whole body; under `FULL_DUPLEX_STREAMED` nothing is answered
+  — the response headers included — until the body is whole, then it goes back
+  in pieces of at most 64 KiB. `max_request_bytes` / `max_response_bytes`
+  bound what is held. A body pasu does not judge streams through untouched.
+  `NONE` and `BUFFERED_PARTIAL` are still refused for a route pasu judges, as
+  is a held body that ends in trailers. Measured with Envoy 1.38: a streamed
+  `shell` tool call is a clean 403 under full duplex and, under `STREAMED`,
+  200 headers followed by a reset — the headers have left before the body is
+  judged — with no tool-call byte reaching the client either way; a Korean RRN
+  split across request pieces reached the provider in neither mode, and
+  `--redact` delivered it redacted.
+- **pasu plugs into Envoy and LiteLLM.** One judge — the same policy, audit
+  stream and HITL — now answers three front-ends, chosen with `--frontend`:
+  - `reverse` (the default, unchanged): agents point `base_url` at pasu.
+  - `ext-proc`: an Envoy External Processing server, for Envoy, Envoy Gateway,
+    agentgateway and anything else speaking `envoy.service.ext_proc.v3`.
+    Refusals are `ImmediateResponse`s sent before the client sees a byte, which
+    needs `BUFFERED` bodies: pasu reads the body modes Envoy reports and refuses
+    (500) a completion it would never be shown, because with
+    `response_body_mode: NONE` every tool call would pass unseen — verified
+    against Envoy 1.37, where that setting let a denied call through until the
+    check existed. A redacted prompt carries its new `content-length`; the
+    upstream is asked for `identity` encoding.
+  - `litellm`: LiteLLM's Generic Guardrail API. Prompts are screened and
+    redacted (written back by position), proposed tool calls judged; history
+    tool calls on a request are not. LiteLLM streams chunks while it consults a
+    guardrail, so a streamed denied call reached the client before the block —
+    measured with LiteLLM 1.91. `integrations/litellm/pasu_guardrail.py` holds
+    a streamed completion until pasu has judged it; the same measurement then
+    showed no chunk leaving. An optional shared key comes from
+    `PASU_GUARDRAIL_API_KEY`.
+  Examples and a coverage table are in `integrations/`. The `ext-proc` feature
+  (on by default) pins `envoy-types` 0.7.3 and `tonic` 0.14.5, the last releases
+  within the 1.86 MSRV.
+- **agentgateway example.** `integrations/agentgateway/config.yaml`, verified
+  against agentgateway 1.5.0: with `buffered` bodies a denied tool call —
+  streamed or not — is a 403 before any byte reaches the client, and the same
+  holds in its default `fullDuplexStreamed` mode now that pasu holds streamed
+  bodies whole. A stopped pasu is a 500 under the default
+  `failureMode: failClosed`; `failOpen` let a denied tool call through.
+- **Envoy Gateway manifests, measured.** `integrations/envoy-gateway/` attaches
+  pasu with an `EnvoyExtensionPolicy` (both bodies `Buffered`) and a
+  `ClientTrafficPolicy` buffer limit — the 32 KiB default refused a 100 KiB
+  prompt (413) and a 256 KiB completion (500). Verified on Envoy Gateway v1.9.2:
+  a denied tool call, streamed or not, is refused before the client sees a
+  byte; `/v1/embeddings` and an RRN prompt before the provider sees them; an
+  unreachable pasu is a 500. Leaving out `processingMode` sends pasu nothing and lets everything
+  through; the README says so.
+- **An Envoy ext_proc E2E in CI** (`tests/e2e/envoy/run.sh`, job
+  `Envoy ext_proc E2E`, Envoy pinned to 1.37.6). The Envoy behaviour above was
+  checked by hand; it is now asserted on every run against a real Envoy and the
+  production ruleset — passthrough, text and streamed text intact, shell tool
+  calls (streamed or not) refused with no chunk delivered, unknown endpoints and
+  Korean RRNs refused before the provider, redaction with a matching
+  `content-length`, `identity` upstream, `response_body_mode: NONE` refused
+  (500, `pasu_misconfigured`), and a stopped pasu answered with a 500.
+  `STREAMED` and `FULL_DUPLEX_STREAMED` are run as well, against a provider that
+  streams in paced events and a client that sends its prompt in pieces — the
+  only way piece-by-piece holding is exercised. The mock records a request cut
+  off mid-body, so "never reached the provider" counts bytes that did.
 - **The proxy inspects requests, not only responses.** It forwarded every
   request untouched, so a prompt carrying whatever an agent had just read out of
   a file or a database row reached the provider unexamined. The kernel layer
@@ -45,6 +215,16 @@ All notable changes to pasu are documented here. The format follows
 
 ### Fixed
 
+- **An ext_proc misconfiguration is no longer reported as a policy block.**
+  The 500 for a data plane that would never show pasu a body carried
+  `pasu_policy_block`, so an alert on blocks fired on a configuration error
+  and a dashboard of blocks hid one. It is `pasu_misconfigured` now, and it
+  names every wrong body mode in the Envoy, Envoy Gateway and agentgateway
+  spellings.
+- **A redacted request no longer overwrites text in other messages.** Findings
+  from every message were pooled and each message was redacted with all of
+  them, so a span found in one message replaced the bytes at the same offset in
+  every other. Each text is now redacted with its own findings.
 - **No binary could print its own help.** `--help` answered `error: unexpected
   argument found`. clap's `help` and `usage` are default features and the
   workspace turns defaults off, naming only `std`, so `--help` was not a flag at
@@ -55,11 +235,13 @@ All notable changes to pasu are documented here. The format follows
   ([#97](https://github.com/CharmingGroot/pasu/issues/97))
 
 ### Known gaps
+
 - **Detection is regex and checksums.** No NER model runs — a path executing per
   message cannot afford one — so PII without a pattern, such as a person's name,
   is not caught.
-- Content inspection sees only request shapes the proxy parses. A body that does
-  not parse is forwarded untouched.
+- Content inspection sees only request shapes the proxy parses. With an
+  inspector on, a body that does not parse is refused; a path named with
+  `--passthrough-path` is forwarded uninspected by the operator's choice.
 
 ## [0.2.0] - 2026-08-26
 

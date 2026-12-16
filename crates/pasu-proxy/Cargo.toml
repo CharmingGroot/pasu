@@ -1,8 +1,20 @@
 [package]
 name = "pasu-proxy"
-version = "0.2.0"
+version.workspace = true
+description = "LLM API guard: checks proposed tool calls as a reverse proxy, Envoy ext_proc server or LiteLLM guardrail"
+keywords = ["llm", "proxy", "guardrail", "security", "agent"]
+categories = ["command-line-utilities"]
+readme = "README.md"
+include = [
+    "/src/**/*.rs",
+    "/tests/**/*.rs",
+    "/tests/production-rules.yaml",
+    "/README.md",
+    "/LICENSE",
+]
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
 rust-version.workspace = true
 
 # The library (parse / inspect / proxy) stays decoupled behind pasu-core +
@@ -15,30 +27,36 @@ name = "pasu-proxy"
 path = "src/main.rs"
 
 [dependencies]
-pasu-core = { version = "0.2.0", path = "../pasu-core" }
+pasu-core.workspace = true
 # Optional, and off by default. The proxy's job is to run inspectors, not to know
 # which ones exist — a deployment that wants neither should not compile either,
 # and one that wants a scanner this repository has never heard of should not have
 # to remove these first.
-pasu-inspect-pii-kr = { version = "0.2.0", path = "../pasu-inspect-pii-kr", optional = true }
-pasu-inspect-presidio = { version = "0.2.0", path = "../pasu-inspect-presidio", optional = true }
-axum = "0.7"
+pasu-inspect-pii-kr = { workspace = true, optional = true }
+pasu-inspect-presidio = { workspace = true, optional = true }
+# Envoy ext_proc front-end. Pinned: envoy-types 0.7.4 and tonic 0.14.6 raised
+# their MSRV past ours (1.86).
+envoy-types = { version = "=0.7.3", optional = true }
+tonic = { version = "=0.14.5", default-features = false, features = ["transport", "codegen", "router"], optional = true }
+tokio-stream = { version = "0.1", default-features = false, optional = true }
+axum = "0.8"
 reqwest = { version = "0.13", default-features = false, features = ["rustls"] }
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "net"] }
 serde = { workspace = true }
 serde_json = { workspace = true }
 
 # Binary-only (composition root): the rule engine + HITL UI + CLI + error context.
-pasu-rules = { version = "0.2.0", path = "../pasu-rules" }
-pasu-ui = { version = "0.2.0", path = "../pasu-ui" }
+pasu-rules.workspace = true
+pasu-ui.workspace = true
 clap = { workspace = true, features = ["derive"] }
 anyhow = { workspace = true, default-features = true }
 
 [dev-dependencies]
 # The e2e tests exercise a real inspector through the proxy, so they need one —
 # but only the tests do, which is why it is here rather than a hard dependency.
-pasu-inspect-pii-kr = { version = "0.2.0", path = "../pasu-inspect-pii-kr" }
+pasu-inspect-pii-kr.workspace = true
 tower = { version = "0.5", features = ["util"] }
+tokio-stream = { version = "0.1", default-features = false, features = ["net"] }
 criterion = { version = "0.5", default-features = false, features = ["cargo_bench_support"] }
 
 [[bench]]
@@ -46,9 +64,12 @@ name = "parse"
 harness = false
 
 [features]
-default = ["pii-kr", "presidio"]
+default = ["pii-kr", "presidio", "ext-proc"]
 # The scanners this repository ships. Both are on by default so the binary is
 # useful out of the box; a library user or a slimmer build turns them off with
 # default-features = false.
 pii-kr = ["dep:pasu-inspect-pii-kr"]
 presidio = ["dep:pasu-inspect-presidio"]
+# Serve Envoy's External Processing protocol (Envoy, Envoy Gateway,
+# agentgateway, GKE service extensions).
+ext-proc = ["dep:envoy-types", "dep:tonic", "dep:tokio-stream"]

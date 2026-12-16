@@ -10,6 +10,7 @@
 use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex};
 
+use pasu_core::{Approver, AuditRecord, AuditSink, Event, EventKind, Verdict};
 use pasu_ui::dashboard::{EgressAdmin, EgressUi};
 use pasu_ui::{AuditFeed, UiApprover};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
@@ -60,13 +61,41 @@ async fn main() -> std::io::Result<()> {
 
     let approver = UiApprover::new();
     let feed = AuditFeed::new(64);
+    for (name, verdict) in [
+        ("read_repository", Verdict::Allow),
+        (
+            "upload_artifact",
+            Verdict::Deny("Outside the project scope".into()),
+        ),
+        (
+            "publish_release",
+            Verdict::Ask("A reviewer must approve releases".into()),
+        ),
+    ] {
+        let event = Event {
+            kind: EventKind::ToolCall {
+                name: name.into(),
+                input: "{}".into(),
+            },
+        };
+        feed.record(&AuditRecord::new("proxy-tool", &event, &verdict));
+    }
+    for reason in [
+        "Publish the release candidate to the staging registry",
+        "Share a project summary with the external reviewer",
+    ] {
+        let reviewer = approver.clone();
+        tokio::spawn(async move { reviewer.approve(reason).await });
+    }
     let egress = EgressUi::new(EgressAdmin::new(&sock), Some(policy));
     let addr = "127.0.0.1:8787".parse().unwrap();
+    let access = pasu_ui::Access::generate().map_err(std::io::Error::other)?;
     println!(
-        "pasu UI demo: http://{addr}/egress  (mock socket {})",
+        "pasu UI demo: {}  (mock socket {})",
+        access.login_url(addr),
         sock.display()
     );
-    pasu_ui::serve_all(addr, approver.state(), feed, Some(egress)).await
+    pasu_ui::serve_all(addr, approver.state(), feed, Some(egress), access).await
 }
 
 fn handle(line: &str, allow: &Allow) -> String {

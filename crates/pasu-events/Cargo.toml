@@ -1,0 +1,16 @@
+[package]
+name = "pasu-events"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+description = "Versioned observations and bounded execution attribution for pasu"
+readme = "README.md"
+keywords = ["security", "audit", "observability", "sandbox"]
+categories = ["data-structures", "encoding"]
+include = ["src/**/*.rs", "tests/**/*.rs", "examples/**/*.rs", "README.md", "LICENSE"]
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true

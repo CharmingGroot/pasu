@@ -1,8 +1,11 @@
 //! pasu-core — shared types and the layer / rule-engine interfaces (traits).
 //!
 //! Implementations (Falco, eBPF, socket) all live behind these traits. This
-//! crate depends on nothing (pure); other crates depend only on core (acyclic).
-//! Design: docs/repo-structure.md
+//! crate depends on no other pasu crate; its only dependency is serde.
+//!
+//! [`Guard`] is the entry point: it evaluates an [`Event`] with a [`RuleEngine`],
+//! records the decision to an [`AuditSink`] and resolves [`Verdict::Ask`] through
+//! an [`Approver`].
 
 // 프로덕션 빌드에는 unsafe 가 필요 없다. 선언해 두면 향후 유입을 컴파일 타임에 막는다.
 // 테스트에서만 예외인 이유: Approver 퓨처를 런타임 없이 폴링하려고 수동 Waker 를
@@ -12,6 +15,10 @@
 // 공개 API 문서 누락을 조용히 통과시키지 않는다(crates.io 배포 대상).
 #![warn(missing_docs)]
 use serde::Serialize;
+
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+struct ReadmeExamples;
 
 /// A policy decision.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -34,7 +41,36 @@ pub struct Event {
 }
 
 /// The kind of action, with the fields each layer needs to judge it.
+///
+/// New kinds may be added in a compatible release, so a `match` outside this
+/// crate needs a wildcard arm. A rule engine must deny there: the action is one
+/// its policy has never considered.
+///
+/// ```
+/// use pasu_core::{EventKind, Verdict};
+///
+/// fn judge(kind: &EventKind) -> Verdict {
+///     match kind {
+///         EventKind::ToolCall { .. } | EventKind::Egress { .. } => Verdict::Allow,
+///         _ => Verdict::Deny("unsupported event kind".into()),
+///     }
+/// }
+/// ```
+///
+/// Omitting the wildcard does not compile:
+///
+/// ```compile_fail,E0004
+/// use pasu_core::EventKind;
+///
+/// fn label(kind: &EventKind) -> &'static str {
+///     match kind {
+///         EventKind::ToolCall { .. } => "tool",
+///         EventKind::Egress { .. } => "egress",
+///     }
+/// }
+/// ```
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub enum EventKind {
     /// LLM-API proxy (parsed tool_call) — a tool call.
     ToolCall {
@@ -55,7 +91,8 @@ pub enum EventKind {
 /// Rule engine interface. The initial implementation borrows Falco rules
 /// (pasu-rules). Swappable later for OPA / a custom DSL — callers see only this trait.
 pub trait RuleEngine {
-    /// Judge one event against the ruleset.
+    /// Judge one event against the ruleset. Return [`Verdict::Deny`] for an
+    /// [`EventKind`] the engine does not handle, whatever its default action is.
     fn evaluate(&self, event: &Event) -> Verdict;
 }
 
@@ -160,7 +197,8 @@ pub struct AuditRecord {
     pub subject: String,
     /// The outcome.
     pub verdict: VerdictKind,
-    /// Reason for deny/ask (None for allow).
+    /// Reason for deny/ask, or for an allow that a human approved. None for an
+    /// allow the rule engine returned.
     pub reason: Option<String>,
 }
 
@@ -253,23 +291,34 @@ impl<E: RuleEngine, A: Approver> Guard<E, A> {
     /// Decide an event: evaluate the policy, record it, and resolve `Ask`
     /// through the approver (approved → `Allow`, else fail-closed `Deny`).
     /// The returned verdict is final — callers only see `Allow` / `Deny`.
+    ///
+    /// An `Ask` produces two records: `ask` before the approver is consulted and
+    /// the answer before this method returns. An `ask` with no answer was
+    /// cancelled, or the process stopped while it was pending.
     pub async fn decide(&self, event: &Event) -> Verdict {
         if !self.enabled {
             return Verdict::Allow;
         }
         let verdict = self.engine.evaluate(event);
-        if let Some(sink) = &self.sink {
-            sink.record(&AuditRecord::new(&self.layer, event, &verdict));
+        self.audit(&AuditRecord::new(&self.layer, event, &verdict));
+        let Verdict::Ask(reason) = verdict else {
+            return verdict;
+        };
+        if !self.approver.approve(&reason).await {
+            let denied = Verdict::Deny(format!("denied by approver (HITL): {reason}"));
+            self.audit(&AuditRecord::new(&self.layer, event, &denied));
+            return denied;
         }
-        match verdict {
-            Verdict::Ask(reason) => {
-                if self.approver.approve(&reason).await {
-                    Verdict::Allow
-                } else {
-                    Verdict::Deny(format!("denied by approver (HITL): {reason}"))
-                }
-            }
-            other => other,
+        self.audit(&AuditRecord {
+            reason: Some(format!("approved by approver (HITL): {reason}")),
+            ..AuditRecord::new(&self.layer, event, &Verdict::Allow)
+        });
+        Verdict::Allow
+    }
+
+    fn audit(&self, record: &AuditRecord) {
+        if let Some(sink) = &self.sink {
+            sink.record(record);
         }
     }
 }
