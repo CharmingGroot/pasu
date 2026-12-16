@@ -6,6 +6,19 @@ is the vendor-neutral entry point; the binding rules live in
 [CONTRIBUTING.md](CONTRIBUTING.md). When those conflict with this file,
 **CLAUDE.md wins**.
 
+## Before changing pasu
+
+1. Read [the workspace SPEC](SPEC/README.md) and the [development rules](CLAUDE.md).
+   Follow the [release plan](SPEC/releases.md) for issue and milestone tracking.
+   Use the current dependency table for implementation. Read [the observation design](SPEC/observation.md) for the accepted
+   contract boundary and proposed downstream packages.
+2. Identify each affected package, including consumers of a changed contract.
+   Read its `crates/<package>/AGENTS.md` when present, even if you started at
+   the workspace root. Use the [crate guide index](SPEC/README.md#crate-guides).
+3. Apply the common rules and each package's additional constraints. Check the
+   relevant tests before editing. Follow the [change procedure](SPEC/README.md#change-the-graph)
+   when changing package boundaries, features or dependencies.
+
 ## What pasu is (one paragraph)
 
 pasu is a Rust security guard for AI agents. Two layers, one policy: an
@@ -40,7 +53,7 @@ the privileged **eBPF E2E** CI job on a real Ubuntu kernel — you generally
 CI is 4 jobs (all must be green): `fmt·clippy·test`, `eBPF build+unit`,
 `eBPF E2E` (privileged), `cargo-deny`.
 
-## Crate map (acyclic — everything depends only on `pasu-core`)
+## Guard crate map
 
 | crate | role |
 |-------|------|
@@ -53,9 +66,9 @@ CI is 4 jobs (all must be green): `fmt·clippy·test`, `eBPF build+unit`,
 | `pasu-daemon` | composition root: policy YAML → kernel guard |
 | `pasu-cli` | the `pasu` command (`pasu run -- <agent>`) |
 
-**Rule:** library crates stay pure behind `pasu-core`. Only app-level binaries
-(`pasu-proxy`, `pasu-daemon`, `pasu-cli`) may wire concrete crates (e.g.
-`pasu-rules`, `pasu-ui`). Never add a dependency between two library crates.
+Keep guard implementations behind `pasu-core` traits. Applications wire the
+concrete implementations. The [SPEC](SPEC/README.md) lists the standalone PII
+scanner, inspector adapters, kernel ABI and binary-only wiring in shared packages.
 
 ## Working rules (essentials — full text in CLAUDE.md)
 

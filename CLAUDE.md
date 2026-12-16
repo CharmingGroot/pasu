@@ -37,8 +37,25 @@ and it is checked by its own pipeline `.github/workflows/pii.yml`.
 
 The proxy filters tool-call intent first; egress that bypasses it (e.g. a tool's own network code) is stopped at the kernel.
 
-Detailed design lives in `docs/` (positioning · architecture · repo-structure · rules · testing; in progress).
-**Read the relevant design doc before starting work.**
+## Required specification and local instructions
+
+Before planning, editing or reviewing, read [SPEC/README.md](SPEC/README.md)
+and the relevant entries in [SPEC/releases.md](SPEC/releases.md). The current
+SPEC governs package boundaries and supported compositions. Treat sections
+marked proposed or pending as design input until their decision is recorded.
+Use [docs/adapting.md](docs/adapting.md) for implementation examples.
+
+For every package in scope, read `crates/<package>/AGENTS.md` when present.
+Consult the [index](SPEC/README.md#crate-guides) for cross-package changes,
+including contract consumers. These files add local invariants and tests.
+They cannot relax the common safety, dependency or release rules. If there is
+a conflict, document it in the relevant decision issue before changing the
+boundary. Continue work that does not depend on that decision.
+
+Keep one local guide per package that needs specific rules. Update its guide,
+the affected SPEC examples and tests together when the contract changes.
+Follow the [tracking rules](SPEC/releases.md#tracking-changes) for issue
+labels, milestones and evidence.
 
 ---
 
@@ -46,7 +63,8 @@ Detailed design lives in `docs/` (positioning · architecture · repo-structure 
 
 ### 1. Architecture — keep separation/abstraction
 
-- **Keep crates separate**: the LLM-API proxy (`pasu-proxy`), egress layers (`pasu-egress` / `pasu-ebpf`), and the rule engine (`pasu-rules`) are independent crates. **No direct dependency between them.** They depend only on `pasu-core` (acyclic dependency graph). App-level binaries (`pasu-proxy`, `pasu-daemon`) may wire a concrete engine (`pasu-rules`); the library crates stay pure behind `pasu-core`.
+- Guard implementations share `pasu-core` traits. Wire concrete engines and sinks in application entry points. Keep the proxy, rule engine and egress library independent of each other's implementations.
+- Follow [SPEC/dependencies.json](SPEC/dependencies.json) for direct package dependencies. Distinguish binary wiring, library imports, build scripts, dev dependencies and optional adapters. Check the [composition tests](SPEC/test_dependencies.py) when changing any of them.
 - **Implementations behind traits**: `RuleEngine` / `Layer` / `Transport`. Concrete implementations (Falco, eBPF, socket) stay behind traits so they are **replaceable**. Callers see only the trait.
 - **Toggle ≠ split**: keep both runtime toggle (config `<layer>.enabled`) and build-time separation (crate/feature).
 - If a feature would break a crate boundary or trait abstraction — **stop and propose a redesign.** Do not couple things ad hoc.
@@ -120,11 +138,16 @@ merge A first. Do **not** `--delete-branch` a branch another PR is based on.
 ## Build / Test
 
 ```bash
-cargo build --workspace
-cargo test --workspace
-cargo clippy --workspace --all-targets -- -D warnings
-cargo fmt --check
+python3 -B SPEC/test_dependencies.py -v
+cargo build
+cargo test
+cargo clippy --all-targets -- -D warnings
+cargo fmt --all --check
 ```
+
+These commands cover the portable default members and package graph. Follow the
+affected crate guides and the [Linux CI jobs](.github/workflows/ci.yml) for
+the kernel build and privileged E2E checks. Report skipped checks explicitly.
 
 ## Think first
 
