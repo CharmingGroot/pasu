@@ -108,6 +108,11 @@ network and neither a guard nor a collector runs.
 | Errors | Name the file and the rule. Never a part of its content |
 
 A replay of record files and journals alone prints no `otlp` section and is
-otherwise what it was. Which fields a real framework fills without extra
-instrumentation is not established here: these rules are checked against
-synthetic exports.
+otherwise what it was.
+
+[One real framework](experiments/genai-spans/README.md) was compared with
+these rules. Two instrumentations of it export the tool execution span and
+the tool name on their own, and neither puts `gen_ai.tool.call.id` on that
+span without a line of extra code in the tool. A span without it is still a
+tool request and cannot be joined to a decision by call. Other frameworks
+are not established.
