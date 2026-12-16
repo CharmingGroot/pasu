@@ -92,6 +92,13 @@ All notable changes to pasu are documented here. The format follows
   journal with an earlier one: it tells a rewrite, a removed or restored tail,
   retention and another store apart. Nothing is sent anywhere.
   ([#158](https://github.com/CharmingGroot/pasu/issues/158))
+- **Approval requests have a key and a structured answer.** `pasu-core` adds
+  `Approver::respond`, `ApprovalRequest`, `ApprovalResponse`, `ResponseKind`
+  and `AuditSink::record_with` with `AuditContext`. Both new methods have
+  defaults, so existing approvers and sinks compile and behave as before.
+  `Guard::require_identified_approver` refuses an approval that names no
+  verified approver. It is off by default in this change.
+  ([#159](https://github.com/CharmingGroot/pasu/issues/159))
 
 ## [0.3.0] - 2026-12-16
 
