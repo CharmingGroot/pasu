@@ -12,6 +12,8 @@
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
 
+pub mod genai;
+
 use std::collections::BTreeMap;
 
 use pasu_events::{Clock, Event, Kind, Process, Quality, Scope, Target, Time, VERSION};

@@ -51,6 +51,11 @@ impl SharedLog {
         Self(Arc::new(Mutex::new(log)))
     }
 
+    /// The run identifier written to the records.
+    pub fn run(&self) -> Option<String> {
+        self.0.lock().ok().map(|log| log.run().to_string())
+    }
+
     /// See [`RunLog::end`].
     pub fn end(&self, cgroup_dir: &Path) -> anyhow::Result<bool> {
         let mut log = self
