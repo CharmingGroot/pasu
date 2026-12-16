@@ -187,9 +187,10 @@ impl AuditSink for JournalSink {
             decision.version = APPROVAL_VERSION;
             decision.approval = approval(known);
             if decision.approval.is_none() || decision.validate().is_err() {
-                // Leaving out one part of an approval would state something
-                // else, so the whole object goes and the record says it is
-                // not all there.
+                // A guard hands over nothing the contract refuses, so this
+                // is for a value a later version adds. Leaving out one part
+                // of an approval would state something else, so the whole
+                // object goes and the record says it is not all there.
                 decision.version = VERSION;
                 decision.approval = None;
                 decision.quality = Quality::Partial;

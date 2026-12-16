@@ -40,6 +40,18 @@ All notable changes to pasu are documented here. The format follows
   rules are now `pasu-correlation/2` and `Analysis` gains `approvals`.
   ([#159](https://github.com/CharmingGroot/pasu/issues/159))
 
+- **`pasu_core::AuditRecord` gains `call`.** Code that builds an
+  `AuditRecord` with a struct literal must set it; `AuditRecord::new` is
+  unchanged. The field is not serialized, so the four-field JSON line is the
+  same. ([#163](https://github.com/CharmingGroot/pasu/pull/163))
+- **An approver name that cannot be an identifier is no name.** A guard takes
+  a blank name, one over 256 bytes or one with a control character as an
+  approval by nobody and denies it. Before, such a name allowed the action
+  and the journal stored the decision without its approval. The guard checks
+  the string only; authenticating the approver stays with the approver. See
+  `SPEC/approval.md`.
+  ([#159](https://github.com/CharmingGroot/pasu/issues/159))
+
 ### Added
 
 - **`pasu-journal`**, an opt-in SQLite store for `pasu-events` records with a
