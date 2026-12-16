@@ -124,3 +124,29 @@ fn invalid_text_cannot_replay_as_a_valid_prefix_or_advance_the_cursor() {
     assert!(matches!(journal.replay(1), Err(Error::Encoding)));
     assert_eq!(journal.cursor().unwrap(), 0);
 }
+
+#[test]
+fn the_cursor_never_moves_backwards() {
+    let mut j = Journal::open(":memory:", 3).unwrap();
+    for id in ["1", "2"] {
+        j.append(&event(id)).unwrap();
+    }
+    j.ack(2).unwrap();
+    assert!(matches!(j.ack(1), Err(Error::InvalidCursor)));
+    assert_eq!(j.cursor().unwrap(), 2);
+    assert!(j.replay(1).unwrap().records.is_empty());
+}
+
+#[test]
+fn appending_past_the_limit_evicts_the_oldest_and_reports_them_missing() {
+    let mut j = Journal::open(":memory:", 2).unwrap();
+    for id in ["1", "2", "3"] {
+        j.append(&event(id)).unwrap();
+    }
+    let page = j.replay(3).unwrap();
+    assert_eq!(page.missing, 1);
+    assert_eq!(
+        page.records,
+        vec![(2, event("2").into()), (3, event("3").into())]
+    );
+}
