@@ -59,7 +59,12 @@ async fn main() -> std::io::Result<()> {
         "rules:\n  - name: allow-llm\n    match: { host: api.openai.com }\n    action: allow\n  - name: allow-dns\n    match: { host: 1.1.1.1 }\n    action: allow\n  - name: confirm-transfer\n    match: { tool: transfer_funds }\n    action: ask\n    reason: human approval for money movement\n  - name: block-exfil\n    match: { host: pastebin.com }\n    action: deny\ndefault: deny\n",
     )?;
 
-    let approver = UiApprover::new();
+    // One synthetic approver, so the demo queue can be answered.
+    let demo = pasu_ui::approvers::issue("demo-approver").map_err(std::io::Error::other)?;
+    let registry = pasu_ui::Approvers::from_yaml(&format!("approvers:\n{}", demo.entry))
+        .map_err(std::io::Error::other)?;
+    println!("demo approver token: {}", demo.token);
+    let approver = UiApprover::identified(registry, std::time::Duration::from_secs(3600));
     let feed = AuditFeed::new(64);
     for (name, verdict) in [
         ("read_repository", Verdict::Allow),

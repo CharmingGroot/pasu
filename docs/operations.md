@@ -58,8 +58,30 @@ echo 'deny 192.0.2.9' | socat - UNIX-CONNECT:/run/pasu.sock
 ```
 
 The console prints a URL carrying an access token at startup. Open it once to
-sign in. Requests without the token are refused. Keep the startup output away
-from the guarded agent, which could otherwise approve its own requests.
+reach the console. Requests without the token are refused. Keep the startup
+output away from the guarded agent.
+
+The access token does not let its holder answer. Each approver signs in on the
+console with a token of their own:
+
+```sh
+echo 'approvers:' > approvers.yaml
+pasu-proxy --issue-approver alice >> approvers.yaml   # the token is printed on stderr, once
+pasu-proxy --policy rules.yaml --ui 127.0.0.1:8789 --approvers approvers.yaml ...
+```
+
+- The file holds a SHA-256 digest per approver and never a token. Deliver each
+  token over a channel the guarded agent cannot read.
+- To replace a token, issue a new one for the same `id` and replace the entry.
+  To revoke, remove the entry. Both apply to the next answer without a
+  restart, and end that approver's sessions.
+- Without `--approvers`, or with an empty or unreadable file, every request
+  that needs approval is denied and the console says approvals are
+  unavailable.
+- The recorded `id` names the credential that answered. It does not prove
+  which person used it.
+- When upgrading from 0.3, register approvers before relying on approvals: the
+  access token alone approved there and does not here.
 
 The console provides approvals at `/` and recent decisions at `/audit`.
 The optional `/egress` page requires a host that mounts an

@@ -57,8 +57,8 @@ const GUARDRAIL_API_KEY_ENV: &str = "PASU_GUARDRAIL_API_KEY";
 #[command(about = "LLM-API guard proxy — parses tool calls and blocks denied ones")]
 struct Opt {
     /// The pasu policy YAML — the SAME file the daemon loads.
-    #[clap(short, long)]
-    policy: std::path::PathBuf,
+    #[clap(short, long, required_unless_present = "issue_approver")]
+    policy: Option<std::path::PathBuf>,
     /// Address to listen on. The agent points its `base_url` here.
     #[clap(short, long, default_value = "127.0.0.1:8788")]
     listen: String,
@@ -80,6 +80,23 @@ struct Opt {
     /// omit to fail-closed on `Ask`.
     #[clap(long)]
     ui: Option<String>,
+    /// The approvers who may answer in the UI: a YAML file with an `id` and a
+    /// `token_sha256` per approver, as `--issue-approver` prints them.
+    ///
+    /// Opening the UI is not enough to answer. Each approver signs in with a
+    /// token of their own, and the decision records name them. Without this
+    /// file nobody can approve and every `Ask` is denied. The file is read
+    /// again on every answer, so removing an entry takes effect at once.
+    #[clap(long, value_name = "PATH", requires = "ui")]
+    approvers: Option<std::path::PathBuf>,
+    /// Make an approver credential for this id, print it and exit.
+    ///
+    /// The registry entry goes to standard output, to append under
+    /// `approvers:` in the `--approvers` file. The token goes to standard
+    /// error: it is shown once and stored nowhere. Give it to that approver
+    /// only.
+    #[clap(long, value_name = "ID")]
+    issue_approver: Option<String>,
     /// Refuse any request whose prompt carries Korean PII, before it is sent.
     ///
     /// Off by default. The request path is otherwise forwarded untouched, which
@@ -444,9 +461,13 @@ fn check_frontend(opt: &Opt) -> anyhow::Result<()> {
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     let opt = Opt::parse();
+    if let Some(id) = &opt.issue_approver {
+        return issue_approver(id);
+    }
     check_frontend(&opt)?;
     let provider: Arc<dyn pasu_proxy::parse::WireFormat> = Arc::new(parse_provider(&opt.provider)?);
-    let engine = load_engine(&opt.policy)?;
+    let policy = opt.policy.as_deref().context("--policy is required")?;
+    let engine = load_engine(policy)?;
     // Built once, before anything listens: a rule file that cannot be honoured
     // must stop startup rather than be discovered on the first request.
     let chosen_inspectors = inspectors(&opt)?;
@@ -476,6 +497,15 @@ async fn main() -> anyhow::Result<()> {
     served
 }
 
+/// Print a new approver credential: the registry entry on stdout, the token
+/// on stderr, so redirecting stdout into the registry never stores the token.
+fn issue_approver(id: &str) -> anyhow::Result<()> {
+    let credential = pasu_ui::approvers::issue(id)?;
+    print!("{}", credential.entry);
+    eprintln!("approver token for {id} (shown once): {}", credential.token);
+    Ok(())
+}
+
 /// Serve until shutdown, with or without the approval UI.
 async fn serve(
     opt: &Opt,
@@ -492,7 +522,19 @@ async fn serve(
         Some(ui) => {
             let ui_addr: SocketAddr = ui.parse().with_context(|| format!("parse --ui {ui:?}"))?;
             let access = pasu_ui::Access::generate().context("UI access token")?;
-            let approver = UiApprover::new();
+            // Checked before anything listens: a registry that cannot be
+            // read must stop startup, not be discovered at the first Ask.
+            let approvers = match &opt.approvers {
+                Some(path) => pasu_ui::Approvers::from_path(path).context("--approvers")?,
+                None => pasu_ui::Approvers::none(),
+            };
+            if !approvers.configured() {
+                eprintln!(
+                    "pasu-proxy: no approver is registered, so every Ask is denied; \
+                     see --issue-approver and --approvers"
+                );
+            }
+            let approver = UiApprover::identified(approvers, pasu_ui::DEFAULT_TIMEOUT);
             let approvals = approver.state();
             let feed = AuditFeed::new(AUDIT_FEED_CAP);
             sinks.push(Arc::new(feed.clone()));

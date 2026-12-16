@@ -8,7 +8,8 @@ use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll, Waker};
 
 use pasu_core::{
-    Approver, AuditRecord, AuditSink, Event, EventKind, Guard, RuleEngine, Verdict, VerdictKind,
+    ApprovalRequest, ApprovalResponse, Approver, AuditRecord, AuditSink, Event, EventKind, Guard,
+    ResponseKind, RuleEngine, Verdict, VerdictKind,
 };
 
 struct Allowlist;
@@ -31,6 +32,18 @@ struct Answer(bool);
 impl Approver for Answer {
     fn approve(&self, _reason: &str) -> impl Future<Output = bool> + Send {
         std::future::ready(self.0)
+    }
+
+    fn respond(
+        &self,
+        _request: &ApprovalRequest<'_>,
+    ) -> impl Future<Output = ApprovalResponse> + Send {
+        let kind = if self.0 {
+            ResponseKind::Approved
+        } else {
+            ResponseKind::Denied
+        };
+        std::future::ready(ApprovalResponse::new(kind).by("operator-1"))
     }
 }
 

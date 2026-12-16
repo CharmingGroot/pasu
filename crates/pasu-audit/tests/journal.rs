@@ -30,6 +30,15 @@ impl Approver for Yes {
     fn approve(&self, _reason: &str) -> impl Future<Output = bool> + Send {
         std::future::ready(true)
     }
+
+    fn respond(
+        &self,
+        _request: &pasu_core::ApprovalRequest<'_>,
+    ) -> impl Future<Output = pasu_core::ApprovalResponse> + Send {
+        std::future::ready(
+            pasu_core::ApprovalResponse::new(pasu_core::ResponseKind::Approved).by("operator-1"),
+        )
+    }
 }
 
 fn tool(name: &str) -> Event {

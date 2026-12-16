@@ -13,6 +13,25 @@ All notable changes to pasu are documented here. The format follows
   tool, a path or an endpoint; arguments and reason text stay out. Version 1
   records still decode and keep their bytes.
   ([#152](https://github.com/CharmingGroot/pasu/issues/152))
+- **An approval counts only when it names a verified approver.** A `Guard`
+  now denies an approval whose response carries no `actor`, and records
+  `approval not accepted, approver not identified (HITL)`. An approver that
+  implements `Approver::approve` alone names nobody, so its `true` no longer
+  allows. Implement `Approver::respond` and set the actor where the
+  credential is verified, or call `require_identified_approver(false)` to
+  keep the earlier behaviour while moving. What the rules allow or deny on
+  their own is unchanged.
+  ([#159](https://github.com/CharmingGroot/pasu/issues/159))
+- **The approval console no longer answers on the access token alone.** In
+  `pasu-ui` and `pasu-proxy --ui`, opening the printed URL shows the queue and
+  the audit view. Answering needs an approver token. Without `--approvers`
+  every `Ask` is denied at once: run `pasu-proxy --issue-approver <id>` for
+  each approver, append the printed entries under `approvers:` in a file and
+  pass it with `--approvers`. `UiApprover::new` and `with_timeout` register
+  nobody; use `UiApprover::identified`. `AppState::decide` approves as nobody
+  and is therefore denied; use `AppState::answer`. The decision form now
+  sends the request key in `id` instead of the queue number.
+  ([#159](https://github.com/CharmingGroot/pasu/issues/159))
 
 ### Added
 
@@ -96,8 +115,13 @@ All notable changes to pasu are documented here. The format follows
   `Approver::respond`, `ApprovalRequest`, `ApprovalResponse`, `ResponseKind`
   and `AuditSink::record_with` with `AuditContext`. Both new methods have
   defaults, so existing approvers and sinks compile and behave as before.
-  `Guard::require_identified_approver` refuses an approval that names no
-  verified approver. It is off by default in this change.
+  ([#159](https://github.com/CharmingGroot/pasu/issues/159))
+- **Approvers sign in with a token of their own.** `pasu-ui` adds `Approvers`,
+  `Actor`, `approvers::issue`, `UiApprover::identified`, `AppState::answer`
+  and `AppState::waiting`. `pasu-proxy` adds `--approvers <file>` and
+  `--issue-approver <id>`. The registry keeps a SHA-256 digest of each token
+  and is read again on every answer, so removing an entry takes effect
+  without a restart. Decision records carry the approver's identifier.
   ([#159](https://github.com/CharmingGroot/pasu/issues/159))
 
 ## [0.3.0] - 2026-12-16

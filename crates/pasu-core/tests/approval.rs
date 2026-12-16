@@ -113,13 +113,15 @@ impl AuditSink for NewSink {
 }
 
 #[test]
-fn an_approver_and_a_sink_written_before_this_contract_behave_as_before() {
+fn an_approver_and_a_sink_written_before_this_contract_behave_as_before_once_opted_out() {
     for (answer, expected) in [
         (true, Verdict::Allow),
         (false, VerdictKind::Deny.into_verdict()),
     ] {
         let sink = Arc::new(OldSink::default());
-        let guard = Guard::with_approver(AskEverything, Old(answer), "app").with_sink(sink.clone());
+        let guard = Guard::with_approver(AskEverything, Old(answer), "app")
+            .with_sink(sink.clone())
+            .require_identified_approver(false);
         let verdict = now(guard.decide(&tool("pay")));
         assert_eq!(
             matches!(verdict, Verdict::Allow),
@@ -161,9 +163,7 @@ impl IntoVerdict for VerdictKind {
 fn the_ask_and_its_answer_carry_one_key_and_the_approver_sees_the_request() {
     let sink = Arc::new(NewSink::default());
     let approver = Structured::new(ApprovalResponse::new(ResponseKind::Approved).by("alice-7"));
-    let guard = Guard::with_approver(AskEverything, approver, "app")
-        .with_sink(sink.clone())
-        .require_identified_approver(true);
+    let guard = Guard::with_approver(AskEverything, approver, "app").with_sink(sink.clone());
     assert_eq!(
         now(guard.decide_call(&tool("pay"), Some("call_1"))),
         Verdict::Allow
@@ -282,19 +282,17 @@ fn only_an_approval_allows_and_every_other_ending_denies() {
 }
 
 #[test]
-fn an_approval_by_nobody_is_refused_where_an_approver_must_be_identified() {
+fn an_approval_by_nobody_is_refused_unless_the_guard_opts_out() {
     let unidentified: [Box<dyn Fn() -> Verdict>; 2] = [
         // An approver written against `approve` alone says yes.
         Box::new(|| {
-            let guard = Guard::with_approver(AskEverything, Old(true), "app")
-                .require_identified_approver(true);
+            let guard = Guard::with_approver(AskEverything, Old(true), "app");
             now(guard.decide(&tool("pay")))
         }),
         // A structured approver approves and names nobody.
         Box::new(|| {
             let approver = Structured::new(ApprovalResponse::new(ResponseKind::Approved));
-            let guard = Guard::with_approver(AskEverything, approver, "app")
-                .require_identified_approver(true);
+            let guard = Guard::with_approver(AskEverything, approver, "app");
             now(guard.decide(&tool("pay")))
         }),
     ];
@@ -308,9 +306,7 @@ fn an_approval_by_nobody_is_refused_where_an_approver_must_be_identified() {
     }
 
     let sink = Arc::new(NewSink::default());
-    let guard = Guard::with_approver(AskEverything, Old(true), "app")
-        .with_sink(sink.clone())
-        .require_identified_approver(true);
+    let guard = Guard::with_approver(AskEverything, Old(true), "app").with_sink(sink.clone());
     let _ = now(guard.decide(&tool("pay")));
     let records = sink.0.lock().unwrap();
     let approval = records[1].1.approval.as_ref().unwrap();
