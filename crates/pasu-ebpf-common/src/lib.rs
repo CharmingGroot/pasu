@@ -42,13 +42,20 @@ pub const CFG_FORK_CHILD_PID: u32 = 1;
 /// Index into the `OBS_CONFIG` map: offset of the `filename` locator in the
 /// `sched_process_exec` record.
 pub const CFG_EXEC_FILENAME: u32 = 2;
-/// Index into the `OBS_CONFIG` map: offset of the `filename` pointer in the
-/// `sys_enter_openat` record.
-pub const CFG_OPENAT_FILENAME: u32 = 3;
-/// Index into the `OBS_CONFIG` map: the same for `sys_enter_openat2`.
-pub const CFG_OPENAT2_FILENAME: u32 = 4;
+/// Index into the `OBS_CONFIG` map: the number of the `openat` system call,
+/// plus one so that an unset slot matches nothing.
+pub const CFG_NR_OPENAT: u32 = 3;
+/// Index into the `OBS_CONFIG` map: the same for `openat2`.
+pub const CFG_NR_OPENAT2: u32 = 4;
+/// Index into the `OBS_CONFIG` map: offset of the system call number in the
+/// saved user registers, plus one. Both offsets depend on the architecture,
+/// so user space supplies them.
+pub const CFG_REGS_NR: u32 = 5;
+/// Index into the `OBS_CONFIG` map: offset of the second system call argument
+/// in the saved user registers, plus one.
+pub const CFG_REGS_ARG1: u32 = 6;
 /// Number of `OBS_CONFIG` slots.
-pub const CFG_SLOTS: u32 = 5;
+pub const CFG_SLOTS: u32 = 7;
 /// [`ObsEvent::kind`]: a watched path was opened.
 pub const OBS_OPEN: u8 = 3;
 /// How many path prefixes can be watched.

@@ -5,17 +5,18 @@ use aya_ebpf::{
     EbpfContext as _,
     helpers::{
         bpf_get_current_cgroup_id, bpf_get_current_pid_tgid, bpf_ktime_get_boot_ns,
-        bpf_ktime_get_ns, bpf_probe_read_kernel_str_bytes, bpf_probe_read_user_str_bytes,
+        bpf_ktime_get_ns, bpf_probe_read_kernel, bpf_probe_read_kernel_str_bytes,
+        bpf_probe_read_user_str_bytes,
     },
-    macros::{cgroup_skb, cgroup_sock_addr, map, tracepoint},
+    macros::{cgroup_skb, cgroup_sock_addr, map, raw_tracepoint, tracepoint},
     maps::{Array, HashMap, LruHashMap, PerCpuArray, RingBuf},
-    programs::{SkBuffContext, SockAddrContext, TracePointContext},
+    programs::{RawTracePointContext, SkBuffContext, SockAddrContext, TracePointContext},
 };
 use aya_log_ebpf::info;
 use pasu_ebpf_common::{
-    CFG_CGROUP, CFG_EXEC_FILENAME, CFG_FORK_CHILD_PID, CFG_OPENAT_FILENAME, CFG_OPENAT2_FILENAME,
-    CFG_SLOTS, DropEvent, OBS_CONNECT, OBS_EXEC, OBS_OPEN, OBS_PATH_MAX, ObsEvent, ProcInfo,
-    WATCH_PATHS_MAX, WATCH_PREFIX_MAX, WatchPath,
+    CFG_CGROUP, CFG_EXEC_FILENAME, CFG_FORK_CHILD_PID, CFG_NR_OPENAT, CFG_NR_OPENAT2,
+    CFG_REGS_ARG1, CFG_REGS_NR, CFG_SLOTS, DropEvent, OBS_CONNECT, OBS_EXEC, OBS_OPEN,
+    OBS_PATH_MAX, ObsEvent, ProcInfo, WATCH_PATHS_MAX, WATCH_PREFIX_MAX, WatchPath,
 };
 
 // default-deny allowlist. Destinations allowed to egress are injected from user
@@ -370,47 +371,41 @@ fn is_watched(path: &[u8; OBS_PATH_MAX], len: usize) -> bool {
     false
 }
 
-/// The path argument of an open that has started and not returned, by thread.
-#[map]
-static OPENING: HashMap<u64, u64> = HashMap::with_max_entries(4096, 0);
-
-/// A watched process entered `openat` or `openat2`. Only the pointer is kept:
-/// the string may not be readable yet, because a page that was never touched
-/// since a fork is not mapped until the kernel itself reads it.
-fn open_entered(ctx: &TracePointContext, field: u32) -> u32 {
-    if watched().is_none() {
-        return 0;
-    }
-    let offset = config(field);
-    if offset == 0 || offset > MAX_FIELD_OFFSET {
-        return 0;
-    }
-    let Ok(user_path) = (unsafe { ctx.read_at::<u64>(offset as usize) }) else {
-        return 0;
-    };
-    let stored = OPENING
-        .insert(&bpf_get_current_pid_tgid(), &user_path, 0)
-        .is_ok();
-    info!(
-        ctx,
-        "pasu-diag: open entered ptr={:x} stored={}", user_path, stored as u32
-    );
-    0
-}
-
-/// The open returned, so the kernel has read the path and it can be read here.
-/// The path is the argument as the process wrote it: relative paths and links
+/// Every system call returned. A watched process that opened a watched path
+/// is reported.
+///
+/// This is the raw `sys_exit` tracepoint, with the saved user registers as
+/// its first argument. It does not depend on the per-call `sys_enter_*`
+/// tracepoints, which reach a program only after the kernel has prepared its
+/// own record of the call. The path is read on the way out
+/// because the kernel has read it by then: on the way in, a page that was
+/// never touched since a fork may not be mapped.
+///
+/// The path is the argument as the process wrote it. Relative paths and links
 /// are not resolved, and another thread may have changed it meanwhile.
-fn open_returned(ctx: &TracePointContext) -> u32 {
-    let thread = bpf_get_current_pid_tgid();
-    let Some(user_path) = (unsafe { OPENING.get(&thread) }).copied() else {
-        if watched().is_some() {
-            info!(ctx, "pasu-diag: open returned without an entry");
-        }
+#[raw_tracepoint(tracepoint = "sys_exit")]
+pub fn pasu_sys_exit(ctx: RawTracePointContext) -> u32 {
+    let Some(cgroup) = watched() else {
         return 0;
     };
-    let _ = OPENING.remove(&thread);
-    let Some(cgroup) = watched() else {
+    let nr_at = config(CFG_REGS_NR);
+    let arg_at = config(CFG_REGS_ARG1);
+    if nr_at == 0 || arg_at == 0 || nr_at > MAX_FIELD_OFFSET || arg_at > MAX_FIELD_OFFSET {
+        return 0;
+    }
+    // SAFETY: the context of a raw tracepoint is its argument array, and the
+    // first argument of sys_exit is the saved registers.
+    let regs = unsafe { *(ctx.as_ptr() as *const u64) };
+    let Ok(nr) = (unsafe { bpf_probe_read_kernel((regs + nr_at - 1) as *const u32) }) else {
+        return 0;
+    };
+    let nr = u64::from(nr) + 1;
+    if nr != config(CFG_NR_OPENAT) && nr != config(CFG_NR_OPENAT2) {
+        return 0;
+    }
+    let Ok(user_path) = (unsafe { bpf_probe_read_kernel((regs + arg_at - 1) as *const u64) })
+    else {
+        count_lost();
         return 0;
     };
     let Some(scratch) = PATH_SCRATCH.get_ptr_mut(0) else {
@@ -420,23 +415,14 @@ fn open_returned(ctx: &TracePointContext) -> u32 {
     let Ok(read) = (unsafe { bpf_probe_read_user_str_bytes(user_path as *const u8, scratch) })
     else {
         // An open that cannot be named may have been a watched one.
-        info!(ctx, "pasu-diag: path unreadable ptr={:x}", user_path);
         count_lost();
         return 0;
     };
     let len = read.len();
-    let wanted = is_watched(scratch, len);
-    info!(
-        ctx,
-        "pasu-diag: path read len={} first={} watched={}",
-        len as u32,
-        scratch[1] as u32,
-        wanted as u32
-    );
-    if !wanted {
+    if !is_watched(scratch, len) {
         return 0;
     }
-    let pid = (thread >> 32) as u32;
+    let pid = (bpf_get_current_pid_tgid() >> 32) as u32;
     let info = unsafe { PROCS.get(&pid) };
     let Some(mut slot) = OBSERVED.reserve::<ObsEvent>(0) else {
         count_lost();
@@ -459,24 +445,6 @@ fn open_returned(ctx: &TracePointContext) -> u32 {
     }
     slot.submit(0);
     0
-}
-
-/// `openat(2)` entry.
-#[tracepoint]
-pub fn pasu_openat(ctx: TracePointContext) -> u32 {
-    open_entered(&ctx, CFG_OPENAT_FILENAME)
-}
-
-/// `openat2(2)` entry.
-#[tracepoint]
-pub fn pasu_openat2(ctx: TracePointContext) -> u32 {
-    open_entered(&ctx, CFG_OPENAT2_FILENAME)
-}
-
-/// `openat(2)` and `openat2(2)` exit.
-#[tracepoint]
-pub fn pasu_open_exit(ctx: TracePointContext) -> u32 {
-    open_returned(&ctx)
 }
 
 fn observe_connect(family: u8, addr: [u8; 16], port: u16) {

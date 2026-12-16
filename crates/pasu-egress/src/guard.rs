@@ -14,7 +14,8 @@ use std::time::Duration;
 use anyhow::Context as _;
 use aya::maps::{Array, HashMap as AyaHashMap, MapData, PerCpuArray, RingBuf};
 use aya::programs::{
-    CgroupSkb, CgroupSkbAttachType, CgroupSockAddr, TracePoint, links::CgroupAttachMode,
+    CgroupSkb, CgroupSkbAttachType, CgroupSockAddr, RawTracePoint, TracePoint,
+    links::CgroupAttachMode,
 };
 #[rustfmt::skip]
 use log::{debug, warn};
@@ -25,8 +26,8 @@ use tokio::sync::{mpsc, oneshot};
 
 use pasu_core::{AuditRecord, AuditSink, Event, EventKind, Verdict};
 use pasu_ebpf_common::{
-    CFG_CGROUP, CFG_EXEC_FILENAME, CFG_FORK_CHILD_PID, CFG_OPENAT_FILENAME, CFG_OPENAT2_FILENAME,
-    DropEvent, WatchPath,
+    CFG_CGROUP, CFG_EXEC_FILENAME, CFG_FORK_CHILD_PID, CFG_NR_OPENAT, CFG_NR_OPENAT2,
+    CFG_REGS_ARG1, CFG_REGS_NR, DropEvent, WatchPath,
 };
 pub use pasu_ebpf_common::{
     OBS_CONNECT, OBS_EXEC, OBS_OPEN, ObsEvent, WATCH_PATHS_MAX, WATCH_PREFIX_MAX,
@@ -180,6 +181,22 @@ fn watch_list(paths: &[String]) -> anyhow::Result<Vec<WatchPath>> {
         .collect()
 }
 
+/// Where the saved user registers keep the system call number and the second
+/// system call argument, in bytes. The layout is part of each architecture's
+/// user ABI. The number is read as 32 bits.
+fn saved_registers() -> anyhow::Result<(u64, u64)> {
+    if cfg!(all(target_arch = "x86_64", target_endian = "little")) {
+        // struct pt_regs: orig_ax, si.
+        Ok((120, 104))
+    } else if cfg!(all(target_arch = "aarch64", target_endian = "little")) {
+        // struct pt_regs: syscallno after the 272 bytes of user_pt_regs and
+        // orig_x0, regs[1].
+        Ok((280, 8))
+    } else {
+        anyhow::bail!("watching file opens is not supported on this architecture")
+    }
+}
+
 /// Report opens under the watched prefixes. Nothing attaches for an empty list.
 fn attach_file_observation(ebpf: &mut aya::Ebpf, paths: &[String]) -> anyhow::Result<()> {
     let list = watch_list(paths)?;
@@ -193,42 +210,26 @@ fn attach_file_observation(ebpf: &mut aya::Ebpf, paths: &[String]) -> anyhow::Re
     for (slot, entry) in list.iter().enumerate() {
         watched.set(slot as u32, *entry, 0)?;
     }
-    for (program, event, slot, required) in [
-        ("pasu_openat", "sys_enter_openat", CFG_OPENAT_FILENAME, true),
-        (
-            "pasu_openat2",
-            "sys_enter_openat2",
-            CFG_OPENAT2_FILENAME,
-            false,
-        ),
+    let (regs_nr, regs_arg1) = saved_registers()?;
+    let mut config: Array<_, u64> = Array::try_from(
+        ebpf.map_mut("OBS_CONFIG")
+            .context("OBS_CONFIG map not found")?,
+    )?;
+    // Stored plus one: an unset slot is zero and matches nothing.
+    for (slot, value) in [
+        (CFG_NR_OPENAT, libc::SYS_openat as u64),
+        (CFG_NR_OPENAT2, libc::SYS_openat2 as u64),
+        (CFG_REGS_NR, regs_nr),
+        (CFG_REGS_ARG1, regs_arg1),
     ] {
-        let offset = match tracepoint_offset("syscalls", event, "filename") {
-            Ok(offset) => offset,
-            // openat2 arrived in Linux 5.6. An older kernel has no such call to miss.
-            Err(_) if !required => continue,
-            Err(e) => return Err(e),
-        };
-        let mut config: Array<_, u64> = Array::try_from(
-            ebpf.map_mut("OBS_CONFIG")
-                .context("OBS_CONFIG map not found")?,
-        )?;
-        config.set(slot, offset, 0)?;
-        let tracepoint: &mut TracePoint = ebpf
-            .program_mut(program)
-            .with_context(|| format!("program {program} not found"))?
-            .try_into()?;
-        tracepoint.load()?;
-        tracepoint.attach("syscalls", event)?;
-        // The path is read when the call returns: see the kernel program.
-        let returned: &mut TracePoint = ebpf
-            .program_mut("pasu_open_exit")
-            .context("program pasu_open_exit not found")?
-            .try_into()?;
-        if returned.fd().is_err() {
-            returned.load()?;
-        }
-        returned.attach("syscalls", &event.replace("sys_enter_", "sys_exit_"))?;
+        config.set(slot, value + 1, 0)?;
     }
+    let exit: &mut RawTracePoint = ebpf
+        .program_mut("pasu_sys_exit")
+        .context("program pasu_sys_exit not found")?
+        .try_into()?;
+    exit.load()?;
+    exit.attach("sys_exit")?;
     Ok(())
 }
 
