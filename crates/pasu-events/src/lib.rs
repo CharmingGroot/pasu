@@ -6,8 +6,14 @@ use serde::{Deserialize, Serialize};
 
 /// Maximum size of one JSON observation, in bytes.
 pub const MAX_BYTES: usize = 64 * 1024;
-/// The wire format new records use.
+/// The wire format new records use, unless they carry a field that needs a
+/// later one.
 pub const VERSION: u16 = 2;
+/// The wire format of a decision that carries an [`Approval`]. Version 2
+/// readers refuse unknown fields, so such a record cannot be version 2.
+pub const APPROVAL_VERSION: u16 = 3;
+/// The newest wire format decoded.
+pub const MAX_VERSION: u16 = 3;
 /// The oldest wire format still decoded. Version 1 has no `parent`, `target`
 /// or `cause`.
 pub const MIN_VERSION: u16 = 1;
@@ -108,6 +114,71 @@ pub enum Verdict {
     Deny,
 }
 
+/// How a request for approval ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ResponseKind {
+    Approved,
+    Denied,
+    Expired,
+    Cancelled,
+    Disconnected,
+    Error,
+    /// A refusal from an approver that cannot say how it came about.
+    Unclassified,
+}
+
+/// Why an approval that was given did not lead to an allow.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Refusal {
+    /// The guard required an identified approver and the response named none.
+    ActorUnidentified,
+}
+
+/// The approval a decision belongs to. Version 3.
+///
+/// The `ask` decision and its answer carry the same `request_id`. It is the
+/// guard's key for the request: not a provider call identifier, which stays
+/// in `cause`, and not a credential.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Approval {
+    pub request_id: String,
+    /// How the request ended. Absent on the `ask` decision.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub response_kind: Option<ResponseKind>,
+    /// The identifier of the credential that answered, as the approval
+    /// server verified it. It names a credential, not a person.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub actor_id: Option<String>,
+    /// Set when the response approved and the decision denies all the same.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub refusal: Option<Refusal>,
+}
+
+impl Approval {
+    /// Whether the object is consistent with the verdict of its decision.
+    fn valid(&self, verdict: Option<Verdict>) -> bool {
+        if !valid_id(&self.request_id) || self.actor_id.as_ref().is_some_and(|a| !valid_id(a)) {
+            return false;
+        }
+        let approved = self.response_kind == Some(ResponseKind::Approved);
+        match verdict {
+            // The request: nothing has been answered yet.
+            Some(Verdict::Ask) => {
+                self.response_kind.is_none() && self.actor_id.is_none() && self.refusal.is_none()
+            }
+            Some(Verdict::Allow) => approved && self.refusal.is_none(),
+            // A denial after an approval states why the approval did not count.
+            Some(Verdict::Deny) => {
+                self.response_kind.is_some() && approved == self.refusal.is_some()
+            }
+            None => false,
+        }
+    }
+}
+
 /// Decode through [Event::decode]. The producer must validate constructed values
 /// before persistence. Evidence is an opaque reference into a separate store.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -139,6 +210,10 @@ pub struct Event {
     /// A claim by the producer, not proof of causation. Version 2.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cause: Option<Reference>,
+    /// The approval this decision belongs to. Version 3, decisions only.
+    /// Absent on a decision the rules made on their own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub approval: Option<Approval>,
 }
 
 fn valid_text(s: &str, limit: usize) -> bool {
@@ -170,8 +245,13 @@ impl Event {
     }
 
     pub fn validate(&self) -> Result<(), Error> {
-        if !(MIN_VERSION..=VERSION).contains(&self.version) {
+        if !(MIN_VERSION..=MAX_VERSION).contains(&self.version) {
             return Err(Error::UnsupportedVersion(self.version));
+        }
+        if self.approval.as_ref().is_some_and(|approval| {
+            self.version < APPROVAL_VERSION || !approval.valid(self.verdict)
+        }) {
+            return Err(Error::InvalidFields);
         }
         if self.version == 1
             && (self.parent.is_some() || self.target.is_some() || self.cause.is_some())
@@ -294,6 +374,8 @@ impl Event {
         event.scope = None;
         event.process = None;
         event.parent = None;
+        // Who answered an approval is the approval server's statement.
+        event.approval = None;
         event.validate()?;
         Ok(event)
     }

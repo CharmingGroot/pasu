@@ -271,3 +271,122 @@ fn an_unusable_path_fails_at_startup() {
     assert!(JournalSink::open(dir.path(), 100, "pasu-test").is_err());
     assert!(JournalSink::open(dir.path().join("journal.db"), 0, "pasu-test").is_err());
 }
+
+/// Answers with a fixed response, as an approval server would.
+struct Answers(pasu_core::ApprovalResponse);
+
+impl Approver for Answers {
+    fn approve(&self, _reason: &str) -> impl Future<Output = bool> + Send {
+        std::future::ready(false)
+    }
+
+    fn respond(
+        &self,
+        _request: &pasu_core::ApprovalRequest<'_>,
+    ) -> impl Future<Output = pasu_core::ApprovalResponse> + Send {
+        std::future::ready(self.0.clone())
+    }
+}
+
+fn journal_of(response: pasu_core::ApprovalResponse) -> Vec<pasu_events::Event> {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("journal.db");
+    // Through a tee, as the binaries wire it: the context must survive it.
+    let (sink, journal) = pasu_audit::add_journal(
+        Some(Arc::new(pasu_audit::MemorySink::default())),
+        &path,
+        100,
+        "pasu-test",
+    )
+    .unwrap();
+    let guard = Guard::with_approver(Policy, Answers(response), "app").with_sink(sink);
+    decide(&guard, &tool("read"));
+    let _ = match pin!(guard.decide_call(&tool("pay"), Some("call_1")))
+        .poll(&mut Context::from_waker(Waker::noop()))
+    {
+        Poll::Ready(verdict) => verdict,
+        Poll::Pending => panic!("the decision must be ready"),
+    };
+    journal.finish().unwrap();
+    observations(&path)
+}
+
+#[test]
+fn an_approval_is_stored_as_version_three_with_its_key_and_approver() {
+    use pasu_core::{ApprovalResponse, ResponseKind as Core};
+    use pasu_events::{Refusal, ResponseKind, Verdict as Wire};
+
+    let stored = journal_of(ApprovalResponse::new(Core::Approved).by("alice"));
+    // A decision the rules made alone is the version 2 record it was.
+    assert_eq!((stored[0].version, stored[0].approval.clone()), (2, None));
+    let (ask, answer) = (&stored[1], &stored[2]);
+    assert_eq!((ask.version, answer.version), (3, 3));
+    let (asked, answered) = (
+        ask.approval.clone().unwrap(),
+        answer.approval.clone().unwrap(),
+    );
+    assert_eq!(asked.request_id, answered.request_id);
+    assert_eq!((asked.response_kind, asked.actor_id), (None, None));
+    assert_eq!(answer.verdict, Some(Wire::Allow));
+    assert_eq!(answered.response_kind, Some(ResponseKind::Approved));
+    assert_eq!(answered.actor_id.as_deref(), Some("alice"));
+    // The provider's call reference is kept beside the request key.
+    for event in [ask, answer] {
+        assert_eq!(event.cause.as_ref().unwrap().id, "call_1");
+        assert_ne!(event.approval.as_ref().unwrap().request_id, "call_1");
+        assert!(event.validate().is_ok());
+    }
+
+    let stored = journal_of(ApprovalResponse::new(Core::Expired));
+    let answered = stored[2].approval.clone().unwrap();
+    assert_eq!(stored[2].verdict, Some(Wire::Deny));
+    assert_eq!(answered.response_kind, Some(ResponseKind::Expired));
+    assert_eq!((answered.actor_id, answered.refusal), (None, None));
+
+    // Approved by nobody: the answer and why it did not count are both kept.
+    let stored = journal_of(ApprovalResponse::new(Core::Approved));
+    let answered = stored[2].approval.clone().unwrap();
+    assert_eq!(stored[2].verdict, Some(Wire::Deny));
+    assert_eq!(answered.response_kind, Some(ResponseKind::Approved));
+    assert_eq!(answered.refusal, Some(Refusal::ActorUnidentified));
+}
+
+#[test]
+fn an_approval_the_contract_refuses_is_left_out_and_the_record_says_so() {
+    use pasu_core::{ApprovalResponse, ResponseKind as Core};
+    let stored = journal_of(ApprovalResponse::new(Core::Approved).by("line\nbreak"));
+    let answer = &stored[2];
+    assert_eq!(answer.verdict, Some(pasu_events::Verdict::Allow));
+    assert_eq!((answer.version, answer.approval.clone()), (2, None));
+    assert_eq!(answer.quality, Quality::Partial);
+    // The request itself was sound and is stored whole.
+    assert_eq!(
+        (stored[1].version, stored[1].quality),
+        (3, Quality::Observed)
+    );
+}
+
+#[test]
+fn the_four_field_line_is_unchanged_by_an_approval() {
+    use pasu_core::{ApprovalResponse, ResponseKind as Core};
+    let lines = Arc::new(pasu_audit::MemorySink::default());
+    let guard = Guard::with_approver(
+        Policy,
+        Answers(ApprovalResponse::new(Core::Approved).by("alice")),
+        "app",
+    )
+    .with_sink(lines.clone());
+    decide(&guard, &tool("pay"));
+    let written: Vec<_> = lines
+        .records()
+        .iter()
+        .map(|record| serde_json::to_string(record).unwrap())
+        .collect();
+    assert_eq!(
+        written,
+        [
+            r#"{"layer":"app","subject":"pay","verdict":"ask","reason":"moves money"}"#,
+            r#"{"layer":"app","subject":"pay","verdict":"allow","reason":"approved by approver (HITL): moves money"}"#,
+        ]
+    );
+}

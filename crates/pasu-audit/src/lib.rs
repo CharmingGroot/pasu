@@ -28,7 +28,7 @@ pub use otel::OtelSink;
 use std::io::Write;
 use std::sync::Mutex;
 
-use pasu_core::{AuditRecord, AuditSink};
+use pasu_core::{AuditContext, AuditRecord, AuditSink};
 
 #[cfg(doctest)]
 #[doc = include_str!("../README.md")]
@@ -79,6 +79,12 @@ impl AuditSink for Tee {
     fn record(&self, record: &AuditRecord) {
         for sink in &self.0 {
             sink.record(record);
+        }
+    }
+
+    fn record_with(&self, record: &AuditRecord, context: &AuditContext) {
+        for sink in &self.0 {
+            sink.record_with(record, context);
         }
     }
 }
@@ -163,6 +169,30 @@ mod tests {
         tee.record(&egress_allow());
         assert_eq!(a.records().len(), 2);
         assert_eq!(b.records()[1].subject, "api.openai.com:443");
+    }
+
+    #[test]
+    fn tee_passes_the_context_to_sinks_that_read_it() {
+        #[derive(Default)]
+        struct Contexts(Mutex<Vec<bool>>);
+        impl AuditSink for Contexts {
+            fn record(&self, _record: &AuditRecord) {
+                self.0.lock().unwrap().push(false);
+            }
+            fn record_with(&self, _record: &AuditRecord, _context: &AuditContext) {
+                self.0.lock().unwrap().push(true);
+            }
+        }
+        let (reads, plain) = (
+            std::sync::Arc::new(Contexts::default()),
+            std::sync::Arc::new(MemorySink::default()),
+        );
+        let tee = Tee(vec![reads.clone(), plain.clone()]);
+        tee.record_with(&tool_deny(), &AuditContext::default());
+        tee.record(&tool_deny());
+        assert_eq!(*reads.0.lock().unwrap(), [true, false]);
+        // A sink without the method receives each record once either way.
+        assert_eq!(plain.records().len(), 2);
     }
 
     #[test]

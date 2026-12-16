@@ -352,6 +352,12 @@ impl AuditSink for TeeSink {
             sink.record(record);
         }
     }
+
+    fn record_with(&self, record: &AuditRecord, context: &pasu_core::AuditContext) {
+        for sink in &self.0 {
+            sink.record_with(record, context);
+        }
+    }
 }
 
 /// Ring buffer size for the UI audit feed.
@@ -627,6 +633,50 @@ mod tests {
         tee.record(&AuditRecord::new("llm-proxy", &ev, &Verdict::Allow));
         assert_eq!(a.load(Ordering::Relaxed), 1);
         assert_eq!(b.load(Ordering::Relaxed), 1);
+    }
+
+    /// A sink in the tee that reads the approval context, as the journal
+    /// does, must receive it: otherwise no decision would name its approver.
+    #[test]
+    fn tee_sink_passes_the_approval_context_on() {
+        struct Requests(std::sync::Mutex<Vec<Option<String>>>);
+        impl AuditSink for Requests {
+            fn record(&self, _record: &AuditRecord) {
+                self.0.lock().unwrap().push(None);
+            }
+            fn record_with(&self, _record: &AuditRecord, context: &pasu_core::AuditContext) {
+                let request = context.approval.as_ref().map(|a| a.request_id.clone());
+                self.0.lock().unwrap().push(request);
+            }
+        }
+        struct AskAll;
+        impl pasu_core::RuleEngine for AskAll {
+            fn evaluate(&self, _event: &Event) -> Verdict {
+                Verdict::Ask("review".into())
+            }
+        }
+        let seen = Arc::new(Requests(Default::default()));
+        let plain = Arc::new(AtomicUsize::new(0));
+        let tee: Arc<dyn AuditSink> = Arc::new(TeeSink(vec![
+            Arc::new(CountingSink(plain.clone())),
+            seen.clone(),
+        ]));
+        let guard = Guard::new(AskAll, "llm-proxy").with_sink(tee);
+        let ev = Event {
+            kind: EventKind::ToolCall {
+                name: "t".into(),
+                input: "{}".into(),
+            },
+        };
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        runtime.block_on(guard.decide(&ev));
+        let seen = seen.0.lock().unwrap();
+        assert_eq!(seen.len(), 2);
+        assert!(seen[0].is_some() && seen[0] == seen[1]);
+        // A sink that predates the context still gets each record once.
+        assert_eq!(plain.load(Ordering::Relaxed), 2);
     }
 
     #[test]

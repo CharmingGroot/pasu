@@ -33,6 +33,13 @@ All notable changes to pasu are documented here. The format follows
   sends the request key in `id` instead of the queue number.
   ([#159](https://github.com/CharmingGroot/pasu/issues/159))
 
+- **`pasu-events` `Event` gains `approval`.** Code that builds an `Event`
+  with a struct literal must set it. A reader built before wire version 3
+  refuses a decision that carries an approval, so upgrade the readers of a
+  journal before the guard that writes approvals to it. `pasu-correlation`
+  rules are now `pasu-correlation/2` and `Analysis` gains `approvals`.
+  ([#159](https://github.com/CharmingGroot/pasu/issues/159))
+
 ### Added
 
 - **`pasu-journal`**, an opt-in SQLite store for `pasu-events` records with a
@@ -122,6 +129,15 @@ All notable changes to pasu are documented here. The format follows
   `--issue-approver <id>`. The registry keeps a SHA-256 digest of each token
   and is read again on every answer, so removing an entry takes effect
   without a restart. Decision records carry the approver's identifier.
+  ([#159](https://github.com/CharmingGroot/pasu/issues/159))
+- **Approvals are stored and replayed.** `pasu-events` reads wire version 3,
+  which adds `approval` to a decision: the request key, how the request
+  ended, the verified approver and why an approval did not count. The
+  journal sink writes it for the `ask` and its answer; other decisions stay
+  version 2 and the four-field JSONL line is unchanged. `pasu_audit::Tee`
+  passes the approval context on. `pasu-analyze replay` lists every request
+  with its response, approver and outcome as separate fields, joined by
+  request key only, and reports a key with two answers.
   ([#159](https://github.com/CharmingGroot/pasu/issues/159))
 
 ## [0.3.0] - 2026-12-16

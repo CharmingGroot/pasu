@@ -207,3 +207,75 @@ fn the_published_example_is_the_current_output() {
         .join("../../SPEC/examples/replay-shared-worker.json");
     assert_eq!(stdout, std::fs::read_to_string(example).unwrap());
 }
+
+/// Approval decisions as a guard journal holds them, beside an older record.
+#[test]
+fn approvals_are_reported_with_response_approver_and_outcome_apart() {
+    let dir = tempfile::tempdir().unwrap();
+    let decision = |id: &str, verdict: &str, approval: Value| {
+        serde_json::json!({"version":3,"source":"pasu-proxy","id":id,"evidence":"sha256:00",
+            "occurred":{"clock":"unix","ns":10,"precision_ns":1000},
+            "collected":{"clock":"unix","ns":10,"precision_ns":1000},
+            "quality":"observed","kind":"decision","verdict":verdict,
+            "target":{"tool":"transfer_funds"},
+            "cause":{"source":"gen_ai.tool.call","id":"call_1"},
+            "approval":approval})
+        .to_string()
+    };
+    let lines = [
+        // A four-field audit line and a version 1 record replay beside them.
+        r#"{"layer":"llm-proxy","subject":"read","verdict":"allow","reason":null}"#.to_string(),
+        r#"{"version":1,"source":"audit","id":"old-1","evidence":"ref:1","occurred":{"clock":"unix","ns":5,"precision_ns":1},"collected":{"clock":"unix","ns":5,"precision_ns":1},"quality":"observed","kind":"decision","verdict":"allow"}"#.to_string(),
+        decision("d-1", "ask", serde_json::json!({"request_id":"r-1"})),
+        decision(
+            "d-2",
+            "allow",
+            serde_json::json!({"request_id":"r-1","response_kind":"approved","actor_id":"alice"}),
+        ),
+        decision("d-3", "ask", serde_json::json!({"request_id":"r-2"})),
+        decision(
+            "d-4",
+            "deny",
+            serde_json::json!({"request_id":"r-2","response_kind":"approved","refusal":"actor_unidentified"}),
+        ),
+        decision("d-5", "ask", serde_json::json!({"request_id":"r-3"})),
+    ];
+    let events = dir.path().join("events.jsonl");
+    std::fs::write(&events, lines.join("\n")).unwrap();
+
+    let (ok, stdout, stderr) = replay(&["--events", events.to_str().unwrap(), "--format", "json"]);
+    assert!(ok, "{stderr}");
+    let report: Value = serde_json::from_str(&stdout).unwrap();
+    assert_eq!(report["input"]["skipped"], 1);
+    assert_eq!(report["input"]["records"], 6);
+    let approvals = report["approvals"].as_array().unwrap();
+    assert_eq!(approvals.len(), 3);
+    assert_eq!(
+        approvals[0],
+        serde_json::json!({
+            "source":"pasu-proxy","request_id":"r-1",
+            "ask":"pasu-proxy/d-1","answer":"pasu-proxy/d-2",
+            "outcome":"allowed","response_kind":"approved",
+            "actor_identified":true,"actor_id":"alice","refusal":null,
+            "target":{"tool":"transfer_funds"},"call":"call_1"
+        })
+    );
+    // An approval that named nobody: approved, unidentified and denied.
+    assert_eq!(approvals[1]["response_kind"], "approved");
+    assert_eq!(approvals[1]["actor_identified"], false);
+    assert_eq!(approvals[1]["refusal"], "actor_unidentified");
+    assert_eq!(approvals[1]["outcome"], "denied");
+    // No answer recorded: nothing is said about why.
+    assert_eq!(approvals[2]["outcome"], "unanswered");
+    assert_eq!(approvals[2]["response_kind"], Value::Null);
+    assert_eq!(approvals[2]["answer"], Value::Null);
+
+    let (ok, text, _) = replay(&["--events", events.to_str().unwrap()]);
+    assert!(ok);
+    assert!(text.contains(
+        "approval pasu-proxy/r-1  outcome: allowed  response: approved  approver: alice"
+    ));
+    assert!(text.contains(
+        "approval pasu-proxy/r-3  outcome: unanswered  response: none recorded  approver: nobody identified"
+    ));
+}

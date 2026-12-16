@@ -1,4 +1,5 @@
 {
+  "approvals": [],
   "complete": true,
   "incidents": [
     {
@@ -78,6 +79,6 @@
   },
   "integrity": [],
   "notes": [],
-  "rules": "pasu-correlation/1",
+  "rules": "pasu-correlation/2",
   "unattributed": []
 }

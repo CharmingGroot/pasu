@@ -129,6 +129,7 @@ fn tool_request(
             source: TOOL_CALL.to_string(),
             id: call.to_string(),
         }),
+        approval: None,
     };
     event.validate().ok().map(|()| event)
 }
