@@ -30,10 +30,11 @@ fn crate_root() -> PathBuf {
 fn corpus_matches_expectations() {
     let filter = Filter::builtin();
     let mut checked = 0;
+    let mut cards = 0;
 
     let mut files: Vec<_> = std::fs::read_dir(crate_root().join("tests/corpus"))
         .expect("코퍼스 디렉터리")
-        .filter_map(Result::ok)
+        .map(|entry| entry.expect("코퍼스 파일 확인"))
         .map(|e| e.path())
         .filter(|p| p.extension().is_some_and(|x| x == "yaml"))
         .collect();
@@ -41,9 +42,16 @@ fn corpus_matches_expectations() {
     assert!(!files.is_empty(), "코퍼스가 비어 있다");
 
     for path in files {
+        let name = path.file_name().unwrap().to_str().unwrap();
+        if !cfg!(feature = "ko") && name.starts_with("ko-") {
+            continue;
+        }
         let text = std::fs::read_to_string(&path).expect("코퍼스 읽기");
         let corpus: Corpus = yaml_serde::from_str(&text).expect("코퍼스 해석");
 
+        if name == "card.yaml" {
+            cards = corpus.cases.len();
+        }
         for case in corpus.cases {
             let verdict = filter.check(&case.text);
             match (case.expect.as_str(), &verdict) {
@@ -65,9 +73,13 @@ fn corpus_matches_expectations() {
             checked += 1;
         }
     }
-    assert!(checked >= 15, "코퍼스가 너무 작다: {checked}건");
+    assert!(cards >= 6, "카드 코퍼스가 너무 작다: {cards}건");
+    if cfg!(feature = "ko") {
+        assert!(checked >= 23, "코퍼스가 너무 작다: {checked}건");
+    }
 }
 
+#[cfg(all(feature = "yaml", feature = "ko"))]
 #[test]
 fn builtin_and_yaml_rules_agree() {
     // 내장 규칙과 rules/default/*.yaml 이 같은 판정을 내려야 한다.
@@ -89,6 +101,7 @@ fn builtin_and_yaml_rules_agree() {
     }
 }
 
+#[cfg(all(feature = "yaml", feature = "ko"))]
 #[test]
 fn user_rules_override_defaults() {
     // user/ 규칙이 먼저 평가되므로 allow 예외가 default deny를 이긴다.
@@ -116,6 +129,24 @@ rules:
     );
 }
 
+#[cfg(feature = "yaml")]
+#[test]
+fn card_yaml_checks_the_checksum() {
+    let filter = Filter::from_yaml(include_str!("../rules/default/card.yaml")).unwrap();
+    assert!(filter.check("4242424242424242").is_deny());
+    assert!(!filter.check("4242424242424243").is_deny());
+}
+
+#[cfg(all(feature = "yaml", not(feature = "ko")))]
+#[test]
+fn disabled_korean_validators_are_rejected() {
+    assert!(matches!(
+        Filter::from_dir(&crate_root().join("rules")),
+        Err(pasu_pii_kr::Error::UnknownValidator { validator, .. }) if validator.starts_with("ko_")
+    ));
+}
+
+#[cfg(feature = "yaml")]
 #[test]
 fn unknown_validator_is_an_error() {
     // 알 수 없는 검증기를 조용히 통과시키면 규칙이 무력화된다 — 반드시 오류여야 한다.
