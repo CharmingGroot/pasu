@@ -1,0 +1,120 @@
+"""A stdio tool server with one tool, written against the standard library.
+
+It speaks newline-delimited JSON-RPC 2.0 with the three methods a tool client
+needs (`initialize`, `tools/list`, `tools/call`). It is a stand-in for an MCP
+server, not an implementation of the protocol: use it to prepare the
+experiment before the real SDK is installed.
+
+Requests are served on threads, so two calls can be open at once and answers
+can leave in another order than the requests arrived.
+
+  --mode shared      the tool runs inside this process (the negative control)
+  --mode dedicated   every call starts one `worker.py` process and, with
+                     --records, writes a broker record for it
+"""
+import argparse
+import json
+import os
+import subprocess
+import sys
+import threading
+import time
+import uuid
+
+import worker
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+TOOL = {
+    "name": "hold_marker",
+    "description": "Open one marker file and hold it open.",
+    "inputSchema": {
+        "type": "object",
+        "properties": {"name": {"type": "string"}, "hold_s": {"type": "number"}},
+        "required": ["name"],
+    },
+}
+# Version of the broker record written with --records. Experiment only: it is
+# not a pasu-events record.
+RECORD_VERSION = 1
+
+
+class Server:
+    def __init__(self, options):
+        self.options = options
+        self.out = threading.Lock()
+        self.records = threading.Lock()
+        self.session = uuid.uuid4().hex
+        self.sequence = 0
+
+    def reply(self, message):
+        with self.out:
+            sys.stdout.write(json.dumps(message) + "\n")
+            sys.stdout.flush()
+
+    def record(self, entry):
+        if not self.options.records:
+            return
+        with self.records, open(self.options.records, "a", encoding="utf-8") as log:
+            log.write(json.dumps({"version": RECORD_VERSION, "session": self.session, **entry}) + "\n")
+
+    def call(self, arguments):
+        name = arguments["name"]
+        hold_s = min(float(arguments.get("hold_s", 0.2)), 5.0)
+        if self.options.mode == "shared":
+            return worker.run(self.options.directory, name, hold_s)
+        with self.records:
+            self.sequence += 1
+            key = f"{self.session}-{self.sequence}"
+        started = time.time_ns()
+        process = subprocess.Popen(
+            [sys.executable, os.path.join(HERE, "worker.py")],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
+        )
+        # The broker's own request key. It is not the transport request
+        # identifier and not a model's call identifier.
+        self.record({"kind": "worker_start", "request": key, "pid": process.pid, "at_ns": started})
+        request = {"directory": self.options.directory, "name": name, "hold_s": hold_s}
+        output, _ = process.communicate(json.dumps(request) + "\n")
+        self.record({
+            "kind": "worker_end", "request": key, "pid": process.pid,
+            "at_ns": time.time_ns(), "exit": process.returncode,
+        })
+        if process.returncode != 0:
+            raise RuntimeError("the worker failed")
+        return {**json.loads(output), "request": key}
+
+    def handle(self, message):
+        method, identifier = message.get("method"), message.get("id")
+        try:
+            if method == "initialize":
+                result = {"serverInfo": {"name": "pasu-experiment", "mode": self.options.mode}}
+            elif method == "tools/list":
+                result = {"tools": [TOOL]}
+            elif method == "tools/call" and message["params"]["name"] == TOOL["name"]:
+                done = self.call(message["params"].get("arguments", {}))
+                result = {"content": [{"type": "text", "text": json.dumps(done)}]}
+            else:
+                raise KeyError(f"unknown method or tool: {method}")
+        except Exception as error:  # every failure is an error reply, never a crash
+            self.reply({"jsonrpc": "2.0", "id": identifier, "error": {"code": -32000, "message": str(error)}})
+            return
+        self.reply({"jsonrpc": "2.0", "id": identifier, "result": result})
+
+    def serve(self):
+        threads = []
+        for line in sys.stdin:
+            if not line.strip():
+                continue
+            thread = threading.Thread(target=self.handle, args=(json.loads(line),))
+            thread.start()
+            threads.append(thread)
+        for thread in threads:
+            thread.join()
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--mode", choices=["shared", "dedicated"], required=True)
+    parser.add_argument("--directory", required=True, help="where the marker files are")
+    parser.add_argument("--records", help="append broker records to this file (dedicated mode)")
+    Server(parser.parse_args()).serve()
