@@ -150,6 +150,49 @@ struct Opt {
     /// cannot guard. This is how an operator decides otherwise for one of them.
     #[clap(long, value_name = "PATH")]
     passthrough_path: Vec<String>,
+    /// Store every decision, with the time it was made, in this journal
+    /// database. The file is created if missing. One proxy per file.
+    ///
+    /// The journal keeps the verdict and a digest of the stderr audit line,
+    /// not the tool name or the reason. A write that fails never changes a
+    /// verdict; lost records are counted and reported at shutdown.
+    #[clap(long, value_name = "PATH")]
+    #[cfg(feature = "journal")]
+    journal: Option<std::path::PathBuf>,
+    /// The most records the journal keeps. Older ones are removed first.
+    #[clap(long, default_value_t = 100_000)]
+    #[cfg(feature = "journal")]
+    journal_limit: u32,
+}
+
+/// The journal an operator asked for, opened before anything listens: a proxy
+/// told to keep a journal that silently keeps none would mislead them.
+#[cfg(feature = "journal")]
+fn open_journal(opt: &Opt, layer: &str) -> anyhow::Result<Option<Arc<pasu_audit::JournalSink>>> {
+    let Some(path) = &opt.journal else {
+        return Ok(None);
+    };
+    let sink = pasu_audit::JournalSink::open(path, opt.journal_limit, layer)
+        .with_context(|| format!("open journal {}", path.display()))?;
+    eprintln!(
+        "pasu-proxy: decisions are stored in {} (at most {} records)",
+        path.display(),
+        opt.journal_limit
+    );
+    Ok(Some(Arc::new(sink)))
+}
+
+/// Write what is still queued, and say so if anything was lost on the way.
+#[cfg(feature = "journal")]
+fn close_journal(journal: Option<Arc<pasu_audit::JournalSink>>) {
+    let Some(stats) = journal.and_then(|sink| sink.finish()) else {
+        return;
+    };
+    eprintln!(
+        "pasu-proxy: journal stored {} record(s), lost {}",
+        stats.stored,
+        stats.failed + stats.dropped
+    );
 }
 
 /// The request-side inspectors an operator asked for, and a line per inspector
@@ -408,8 +451,41 @@ async fn main() -> anyhow::Result<()> {
     let chosen_inspectors = inspectors(&opt)?;
     let redaction = redaction_policy(&opt);
     let options = proxy_options(&opt);
-    let layer = opt.frontend.layer();
+    #[allow(unused_mut)]
+    let mut sinks: Vec<Arc<dyn AuditSink>> = vec![Arc::new(StderrAudit)];
+    #[cfg(feature = "journal")]
+    let journal = open_journal(&opt, opt.frontend.layer())?;
+    #[cfg(feature = "journal")]
+    if let Some(sink) = &journal {
+        sinks.push(sink.clone());
+    }
 
+    let served = serve(
+        &opt,
+        engine,
+        provider,
+        chosen_inspectors,
+        redaction,
+        options,
+        sinks,
+    )
+    .await;
+    #[cfg(feature = "journal")]
+    close_journal(journal);
+    served
+}
+
+/// Serve until shutdown, with or without the approval UI.
+async fn serve(
+    opt: &Opt,
+    engine: RulesetEngine,
+    provider: Arc<dyn pasu_proxy::parse::WireFormat>,
+    chosen_inspectors: Vec<Arc<dyn pasu_core::Inspector>>,
+    redaction: pasu_core::redact::Policy,
+    options: pasu_proxy::ProxyOptions,
+    mut sinks: Vec<Arc<dyn AuditSink>>,
+) -> anyhow::Result<()> {
+    let layer = opt.frontend.layer();
     match opt.ui.clone() {
         // HITL: serve the approval UI and route `Ask` through it.
         Some(ui) => {
@@ -418,8 +494,8 @@ async fn main() -> anyhow::Result<()> {
             let approver = UiApprover::new();
             let approvals = approver.state();
             let feed = AuditFeed::new(AUDIT_FEED_CAP);
-            let sink: Arc<dyn AuditSink> =
-                Arc::new(TeeSink(vec![Arc::new(StderrAudit), Arc::new(feed.clone())]));
+            sinks.push(Arc::new(feed.clone()));
+            let sink: Arc<dyn AuditSink> = Arc::new(TeeSink(sinks));
             let judge = Judge {
                 guard: Guard::with_approver(engine, approver, layer).with_sink(sink),
                 provider,
@@ -433,7 +509,7 @@ async fn main() -> anyhow::Result<()> {
                 "pasu-proxy HITL approval UI on {}",
                 access.login_url(ui_addr)
             );
-            tokio::try_join!(serve_frontend(&opt, judge), async {
+            tokio::try_join!(serve_frontend(opt, judge), async {
                 pasu_ui::serve(ui_addr, approvals, feed, access)
                     .await
                     .context("serve ui")
@@ -442,13 +518,13 @@ async fn main() -> anyhow::Result<()> {
         // No UI: `Ask` fails closed (DenyAll); decisions go to stderr JSONL.
         None => {
             let judge = Judge {
-                guard: Guard::new(engine, layer).with_sink(Arc::new(StderrAudit)),
+                guard: Guard::new(engine, layer).with_sink(Arc::new(TeeSink(sinks))),
                 provider,
                 inspectors: chosen_inspectors,
                 redaction,
                 options,
             };
-            serve_frontend(&opt, judge).await?;
+            serve_frontend(opt, judge).await?;
         }
     }
     Ok(())

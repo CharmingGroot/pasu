@@ -1,6 +1,6 @@
 # Publishing to crates.io
 
-Nine portable packages share the workspace version and one release tag. The
+Ten portable packages share the workspace version and one release tag. The
 list is `PACKAGES` in [registry.py](registry.py). GHCR images use a separate
 [images.yml](../.github/workflows/images.yml) workflow that listens to the same
 tags. The maintainer decides the version, main commit and tag timing. Each
@@ -9,8 +9,9 @@ version is permanent.
 | Order | Packages |
 | --- | --- |
 | 1 | `pasu-core`, `pasu-events`, `pasu-pii-kr` |
-| 2 | `pasu-rules`, `pasu-audit`, `pasu-ui`, `pasu-inspect-pii-kr`, `pasu-inspect-presidio` |
-| 3 | `pasu-proxy` |
+| 2 | `pasu-journal` |
+| 3 | `pasu-rules`, `pasu-audit`, `pasu-ui`, `pasu-inspect-pii-kr`, `pasu-inspect-presidio` |
+| 4 | `pasu-proxy` |
 
 Cargo works out this order when it publishes them together. A package is
 released even when it has not changed, so that one version always names one set
@@ -52,7 +53,7 @@ Configure each package at
 | Workflow filename | `release.yml` |
 | Environment name | `crates-io` |
 
-Require trusted publishing for new versions. After all nine packages are
+Require trusted publishing for new versions. After all ten packages are
 configured, set the repository variable `CRATES_IO_TRUSTED` to `true`.
 
 ## Later releases
@@ -61,7 +62,7 @@ configured, set the repository variable `CRATES_IO_TRUSTED` to `true`.
    pasu packages under `[workspace.dependencies]`. Cut the changelog section.
 2. Merge the release branch into `main` and wait for CI.
 3. Push an annotated `vX.Y.Z` tag on that commit with explicit approval. The
-   workflow requires a commit on `main` and the same version in all nine
+   workflow requires a commit on `main` and the same version in all ten
    packages.
 4. Compare the workflow commit with the approved one, then approve the
    `crates-io` deployment in Actions.

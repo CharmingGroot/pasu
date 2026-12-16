@@ -68,6 +68,7 @@ flowchart TD
 | Package | Direct internal dependencies | Constraints |
 | --- | --- | --- |
 | pasu-journal | pasu-events | Explicit selection for bounded SQLite replay. |
+| pasu-audit `journal` | pasu-events, pasu-journal | Optional sink that stores guard decisions. Off by default. |
 | pasu-events | None | Explicit selection, independent of the guard. |
 | pasu-core | None | Guard contracts and decisions. No concrete engines. |
 | pasu-pii-kr | None | Standalone library. The default features are `yaml` and `ko`. |

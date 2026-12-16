@@ -7,6 +7,7 @@ readme = "README.md"
 include = [
     "/src/**/*.rs",
     "/examples/**/*.rs",
+    "/tests/**/*.rs",
     "/README.md",
     "/LICENSE",
 ]
@@ -26,10 +27,17 @@ opentelemetry = { version = "0.27", optional = true }
 opentelemetry_sdk = { version = "0.27", optional = true, features = ["rt-tokio"] }
 opentelemetry-otlp = { version = "0.27", optional = true, features = ["grpc-tonic"] }
 
+# Storing decisions needs SQLite — gated behind `journal` for the same reason.
+pasu-events = { workspace = true, optional = true }
+pasu-journal = { workspace = true, optional = true }
+sha2 = { version = "0.10", optional = true }
+
 [features]
+journal = ["dep:pasu-events", "dep:pasu-journal", "dep:sha2"]
 otel = ["dep:opentelemetry", "dep:opentelemetry_sdk", "dep:opentelemetry-otlp"]
 
 [dev-dependencies]
+tempfile = "3"
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "time"] }
 
 [package.metadata.docs.rs]

@@ -14,6 +14,7 @@ outside the workspace, on the declared Rust minimum.
 | --- | --- |
 | `pasu-core` | A downstream guard with a custom rule engine denies when the audit sink fails. |
 | `pasu-events` | Records replay and unsupported versions are refused. |
+| `pasu-journal` | Records replay after a restart, eviction is reported and write failures are counted. |
 | `pasu-pii-kr` | Four feature combinations pass. Without YAML, regex is the only dependency. |
 | `pasu-rules` | Policies parse, unmatched events are denied and unknown event kinds are denied. |
 | `pasu-ui` | Assets are packaged. Requests without the access token are refused. |
@@ -26,14 +27,13 @@ outside the workspace, on the declared Rust minimum.
 
 | Track | Package | Required pasu packages | Release constraint |
 | --- | --- | --- | --- |
-| Storage | `pasu-journal` | `pasu-events` | [Draft #130](https://github.com/CharmingGroot/pasu/pull/130), v0.4. Keep `publish = false` until API review, approval, SQLite version checks, replay and loss tests pass. |
 | Linux 1 | `pasu-ebpf-common` | None | Verify kernel and userspace ABI, including the optional `user` feature. |
 | Linux 2 | `pasu-ebpf` | `pasu-ebpf-common` | Validate the kernel target using nightly and bpf-linker. This is the kernel program. |
 | Linux 3 | `pasu-egress` | `pasu-core`, `pasu-audit`, `pasu-ebpf-common`, `pasu-ebpf` | Resolve the kernel build input in an isolated registry consumer and run privileged Linux E2E. |
 | Linux 4 | `pasu-cli` | `pasu-audit`, `pasu-egress`, `pasu-rules` | Verify the installed `pasu` command and process lifecycle. |
 | Linux 4 | `pasu-daemon` | `pasu-audit`, `pasu-egress`, `pasu-rules` | Verify policy loading, startup failure and shutdown on Linux. |
 
-The storage track can proceed independently. Keep Linux distribution
+Keep Linux distribution
 on its existing path until both blockers are resolved.
 
 1. Replace the five Git-only Aya declarations with verified registry versions

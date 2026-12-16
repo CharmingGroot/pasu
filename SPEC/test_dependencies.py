@@ -75,6 +75,9 @@ class CompositionTest(unittest.TestCase):
             "pasu-proxy --no-default-features --features presidio": proxy | presidio,
             "pasu-audit": audit,
             "pasu-audit --features otel": audit | {"opentelemetry-otlp"},
+            "pasu-audit --features journal": audit | {"pasu-journal", "pasu-events"},
+            "pasu-proxy --no-default-features --features journal":
+                proxy | audit | {"pasu-journal", "pasu-events"},
             "pasu-cli": linux | {"pasu-cli"},
             "pasu-daemon": linux | {"pasu-daemon"},
             "pasu-pii-kr --no-default-features": {"pasu-pii-kr"},

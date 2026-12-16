@@ -16,6 +16,10 @@
 #![forbid(unsafe_code)]
 // 공개 API 문서 누락을 조용히 통과시키지 않는다(crates.io 배포 대상).
 #![warn(missing_docs)]
+#[cfg(feature = "journal")]
+pub mod journal;
+#[cfg(feature = "journal")]
+pub use journal::{JournalError, JournalSink};
 #[cfg(feature = "otel")]
 pub mod otel;
 #[cfg(feature = "otel")]

@@ -1435,7 +1435,11 @@ dependencies = [
  "opentelemetry-otlp",
  "opentelemetry_sdk",
  "pasu-core",
+ "pasu-events",
+ "pasu-journal",
  "serde_json",
+ "sha2",
+ "tempfile",
  "tokio",
 ]
 
@@ -1569,6 +1573,7 @@ dependencies = [
  "clap",
  "criterion",
  "envoy-types",
+ "pasu-audit",
  "pasu-core",
  "pasu-inspect-pii-kr",
  "pasu-inspect-presidio",

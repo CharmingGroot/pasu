@@ -58,7 +58,7 @@ class Workspace(unittest.TestCase):
         default = set(self.data["workspace_default_members"])
         expected = {
             p["name"] for p in self.data["packages"]
-            if p["publish"] != [] and (p["id"] in default or p["name"] == "pasu-events")
+            if p["publish"] != [] and (p["id"] in default or p["name"] in ("pasu-events", "pasu-journal"))
         }
         self.assertEqual(set(PACKAGES), expected)
 
