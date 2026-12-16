@@ -220,6 +220,10 @@ The Linux rows require a Linux kernel and the eBPF toolchain to build and run.
 | Purpose | Cargo arguments | What the selection provides |
 | --- | --- | --- |
 | Replay observations | `-p pasu-events` | Versioned records and run attribution. |
+| Normalize host and span input | `-p pasu-observe` | Records bound to a cgroup lifetime. Events only. |
+| Store and replay records | `-p pasu-journal` | SQLite store and events. No guard package. |
+| Relate records in memory | `-p pasu-correlation` | Relations and events. No SQLite, network runtime or eBPF toolchain. |
+| Analyze stored records | `-p pasu-analyze` | The program, correlation, journal and events. Always links SQLite. No guard package. |
 | Embedded guard | `-p pasu-core` | Application supplies the rule engine and any sinks. |
 | Embedded YAML policy | `-p pasu-rules` | Rule engine and core. No network front end. |
 | Standalone PII scanner | `-p pasu-pii-kr --no-default-features` | Regex scanner without YAML loading or Korean validators. |
@@ -230,6 +234,18 @@ The Linux rows require a Linux kernel and the eBPF toolchain to build and run.
 | Audit export | `-p pasu-audit --features otel` | Optional OTLP exporter. The host must instantiate the sink. |
 | Run a guarded command | `-p pasu-cli` | Linux binary `pasu`, policy, egress and audit. |
 | Guard a configured scope | `-p pasu-daemon` | Linux daemon with the same internal dependencies as the CLI. |
+
+`pasu-analyze` takes run record files and journals. A run of
+`replay --events` alone opens no database, but the program is built with the
+journal reader either way, so selecting it resolves SQLite. A consumer that
+must not link SQLite selects `pasu-correlation` and reads the records itself.
+The journal reaches a guard only through the `journal` feature of
+`pasu-audit`, `pasu-proxy`, `pasu-cli` and `pasu-daemon`, which is off by default.
+
+[test_dependencies.py](test_dependencies.py) resolves each row and compares
+the internal packages with the expected set. It also fails when a selection
+resolves SQLite, a network runtime or the eBPF toolchain that its row does
+not allow, and when a selection that should have one resolves none.
 
 The proxy alone does not enforce kernel egress. The CLI does not route model
 requests through the proxy automatically. Configure both paths when both
