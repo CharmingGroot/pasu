@@ -13,9 +13,7 @@ use pasu_events::{Clock, Event, Kind, Quality, Reference, Target, Time, VERSION}
 
 /// The release of `open-telemetry/semantic-conventions-genai` this module reads.
 pub const SEMCONV_VERSION: &str = "0.1.0";
-/// The [`Reference::source`] of a tool call identifier supplied by the model.
-/// A decision about the same call carries the same reference.
-pub const TOOL_CALL: &str = "gen_ai.tool.call";
+pub use pasu_events::TOOL_CALL;
 /// The resource attribute an application sets to claim a run. `pasu run`
 /// exports it to the command through `OTEL_RESOURCE_ATTRIBUTES`.
 pub const RUN_ATTRIBUTE: &str = "pasu.run.id";

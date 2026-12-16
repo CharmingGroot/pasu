@@ -196,6 +196,8 @@ fn an_egress_decision_names_the_endpoint_and_a_bad_subject_is_kept_without_one()
     sink.record(&record("egress", &egress("api.example.com")));
     sink.record(&record("egress", &egress("2001:db8::1")));
     sink.record(&record("app", &tool("bad\u{7}name")));
+    sink.record(&record("app", &tool("read")).with_call(Some("call_9")));
+    sink.record(&record("app", &tool("read")).with_call(Some("bad\u{7}id")));
     sink.finish().unwrap();
 
     let stored = observations(&path);
@@ -209,6 +211,16 @@ fn an_egress_decision_names_the_endpoint_and_a_bad_subject_is_kept_without_one()
     assert_eq!(stored[1].target, endpoint("2001:db8::1"));
     assert_eq!(stored[2].target, None);
     assert_eq!(stored[2].kind, Kind::Decision);
+    // A decision carries the reference the tool request has, so they join.
+    assert_eq!(
+        stored[3].cause,
+        Some(pasu_events::Reference {
+            source: pasu_events::TOOL_CALL.into(),
+            id: "call_9".into()
+        })
+    );
+    assert_eq!(stored[3].target, Some(Target::Tool("read".into())));
+    assert_eq!((&stored[4].cause, &stored[4].target), (&None, &None));
 }
 
 #[test]

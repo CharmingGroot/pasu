@@ -136,15 +136,17 @@ fn tool_calls(v: Option<&Value>) -> Option<Vec<ToolCall>> {
         .map(|item| {
             let function = item.get("function")?;
             let name = function.get("name")?.as_str()?;
-            match function.get("arguments") {
+            let call = match function.get("arguments") {
                 None | Some(Value::Null) => Some(ToolCall::from_raw_arguments(name, "")),
                 Some(Value::String(raw)) => Some(ToolCall::from_raw_arguments(name, raw)),
                 Some(obj @ Value::Object(_)) => Some(ToolCall {
                     name: name.to_string(),
                     arguments: obj.to_string(),
+                    id: None,
                 }),
                 Some(_) => None,
-            }
+            };
+            call.map(|call| call.with_id(crate::parse::call_id(item.get("id"))))
         })
         .collect()
 }

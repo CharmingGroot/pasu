@@ -54,6 +54,8 @@ async fn may_run(tool: &str, arguments: &str) -> bool {
   then `allow` or `deny` with the answer. An `ask` without an answer was
   cancelled or interrupted. Exclude `ask` when counting final verdicts.
 - The audit subject is the tool name or `host:port`. Tool arguments are excluded.
+- `decide_call` labels the records with the provider's tool call identifier.
+  The label is not serialized and never changes a verdict.
 - `set_enabled(false)` allows every action without evaluation or an audit record.
 - `EventKind` is non-exhaustive. Give every `match` a wildcard arm that denies.
 - The `redact` module replaces findings with a fixed placeholder such as

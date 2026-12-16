@@ -69,6 +69,9 @@ that stamps each decision with the time and submits it to a worker. Build
 - The record holds the verdict, the time, the tool name or destination and the
   SHA-256 of the four-field JSONL line. The reason is left out. Join on the
   digest with a JSONL sink to recover it.
+- A decision about a tool call the provider identified carries `cause` with
+  source `gen_ai.tool.call` and that identifier, the reference a tool request
+  read from a GenAI span has.
 - A lost record never changes a verdict. The next accepted record follows a
   `gap` record whose evidence is `lost:<count>`.
 - An approval takes two decision records, `ask` and the answer.

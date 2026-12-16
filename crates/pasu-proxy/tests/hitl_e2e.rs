@@ -157,6 +157,10 @@ async fn ask_is_held_then_approved_and_the_call_proceeds() {
         "해소된 항목은 대기열에서 빠진다"
     );
     assert_eq!(verdicts(&feed), [VerdictKind::Ask, VerdictKind::Allow]);
+    // Both records name the provider's call, so the request, the hold and
+    // the answer can be joined later.
+    let calls: Vec<_> = feed.recent().iter().map(|r| r.call.clone()).collect();
+    assert_eq!(calls, [Some("c1".to_string()), Some("c1".to_string())]);
 }
 
 #[tokio::test]
