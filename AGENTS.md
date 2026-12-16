@@ -72,7 +72,9 @@ scanner, inspector adapters, kernel ABI and binary-only wiring in shared package
 
 ## Working rules (essentials — full text in CLAUDE.md)
 
-- **Conventional Commits**: `type(scope): description` (scope = `proxy`/`egress`/`ebpf`/`rules`/`ui`/`audit`/`core`/`ci`/`docs`).
+- Follow [SPEC/conventions.md](SPEC/conventions.md) for issues, commits, PRs
+  and review replies. Use formal Korean, explicit subjects and concise lists.
+  Use `type(scope): 한국어 변경 요약` for commit and PR titles.
 - **DCO sign-off**: `git commit -s`. **No AI-authorship attribution** (no `Co-Authored-By: Claude`).
 - **Branch → PR → CI green → merge.** Feature branches off `release/vX.Y`, never commit to `main` or a release branch directly. The user merges to `main`.
 - **One PR = one problem.**

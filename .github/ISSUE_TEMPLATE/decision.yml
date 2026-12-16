@@ -1,0 +1,54 @@
+name: 설계 결정
+description: 대안별 비용, 의존 방향과 선택 근거를 검토한다.
+labels: ["type:decision", "status:open-question"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        보안 취약점은 [비공개 신고 절차](https://github.com/CharmingGroot/pasu/security/policy)를 따른다.
+        인증 정보, 개인 경로, 내부 주소와 고객 데이터는 첨부하지 않는다.
+
+        제목에는 대상과 검토할 쟁점을 명시한다. 본문은 한국어 문어체로 작성한다.
+        문단 사이에 빈 줄을 두고 순서가 있는 절차와 독립 항목을 구분한다.
+  - type: textarea
+    id: context
+    attributes:
+      label: 배경
+      description: 결정이 필요한 제약과 영향을 받는 계약을 명시한다.
+      placeholder: |
+        재생 도구가 가드 구현 없이 관측 기록을 읽을 수 있어야 한다.
+    validations:
+      required: true
+  - type: textarea
+    id: options
+    attributes:
+      label: 선택지
+      description: 각 대안의 비용, 의존 방향과 호환성 영향을 같은 기준으로 비교한다.
+      placeholder: |
+        - 기존 계약을 확장하면 가드의 공개 API에 영향을 준다.
+        - 별도 계약을 정의하면 변환 검증이 필요하다.
+    validations:
+      required: true
+  - type: textarea
+    id: decision
+    attributes:
+      label: 결정
+      description: 검토 전에는 미정으로 표시한다. 결정 후 선택한 대안과 근거를 기록한다.
+      placeholder: |
+        미정
+    validations:
+      required: true
+  - type: textarea
+    id: impact
+    attributes:
+      label: 영향
+      description: 호환성, 구현 순서와 후속 검증 항목을 작성한다.
+      placeholder: |
+        - 기존 감사 기록과의 호환성을 검증한다.
+    validations:
+      required: true
+  - type: textarea
+    id: followup
+    attributes:
+      label: 후속 결정
+      description: 미결 항목과 관련 이슈를 체크리스트로 관리한다.
