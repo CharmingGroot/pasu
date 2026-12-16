@@ -9,7 +9,7 @@ pub use import::{Imported, LegacyDecision};
 use pasu_events::Event;
 use sqlite::{Connection, OpenFlags, State};
 use std::path::Path;
-use storage::{insert, integer, lookup, text, Transaction};
+use storage::{blob, genesis, insert, integer, link, lookup, origin, text, Transaction};
 pub use worker::{Stats, Submit, Worker};
 
 #[cfg(doctest)]
@@ -102,7 +102,48 @@ pub struct Journal {
     limit: u32,
 }
 
+/// The newest schema. Version 1 has no chain and is upgraded by a writer.
+const SCHEMA: i64 = 2;
+const APPLICATION: i64 = 1347638602;
+const CHAIN_TABLE: &str = "CREATE TABLE chain(singleton INTEGER PRIMARY KEY CHECK(singleton=1),
+    store BLOB NOT NULL, origin_seq INTEGER NOT NULL, origin_link BLOB NOT NULL)";
+
+/// Start a chain after the rows already present, which stay outside it.
+fn start_chain(db: &Connection) -> Result<(), Error> {
+    db.execute(CHAIN_TABLE)?;
+    db.execute(
+        "INSERT INTO chain VALUES(1, randomblob(16),
+            (SELECT coalesce(max(seq),0) FROM events), zeroblob(32))",
+    )?;
+    let store = origin(db)?.2;
+    let mut query = db.prepare("UPDATE chain SET origin_link=?1")?;
+    query.bind((1, &genesis(&store)[..]))?;
+    query.next()?;
+    Ok(())
+}
+
 fn trim(db: &Connection, limit: u32) -> Result<(), Error> {
+    // The chain restarts at the newest row removed, so what is left still
+    // verifies and a row removed any other way does not.
+    let mut newest = db.prepare(
+        "SELECT seq,link FROM events WHERE seq <= (SELECT max(seq) FROM events) - ?1
+        ORDER BY seq DESC LIMIT 1",
+    )?;
+    newest.bind((1, i64::from(limit)))?;
+    if newest.next()? == State::Row {
+        let seq: i64 = newest.read(0)?;
+        let mut moved = match blob(&newest, 1)? {
+            Some(link) => {
+                let mut q = db.prepare("UPDATE chain SET origin_seq=?1, origin_link=?2")?;
+                q.bind((2, &link[..]))?;
+                q
+            }
+            // A row from before the chain: the start moves, the link stays.
+            None => db.prepare("UPDATE chain SET origin_seq=?1")?,
+        };
+        moved.bind((1, seq))?;
+        moved.next()?;
+    }
     let mut query =
         db.prepare("DELETE FROM events WHERE seq <= (SELECT max(seq) FROM events) - ?1")?;
     query.bind((1, i64::from(limit)))?;
@@ -141,6 +182,7 @@ fn rows(db: &Connection, after: i64, count: u32) -> Result<Vec<(i64, Record)>, E
 /// neither read nor moved.
 pub struct Reader {
     db: Connection,
+    chained: bool,
 }
 
 impl Reader {
@@ -152,12 +194,15 @@ impl Reader {
         }
         let mut db = Connection::open_with_flags(path, OpenFlags::new().with_read_only())?;
         db.set_busy_timeout(BUSY_TIMEOUT_MS)?;
-        if integer(&db, "PRAGMA user_version")? != 1
-            || integer(&db, "PRAGMA application_id")? != 1347638602
+        let version = integer(&db, "PRAGMA user_version")?;
+        if !(1..=SCHEMA).contains(&version) || integer(&db, "PRAGMA application_id")? != APPLICATION
         {
             return Err(Error::Schema);
         }
-        Ok(Self { db })
+        Ok(Self {
+            db,
+            chained: version >= 2,
+        })
     }
 
     /// Up to `count` records after sequence `after`. `missing` counts the
@@ -178,6 +223,125 @@ impl Reader {
         let missing = records.first().map_or(0, |(seq, _)| seq - after - 1);
         Ok(Page { records, missing })
     }
+
+    /// Check every stored record against the hash chain.
+    ///
+    /// # Errors
+    /// On a storage error. A broken chain is a [`Finding`], not an error.
+    pub fn verify(&self) -> Result<Chain, Error> {
+        if !self.chained {
+            return Ok(Chain {
+                store: String::new(),
+                first: 0,
+                records: 0,
+                unchained: 0,
+                head: None,
+                finding: Finding::NoChain,
+            });
+        }
+        let tx = Transaction::read(&self.db)?;
+        let (origin_seq, mut previous, store) = origin(&self.db)?;
+        let mut q = self
+            .db
+            .prepare("SELECT seq,body,link FROM events ORDER BY seq")?;
+        let (mut expected, mut records, mut unchained) = (origin_seq + 1, 0, 0);
+        let mut finding = Finding::Intact;
+        while q.next()? == State::Row {
+            let seq: i64 = q.read(0)?;
+            if seq <= origin_seq {
+                // Written before the chain started, or kept past a trim.
+                unchained += 1;
+                continue;
+            }
+            if seq != expected {
+                finding = Finding::Missing {
+                    from: expected,
+                    to: seq - 1,
+                };
+                break;
+            }
+            let body = text(&q, 1);
+            let stored = blob(&q, 2);
+            match (body, stored) {
+                (Ok(body), Ok(Some(stored))) if stored == link(&previous, seq, &body) => {
+                    previous = stored;
+                }
+                _ => {
+                    finding = Finding::Altered { seq };
+                    break;
+                }
+            }
+            expected += 1;
+            records += 1;
+        }
+        // SQLite keeps the highest sequence number it ever assigned.
+        if finding == Finding::Intact {
+            let mut q = self
+                .db
+                .prepare("SELECT seq FROM sqlite_sequence WHERE name='events'")?;
+            if q.next()? == State::Row {
+                let assigned: i64 = q.read(0)?;
+                if assigned >= expected {
+                    finding = Finding::Missing {
+                        from: expected,
+                        to: assigned,
+                    };
+                }
+            }
+        }
+        tx.commit()?;
+        Ok(Chain {
+            store: hex(&store),
+            first: origin_seq + 1,
+            records,
+            unchained,
+            head: (finding == Finding::Intact).then(|| hex(&previous)),
+            finding,
+        })
+    }
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// What a chain check found first.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Finding {
+    /// Every record from [`Chain::first`] on is the record that was written,
+    /// in the order it was written, with none removed between them.
+    Intact,
+    /// The file predates the chain. Nothing can be said.
+    NoChain,
+    /// The record at this sequence number, or its link, is not what was
+    /// written. Two records that were exchanged are reported here.
+    Altered { seq: i64 },
+    /// These sequence numbers were assigned and their records are gone.
+    /// Retention does not cause this: it moves the start of the chain.
+    Missing { from: i64, to: i64 },
+}
+
+/// The result of [`Reader::verify`].
+///
+/// An intact chain says the file was not changed in a way the chain covers.
+/// It says nothing about whether the records were true when written. Without
+/// a head kept outside the file, a rewrite of the whole file and the removal
+/// of the newest records together with SQLite's own counter cannot be ruled
+/// out: compare [`Chain::head`] with a copy stored elsewhere.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Chain {
+    /// Identifies this file, in hex. Random, set when the chain started.
+    pub store: String,
+    /// The first sequence number the chain covers. Earlier records were
+    /// removed by retention or written before the chain.
+    pub first: i64,
+    /// Records checked and found intact before the finding.
+    pub records: u64,
+    /// Records present that the chain does not cover.
+    pub unchained: u64,
+    /// The link of the newest record, in hex. None unless intact.
+    pub head: Option<String>,
+    pub finding: Finding,
 }
 
 impl Journal {
@@ -217,14 +381,20 @@ impl Journal {
                     CREATE TABLE progress(singleton INTEGER PRIMARY KEY CHECK(singleton=1),
                         cursor INTEGER NOT NULL CHECK(cursor>=0));
                     INSERT INTO progress VALUES(1,0);
-                    PRAGMA application_id=1347638602;
-                    PRAGMA user_version=1;",
+                    PRAGMA application_id=1347638602;",
                 )?;
+                db.execute("ALTER TABLE events ADD COLUMN link BLOB")?;
+                start_chain(&db)?;
+                db.execute(format!("PRAGMA user_version={SCHEMA}"))?;
             }
-            1 => {
-                let app = integer(&db, "PRAGMA application_id")?;
-                if app != 1347638602 {
+            version @ (1 | SCHEMA) => {
+                if integer(&db, "PRAGMA application_id")? != APPLICATION {
                     return Err(Error::Schema);
+                }
+                if version == 1 {
+                    db.execute("ALTER TABLE events ADD COLUMN link BLOB")?;
+                    start_chain(&db)?;
+                    db.execute(format!("PRAGMA user_version={SCHEMA}"))?;
                 }
             }
             _ => return Err(Error::Schema),

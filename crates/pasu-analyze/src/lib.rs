@@ -12,7 +12,7 @@ use pasu_correlation::{
     Analysis, Cause, CauseLevel, Edge, Incident, Key, Level, Membership, Note, Reason,
 };
 use pasu_events::Event;
-use pasu_journal::{Reader, Record};
+use pasu_journal::{Chain, Finding, Reader, Record};
 use serde_json::{json, Value};
 
 /// What was read, and what was not.
@@ -24,6 +24,8 @@ pub struct Input {
     pub skipped: u64,
     /// Journal rows evicted before they were read.
     pub evicted: u64,
+    /// The hash chain check of each journal, in the order given.
+    pub chains: Vec<Chain>,
 }
 
 impl Input {
@@ -54,6 +56,11 @@ impl Input {
     pub fn read_journal(&mut self, path: &Path) -> anyhow::Result<()> {
         let reader =
             Reader::open(path).with_context(|| format!("open journal {}", path.display()))?;
+        self.chains.push(
+            reader
+                .verify()
+                .with_context(|| format!("check journal {}", path.display()))?,
+        );
         let mut after = 0;
         loop {
             let page = reader
@@ -119,6 +126,72 @@ fn note(note: &Note) -> Value {
         Note::AmbiguousCall(id) => json!({"kind": "ambiguous_call", "call": id}),
         Note::UnrecordedRun(run) => json!({"kind": "unrecorded_run", "run": run}),
     }
+}
+
+/// A chain check as JSON. `verified` is true only for an intact chain.
+#[must_use]
+pub fn chain(chain: &Chain) -> Value {
+    let finding = match &chain.finding {
+        Finding::Intact => json!({"kind": "intact"}),
+        Finding::NoChain => json!({"kind": "no_chain"}),
+        Finding::Altered { seq } => json!({"kind": "altered", "seq": seq}),
+        Finding::Missing { from, to } => json!({"kind": "missing", "from": from, "to": to}),
+    };
+    json!({
+        "verified": chain.finding == Finding::Intact,
+        "finding": finding,
+        "store": chain.store,
+        "first": chain.first,
+        "records": chain.records,
+        "unchained": chain.unchained,
+        "head": chain.head,
+    })
+}
+
+/// One line that says what a chain check found and what it cannot rule out.
+#[must_use]
+pub fn chain_line(chain: &Chain, expected_head: Option<&str>) -> String {
+    match (&chain.finding, &chain.head) {
+        (Finding::Intact, Some(head)) => {
+            let anchored = match expected_head {
+                Some(want) if want.eq_ignore_ascii_case(head) => {
+                    "The head matches the one supplied.".to_string()
+                }
+                Some(_) => "The head DIFFERS from the one supplied.".to_string(),
+                None => "No head was supplied, so a rewrite of the whole file or the removal \
+                         of its newest records cannot be ruled out."
+                    .to_string(),
+            };
+            format!(
+                "intact: {} record(s) from sequence {}, {} outside the chain. head {head}. {anchored}",
+                chain.records, chain.first, chain.unchained
+            )
+        }
+        (Finding::Altered { seq }, _) => format!(
+            "ALTERED at sequence {seq}: the record or its link is not what was written. \
+             {} record(s) before it verify.",
+            chain.records
+        ),
+        (Finding::Missing { from, to }, _) => format!(
+            "MISSING sequence {from} to {to}: records were removed outside retention. \
+             {} record(s) before them verify.",
+            chain.records
+        ),
+        _ => "no chain: the file was written before chains existed and nothing can be said."
+            .to_string(),
+    }
+}
+
+/// Whether a check passes: intact, and equal to the expected head if given.
+#[must_use]
+pub fn chain_passes(chain: &Chain, expected_head: Option<&str>) -> bool {
+    chain.finding == Finding::Intact
+        && expected_head.is_none_or(|want| {
+            chain
+                .head
+                .as_deref()
+                .is_some_and(|head| head.eq_ignore_ascii_case(want))
+        })
 }
 
 fn keys(keys: &[Key]) -> Vec<String> {
@@ -198,6 +271,9 @@ pub fn report(input: &Input, analysis: &Analysis) -> Value {
             "skipped": input.skipped,
             "evicted": input.evicted,
         },
+        // A quality of the stored file, apart from every relation: an intact
+        // chain raises no level and a broken one is not hidden.
+        "integrity": input.chains.iter().map(chain).collect::<Vec<_>>(),
         "notes": analysis.notes.iter().map(note).collect::<Vec<_>>(),
         "incidents": analysis.incidents.iter().map(incident).collect::<Vec<_>>(),
         "unattributed": keys(&analysis.unattributed),
@@ -217,6 +293,9 @@ pub fn summary(input: &Input, analysis: &Analysis) -> String {
         input.evicted,
         analysis.rules
     );
+    for checked in &input.chains {
+        let _ = writeln!(out, "journal {}", chain_line(checked, None));
+    }
     for incident in &analysis.incidents {
         let state = if incident.complete {
             "complete"

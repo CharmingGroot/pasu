@@ -1436,6 +1436,7 @@ dependencies = [
  "pasu-events",
  "pasu-journal",
  "serde_json",
+ "sqlite",
  "tempfile",
 ]
 

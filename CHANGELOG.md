@@ -81,6 +81,12 @@ All notable changes to pasu are documented here. The format follows
   pages a journal by sequence number without reading or moving the consumer
   cursor. ([#120](https://github.com/CharmingGroot/pasu/issues/120),
   [#148](https://github.com/CharmingGroot/pasu/issues/148))
+- **Journal hash chain.** Journal schema 2 links every record to the one
+  before it. `pasu-analyze verify` reports the first changed, exchanged or
+  removed record and exits with 1, and takes `--expect-head` to compare with a
+  head kept outside the file. Retention is not reported. A schema 1 file is
+  upgraded by a writer and its earlier rows stay outside the chain.
+  ([#158](https://github.com/CharmingGroot/pasu/issues/158))
 
 ## [0.3.0] - 2026-12-16
 
