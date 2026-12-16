@@ -23,6 +23,10 @@ libc = { workspace = true }
 serde_json = { workspace = true }
 tokio = { workspace = true, features = ["macros", "rt", "rt-multi-thread", "sync"] }
 
+[features]
+# `--journal`: keep kernel drops, with their time, in a pasu-journal database.
+journal = ["pasu-audit/journal"]
+
 [[bin]]
 name = "pasu"
 path = "src/main.rs"

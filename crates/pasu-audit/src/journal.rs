@@ -16,7 +16,7 @@
 
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use pasu_core::{AuditRecord, AuditSink, VerdictKind};
@@ -44,6 +44,25 @@ impl std::error::Error for JournalError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         Some(&self.0)
     }
+}
+
+/// Open a journal and add it to the sinks a guard already writes to.
+///
+/// Returns the combined sink for the guard and the journal itself, which the
+/// caller keeps to [`JournalSink::finish`] on shutdown.
+///
+/// # Errors
+/// See [`JournalSink::open`].
+pub fn add_journal(
+    existing: Option<Arc<dyn AuditSink>>,
+    path: impl AsRef<Path>,
+    limit: u32,
+    source: &str,
+) -> Result<(Arc<dyn AuditSink>, Arc<JournalSink>), JournalError> {
+    let journal = Arc::new(JournalSink::open(path, limit, source)?);
+    let mut sinks: Vec<Arc<dyn AuditSink>> = existing.into_iter().collect();
+    sinks.push(journal.clone());
+    Ok((Arc::new(crate::Tee(sinks)), journal))
 }
 
 /// Stores decisions in a journal on a background thread.

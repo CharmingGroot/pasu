@@ -45,6 +45,9 @@ All notable changes to pasu are documented here. The format follows
   `pasu run --events` passes the run identifier to the command as the
   `pasu.run.id` resource attribute.
   ([#155](https://github.com/CharmingGroot/pasu/issues/155))
+- `pasu run` and `pasu-daemon` built with the `journal` feature take
+  `--journal <path>` and store kernel drops with their time and destination.
+  ([#148](https://github.com/CharmingGroot/pasu/issues/148))
 
 ## [0.3.0] - 2026-12-16
 
