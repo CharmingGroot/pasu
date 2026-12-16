@@ -1,37 +1,68 @@
-# Registry rollout
+# Distribution of workspace members
 
-[Task #126](https://github.com/CharmingGroot/pasu/issues/126) covers the first
-release of the portable packages. The [publishing guide](publishing.md) lists
-them and describes the procedure. This page records what each one must prove and
-which packages stay out of the registry.
+Every workspace member is in exactly one class, declared in
+[registry.py](registry.py) and checked by [test_registry.py](test_registry.py).
+The class is a decision. It is not derived from whether a member is in the
+default build: `pasu-events` and `pasu-journal` are outside the default build
+and in the registry list. Tracked in [#179](https://github.com/CharmingGroot/pasu/issues/179). The procedure for
+a release is in the [publishing guide](publishing.md) and
+[task #126](https://github.com/CharmingGroot/pasu/issues/126).
 
-## Portable packages
+| Class | Distributed as | Members |
+| --- | --- | --- |
+| Registry | crates.io, by the release workflow | The ten packages of `PACKAGES` |
+| Container image | The proxy and guard images | The five Linux packages of `IMAGES` |
+| Internal | Not distributed | The three packages of `INTERNAL`, with `publish = false` |
 
-`packaging/check-crate.sh` tests every package from its unpacked archive,
-outside the workspace, on the declared Rust minimum.
+## Registry packages
 
-| Package | Acceptance check |
-| --- | --- |
-| `pasu-core` | A downstream guard with a custom rule engine denies when the audit sink fails. |
-| `pasu-events` | Records replay and unsupported versions are refused. |
-| `pasu-journal` | Records replay after a restart, eviction is reported and write failures are counted. |
-| `pasu-pii-kr` | Four feature combinations pass. Without YAML, regex is the only dependency. |
-| `pasu-rules` | Policies parse, unmatched events are denied and unknown event kinds are denied. |
-| `pasu-ui` | Assets are packaged. Requests without the access token are refused. |
-| `pasu-audit` | Default and `otel` builds pass. |
-| `pasu-inspect-presidio` | A mixed recognizer file is refused and its conversion losses are named. |
-| `pasu-inspect-pii-kr` | Findings report UTF-8 spans through the public API. |
-| `pasu-proxy` | The wire, approval and gateway tests pass against the production policy. |
+`packaging/check-crate.sh <package>` tests a package from its unpacked
+archive, outside the workspace, on the declared Rust minimum. Nine packages
+have version 0.3.0 in the registry. `pasu-journal` has none: its first
+version is published by hand with the next release.
 
-## Packages left out
+| Package | In the registry | Acceptance check |
+| --- | --- | --- |
+| `pasu-core` | 0.3.0 | A downstream guard with a custom rule engine denies when the audit sink fails. |
+| `pasu-events` | 0.3.0 | Records replay and unsupported versions are refused. |
+| `pasu-journal` | Not yet | Records replay after a restart, eviction is reported and write failures are counted. |
+| `pasu-pii-kr` | 0.3.0 | Four feature combinations pass. Without YAML, regex is the only dependency. |
+| `pasu-rules` | 0.3.0 | Policies parse, unmatched events are denied and unknown event kinds are denied. |
+| `pasu-ui` | 0.3.0 | Assets are packaged. Requests without the access token are refused. |
+| `pasu-audit` | 0.3.0 | Default and `otel` builds pass. The `journal` feature needs `pasu-journal` in the registry. |
+| `pasu-inspect-presidio` | 0.3.0 | A mixed recognizer file is refused and its conversion losses are named. |
+| `pasu-inspect-pii-kr` | 0.3.0 | Findings report UTF-8 spans through the public API. |
+| `pasu-proxy` | 0.3.0 | The wire, approval and gateway tests pass against the production policy. |
 
-| Track | Package | Required pasu packages | Release constraint |
-| --- | --- | --- | --- |
-| Linux 1 | `pasu-ebpf-common` | None | Verify kernel and userspace ABI, including the optional `user` feature. |
-| Linux 2 | `pasu-ebpf` | `pasu-ebpf-common` | Validate the kernel target using nightly and bpf-linker. This is the kernel program. |
-| Linux 3 | `pasu-egress` | `pasu-core`, `pasu-audit`, `pasu-ebpf-common`, `pasu-ebpf` | Resolve the kernel build input in an isolated registry consumer and run privileged Linux E2E. |
-| Linux 4 | `pasu-cli` | `pasu-audit`, `pasu-egress`, `pasu-rules` | Verify the installed `pasu` command and process lifecycle. |
-| Linux 4 | `pasu-daemon` | `pasu-audit`, `pasu-egress`, `pasu-rules` | Verify policy loading, startup failure and shutdown on Linux. |
+## Container image packages
+
+Their manifests do not forbid publishing, and nothing publishes them: the
+release workflow takes its list from `PACKAGES`.
+
+| Package | Required pasu packages | What blocks a registry release |
+| --- | --- | --- |
+| `pasu-ebpf-common` | None | Verify kernel and userspace ABI, including the optional `user` feature. |
+| `pasu-ebpf` | `pasu-ebpf-common` | Validate the kernel target using nightly and bpf-linker. This is the kernel program. |
+| `pasu-egress` | `pasu-core`, `pasu-audit`, `pasu-ebpf-common`, `pasu-ebpf` | Resolve the kernel build input in an isolated registry consumer and run privileged Linux E2E. |
+| `pasu-cli` | `pasu-audit`, `pasu-egress`, `pasu-events`, `pasu-observe`, `pasu-rules` | Needs `pasu-observe`, which is internal. Verify the installed `pasu` command and process lifecycle. |
+| `pasu-daemon` | `pasu-audit`, `pasu-egress`, `pasu-rules` | Verify policy loading, startup failure and shutdown on Linux. |
+
+Check them with the privileged Linux jobs: `cargo test -p pasu-egress --test egress_e2e`
+and `cargo test -p pasu-cli --test run_e2e`.
+
+## Internal packages
+
+| Package | Required pasu packages | Becomes a candidate when |
+| --- | --- | --- |
+| `pasu-observe` | `pasu-events` | `pasu-cli` moves to the registry, or another consumer needs run binding. |
+| `pasu-correlation` | `pasu-events` | The relation types are stable and a consumer outside this repository exists. |
+| `pasu-analyze` | `pasu-correlation`, `pasu-events`, `pasu-journal` | Its output format is declared stable. It also waits for `pasu-correlation`. |
+
+Check them with `cargo test --locked -p <package>`. Moving a package out of
+this class is a release decision: change `registry.py`, the manifest and this
+page together.
+
+## Linux blockers
 
 Keep Linux distribution
 on its existing path until both blockers are resolved.

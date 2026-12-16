@@ -24,6 +24,23 @@ PACKAGES = (
     "pasu-inspect-presidio",
     "pasu-proxy",
 )
+# Members that are distributed another way or not at all. Every workspace
+# member is in exactly one of PACKAGES, IMAGES and INTERNAL: see `classify`.
+# Linux packages ship in the container images and stay out of the registry
+# until the blockers in SPEC/crate-rollout.md are resolved.
+IMAGES = (
+    "pasu-ebpf-common",
+    "pasu-ebpf",
+    "pasu-egress",
+    "pasu-cli",
+    "pasu-daemon",
+)
+# Not distributed. Their manifests set `publish = false`.
+INTERNAL = (
+    "pasu-observe",
+    "pasu-correlation",
+    "pasu-analyze",
+)
 INDEX = "https://index.crates.io/{}/{}/{}"
 
 
@@ -36,6 +53,33 @@ def check_tag(tag, versions):
         if versions.get(name) != tag[1:]:
             raise ValueError(f"{name} is {versions.get(name)}, but the tag is {tag}")
     return tag[1:]
+
+
+def classify(packages, registry=PACKAGES, images=IMAGES, internal=INTERNAL):
+    """Problems with how the workspace members are divided into classes.
+
+    The class of a member is declared here. It is never derived from whether
+    the member is in the default build.
+    """
+    classes = {"registry": registry, "images": images, "internal": internal}
+    found = []
+    for name in sorted(packages):
+        homes = [title for title, members in classes.items() if name in members]
+        if not homes:
+            found.append(f"{name} has no distribution class")
+        elif len(homes) > 1:
+            found.append(f"{name} is in more than one class: {', '.join(homes)}")
+    for title, members in classes.items():
+        for name in members:
+            if name not in packages:
+                found.append(f"{name} is listed as {title} and is not a workspace member")
+    for name in internal:
+        if name in packages and packages[name].get("publish") != []:
+            found.append(f"{name} is internal, but its manifest allows publishing")
+    for name in registry:
+        if name in packages and packages[name].get("publish") == []:
+            found.append(f"{name} is in the registry list, but its manifest forbids publishing")
+    return found
 
 
 def check_closed(packages):
@@ -74,6 +118,9 @@ def main(command):
         "cargo", "metadata", "--locked", "--no-deps", "--format-version", "1"
     ]))
     packages = {item["name"]: item for item in data["packages"]}
+    problems = classify(packages)
+    if problems:
+        raise ValueError("; ".join(problems))
     check_closed(packages)
     version = check_tag(
         os.environ["GITHUB_REF_NAME"],
