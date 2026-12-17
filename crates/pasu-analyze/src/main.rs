@@ -131,11 +131,10 @@ fn verify_events(
 
     let checked = run_chain::check(events)?;
     let expected = opt.expect_head.as_deref();
-    let found = given.map(|anchor| checked.against(anchor));
+    // None for an unstable read: no relation to the anchor is stated.
+    let found = given.and_then(|anchor| checked.compare(anchor));
     let passes = checked.passes(expected)
-        && found
-            .as_ref()
-            .is_none_or(|found| matches!(found, Anchoring::Matches { .. }));
+        && given.is_none_or(|_| matches!(found, Some(Anchoring::Matches { .. })));
     let mut exported = false;
     if let (Some(path), true) = (&opt.export_anchor, passes) {
         let anchor = checked.anchor().context("an intact pair has an anchor")?;
@@ -147,14 +146,22 @@ fn verify_events(
             let mut out = run_chain::report(&checked);
             out["passes"] = passes.into();
             out["expected_head"] = expected.into();
-            out["anchor"] = found.as_ref().map(anchoring).into();
+            out["anchor"] = match (&found, given) {
+                (Some(found), _) => anchoring(found),
+                (None, Some(_)) => serde_json::json!({"status": "not_compared"}),
+                (None, None) => serde_json::Value::Null,
+            };
             out["exported"] = exported.into();
             println!("{}", serde_json::to_string_pretty(&out)?);
         }
         Format::Text => {
             println!("{}", run_chain::line(&checked, expected));
-            if let Some(found) = &found {
-                println!("{}", anchoring_line(found));
+            match (&found, given) {
+                (Some(found), _) => println!("{}", anchoring_line(found)),
+                (None, Some(_)) => {
+                    println!("anchor not compared: the pair did not hold still.");
+                }
+                (None, None) => {}
             }
             if exported {
                 println!("{EXPORTED}");

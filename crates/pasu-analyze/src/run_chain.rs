@@ -142,11 +142,20 @@ impl Checked {
         })
     }
 
-    /// How the pair relates to an anchor made earlier. An anchor of a
-    /// journal, of another kind of chain or of another generation is never
-    /// accepted for this pair.
+    /// How the pair relates to an anchor made earlier, or None when the pair
+    /// did not hold still while it was read: what was read may never have
+    /// existed, so nothing is said about it.
     #[must_use]
-    pub fn against(&self, anchor: &Anchor) -> Anchoring {
+    pub fn compare(&self, anchor: &Anchor) -> Option<Anchoring> {
+        self.stable.then(|| self.against(anchor))
+    }
+
+    /// An anchor is taken for this pair only in the one form [`Checked::anchor`]
+    /// issues: of this medium, domain and generation, starting at row 0 with
+    /// the start link, and counting no row outside the chain. A run record
+    /// file has no rows outside its chain, so an anchor that counts some
+    /// was not issued for one.
+    fn against(&self, anchor: &Anchor) -> Anchoring {
         let Some(generation) = self.report.generation else {
             return Anchoring::OtherStore;
         };
@@ -155,6 +164,7 @@ impl Checked {
             || anchor.store != generation.to_string()
             || anchor.origin_seq != 0
             || anchor.origin_link != start(&generation).to_string()
+            || anchor.unchained != 0
         {
             return Anchoring::OtherStore;
         }

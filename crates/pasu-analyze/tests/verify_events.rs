@@ -419,3 +419,93 @@ fn a_pair_that_changes_while_it_is_read_is_read_again() {
     );
     assert_eq!(report["rows"], 4);
 }
+
+/// An anchor of this chain is issued in one form: it starts at row 0 with
+/// the start link and counts no row outside the chain. One that says
+/// otherwise was not issued for a run record file, whatever else it holds.
+#[test]
+fn an_anchor_that_this_chain_never_issues_matches_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let events = pair(dir.path(), "run.jsonl", GENERATION, 3);
+    let own = dir.path().join("own.anchor");
+    assert_eq!(
+        finding(&events, &["--export-anchor", own.to_str().unwrap()]).0,
+        Some(0)
+    );
+    let text = std::fs::read_to_string(&own).unwrap();
+    assert!(text.contains("unchained 0\n") && text.contains("origin-seq 0\n"));
+    // The pair's own anchor still matches.
+    let (code, report) = finding(&events, &["--anchor", own.to_str().unwrap()]);
+    assert_eq!(
+        (code, &report["anchor"]["status"]),
+        (Some(0), &"matches".into())
+    );
+
+    for (from, to) in [
+        ("unchained 0", "unchained 1"),
+        ("unchained 0", "unchained 7"),
+        ("origin-seq 0", "origin-seq 1"),
+    ] {
+        let changed = dir.path().join("changed.anchor");
+        std::fs::write(&changed, text.replace(from, to)).unwrap();
+        let again = dir.path().join("again.anchor");
+        let (code, report) = finding(
+            &events,
+            &[
+                "--anchor",
+                changed.to_str().unwrap(),
+                "--export-anchor",
+                again.to_str().unwrap(),
+            ],
+        );
+        assert_eq!(code, Some(1), "{to} passed");
+        assert_eq!(report["anchor"]["status"], "other_store", "{to}");
+        assert_eq!(
+            (&report["passes"], &report["exported"]),
+            (&false.into(), &false.into())
+        );
+        assert!(!again.exists(), "{to}: a new anchor was issued");
+        let (code, text, _) = verify(&events, &["--anchor", changed.to_str().unwrap()]);
+        assert_eq!(code, Some(1));
+        assert!(text.contains("Nothing is confirmed"), "{text}");
+    }
+
+    // An empty pair anchors at row 0, and that anchor matches.
+    let empty = pair(dir.path(), "empty.jsonl", GENERATION, 0);
+    let zero = dir.path().join("zero.anchor");
+    assert_eq!(
+        finding(&empty, &["--export-anchor", zero.to_str().unwrap()]).0,
+        Some(0)
+    );
+    let (code, report) = finding(&events, &["--anchor", zero.to_str().unwrap()]);
+    assert_eq!(code, Some(0));
+    assert_eq!(
+        report["anchor"],
+        serde_json::json!({"status":"matches","anchored_through":0,"local_only":3})
+    );
+}
+
+/// While the pair does not hold still, how it relates to an anchor is not
+/// known either. Nothing is stated about it.
+#[test]
+fn an_unstable_read_is_compared_with_no_anchor() {
+    use pasu_analyze::run_chain::{check, check_between};
+    use std::io::Write as _;
+
+    let dir = tempfile::tempdir().unwrap();
+    let events = pair(dir.path(), "run.jsonl", GENERATION, 3);
+    let anchor = check(&events).unwrap().anchor().unwrap();
+    assert!(check(&events).unwrap().compare(&anchor).is_some());
+    let mut n = 100;
+    let unstable = check_between(&events, &mut || {
+        n += 1;
+        let mut file = std::fs::OpenOptions::new()
+            .append(true)
+            .open(&events)
+            .unwrap();
+        file.write_all(&row(n)).unwrap();
+    })
+    .unwrap();
+    assert!(!unstable.stable);
+    assert_eq!(unstable.compare(&anchor), None);
+}

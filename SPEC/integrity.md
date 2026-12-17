@@ -97,12 +97,21 @@ and exits with 0 only for an intact pair. `verify` takes `--events` or
 - `--export-anchor` writes an [anchor](journal.md) with medium `run-jsonl`,
   this chain's domain and the generation as the store. It is written only
   for a pair that passed, and never over an existing file.
+- An anchor of this chain has one form, and no other is taken for a pair:
+  medium `run-jsonl`, this chain's domain, the pair's generation as the
+  store, `origin-seq` 0 with the start link as `origin-link`, and
+  `unchained` 0. A run record file has no row outside its chain, so an
+  anchor that counts one was not issued for it. A journal's anchor keeps its
+  own rules, including rows written before its chain existed.
 - `--anchor` compares the pair with an earlier anchor. An anchor of a
   journal, of another domain or of another generation is `other_store` and
   fails: the two kinds of chain do not vouch for each other. `matches` says
   through which row the pair is tied to the anchor and how many rows after
   it are checked against nothing outside the pair. `ahead` means rows the
-  anchor covers are gone, and `conflict` that the pair was rewritten.
+  anchor covers are gone, and `conflict` that the pair was rewritten. An
+  anchor in any other form than the one above is `other_store`. Whatever is
+  not `matches` fails the check and no new anchor is written. For a pair
+  that did not hold still the comparison is not made: `not_compared`.
 
 Three ranges are kept apart: rows that verify inside the pair, rows an
 anchor ties to an earlier state, and rows after the anchor.
