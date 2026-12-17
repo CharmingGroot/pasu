@@ -59,7 +59,10 @@ async fn may_run(tool: &str, arguments: &str) -> bool {
   ended and, where it verified one, who answered. Only an approval that
   names a verified approver allows. An approver written against `approve`
   alone names nobody, so its `true` is denied until it implements `respond`;
-  `require_identified_approver(false)` accepts it meanwhile. The key and the answer reach a sink through
+  `require_identified_approver(false)` accepts it meanwhile and records it
+  as an approval by nobody. A name that is blank, longer than 256 bytes or
+  holds a control character is taken as no name. The guard checks the
+  string only: verifying the credential is the approver's job. The key and the answer reach a sink through
   `AuditSink::record_with` and are never part of the serialized record.
 - `decide_call` labels the records with the provider's tool call identifier.
   The label is not serialized and never changes a verdict.

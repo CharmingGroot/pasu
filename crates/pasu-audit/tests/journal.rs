@@ -351,18 +351,34 @@ fn an_approval_is_stored_as_version_three_with_its_key_and_approver() {
     assert_eq!(answered.refusal, Some(Refusal::ActorUnidentified));
 }
 
+/// A name that cannot be an identifier never reaches the journal: the guard
+/// has already taken it as nobody, so the stored answer is whole and says
+/// what was decided.
 #[test]
-fn an_approval_the_contract_refuses_is_left_out_and_the_record_says_so() {
+fn an_unusable_approver_name_is_stored_as_a_refused_approval() {
     use pasu_core::{ApprovalResponse, ResponseKind as Core};
-    let stored = journal_of(ApprovalResponse::new(Core::Approved).by("line\nbreak"));
-    let answer = &stored[2];
-    assert_eq!(answer.verdict, Some(pasu_events::Verdict::Allow));
-    assert_eq!((answer.version, answer.approval.clone()), (2, None));
-    assert_eq!(answer.quality, Quality::Partial);
-    // The request itself was sound and is stored whole.
+    use pasu_events::{Refusal, ResponseKind, Verdict as Wire};
+    for actor in ["", "  ", "line\nbreak", &"a".repeat(257)] {
+        let stored = journal_of(ApprovalResponse::new(Core::Approved).by(actor));
+        let (ask, answer) = (&stored[1], &stored[2]);
+        assert_eq!(answer.verdict, Some(Wire::Deny), "{actor:?}");
+        assert_eq!((answer.version, answer.quality), (3, Quality::Observed));
+        let approval = answer.approval.clone().unwrap();
+        assert_eq!(approval.response_kind, Some(ResponseKind::Approved));
+        assert_eq!(approval.actor_id, None);
+        assert_eq!(approval.refusal, Some(Refusal::ActorUnidentified));
+        assert_eq!(
+            approval.request_id,
+            ask.approval.as_ref().unwrap().request_id
+        );
+        assert!(answer.validate().is_ok());
+    }
+    // The usable name beside them is stored as an identified approval.
+    let stored = journal_of(ApprovalResponse::new(Core::Approved).by("operator"));
+    assert_eq!(stored[2].verdict, Some(Wire::Allow));
     assert_eq!(
-        (stored[1].version, stored[1].quality),
-        (3, Quality::Observed)
+        stored[2].approval.as_ref().unwrap().actor_id.as_deref(),
+        Some("operator")
     );
 }
 

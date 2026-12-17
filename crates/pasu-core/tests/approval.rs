@@ -334,3 +334,84 @@ fn keys_differ_between_guards() {
     assert_ne!(first, second);
     assert!(first.len() <= 256 && !first.contains(char::is_whitespace));
 }
+
+/// What a guard accepts as the name of an approver: the same rule the event
+/// contract applies to an identifier.
+fn unusable_actors() -> Vec<String> {
+    vec![
+        String::new(),
+        "   ".into(),
+        "\t".into(),
+        "line\nbreak".into(),
+        "nul\0".into(),
+        "a".repeat(257),
+    ]
+}
+
+#[test]
+fn an_approval_that_names_an_unusable_approver_is_an_approval_by_nobody() {
+    for actor in unusable_actors() {
+        let sink = Arc::new(NewSink::default());
+        let approver = Structured::new(ApprovalResponse::new(ResponseKind::Approved).by(&actor));
+        let guard = Guard::with_approver(AskEverything, approver, "app").with_sink(sink.clone());
+        assert_eq!(
+            now(guard.decide(&tool("pay"))),
+            Verdict::Deny(
+                "approval not accepted, approver not identified (HITL): moves money".into()
+            ),
+            "{actor:?}"
+        );
+        let records = sink.0.lock().unwrap();
+        let approval = records[1].1.approval.as_ref().unwrap();
+        // The record agrees with the verdict: approved, by nobody, refused.
+        assert_eq!(records[1].0.verdict, VerdictKind::Deny);
+        assert_eq!(approval.response, Some(ResponseKind::Approved));
+        assert_eq!(approval.actor, None, "{actor:?}");
+        assert_eq!(approval.refusal, Some(Refusal::ActorUnidentified));
+    }
+}
+
+#[test]
+fn the_longest_usable_name_and_an_ordinary_one_still_approve() {
+    for actor in [
+        "a".repeat(256),
+        "operator-1".to_string(),
+        "운영자 1".to_string(),
+    ] {
+        let sink = Arc::new(NewSink::default());
+        let approver = Structured::new(ApprovalResponse::new(ResponseKind::Approved).by(&actor));
+        let guard = Guard::with_approver(AskEverything, approver, "app").with_sink(sink.clone());
+        assert_eq!(now(guard.decide(&tool("pay"))), Verdict::Allow, "{actor:?}");
+        let records = sink.0.lock().unwrap();
+        let approval = records[1].1.approval.as_ref().unwrap();
+        assert_eq!(approval.actor.as_deref(), Some(actor.as_str()));
+        assert_eq!(approval.refusal, None);
+    }
+}
+
+#[test]
+fn an_unusable_name_is_never_recorded_whatever_the_answer_or_the_setting() {
+    for actor in unusable_actors() {
+        // A refusal keeps its kind and loses the name.
+        let sink = Arc::new(NewSink::default());
+        let approver = Structured::new(ApprovalResponse::new(ResponseKind::Denied).by(&actor));
+        let guard = Guard::with_approver(AskEverything, approver, "app").with_sink(sink.clone());
+        assert_eq!(
+            now(guard.decide(&tool("pay"))),
+            Verdict::Deny("denied by approver (HITL): moves money".into())
+        );
+        let approval = sink.0.lock().unwrap()[1].1.approval.clone().unwrap();
+        assert_eq!((approval.actor, approval.refusal), (None, None));
+
+        // Opted out, the approval is accepted as one by nobody. It is not
+        // recorded as an identified one.
+        let sink = Arc::new(NewSink::default());
+        let approver = Structured::new(ApprovalResponse::new(ResponseKind::Approved).by(&actor));
+        let guard = Guard::with_approver(AskEverything, approver, "app")
+            .with_sink(sink.clone())
+            .require_identified_approver(false);
+        assert_eq!(now(guard.decide(&tool("pay"))), Verdict::Allow);
+        let approval = sink.0.lock().unwrap()[1].1.approval.clone().unwrap();
+        assert_eq!((approval.actor, approval.refusal), (None, None));
+    }
+}

@@ -233,6 +233,9 @@ pub struct ApprovalResponse {
     pub kind: ResponseKind,
     /// The opaque identifier of the verified principal that answered. None
     /// when nobody answered or the approver cannot tell who did.
+    ///
+    /// A guard takes a blank value, one longer than [`MAX_ACTOR_BYTES`] or
+    /// one with a control character as None.
     pub actor: Option<String>,
 }
 
@@ -266,7 +269,7 @@ impl ApprovalResponse {
 #[non_exhaustive]
 pub enum Refusal {
     /// The guard requires an identified approver and the response named
-    /// none.
+    /// none, or a name that cannot be an identifier.
     ActorUnidentified,
 }
 
@@ -403,6 +406,20 @@ pub struct Guard<E: RuleEngine, A: Approver = DenyAll> {
     identify: bool,
 }
 
+/// Longest approver identifier a guard accepts, in bytes.
+pub const MAX_ACTOR_BYTES: usize = 256;
+
+/// Whether `actor` can stand as an approver identifier: not blank, at most
+/// [`MAX_ACTOR_BYTES`] and free of control characters.
+///
+/// This is about the string only. Whether the credential behind it was
+/// verified is the approver's responsibility, where the answer is received.
+fn usable_actor(actor: &str) -> bool {
+    !actor.trim().is_empty()
+        && actor.len() <= MAX_ACTOR_BYTES
+        && !actor.chars().any(char::is_control)
+}
+
 /// A value that differs between guards, also across restarts and between
 /// processes started in the same instant. Not a secret.
 fn session() -> String {
@@ -459,7 +476,8 @@ impl<E: RuleEngine, A: Approver> Guard<E, A> {
     ///
     /// Turning it off accepts an approval from nobody in particular. That is
     /// for an embedder whose approver has not been moved to
-    /// [`Approver::respond`] yet; the decision records then name no approver.
+    /// [`Approver::respond`] yet, while it is being moved. Such an approval
+    /// is recorded as one by nobody and is never an identified approval.
     #[must_use]
     pub fn require_identified_approver(mut self, required: bool) -> Self {
         self.identify = required;
@@ -525,7 +543,10 @@ impl<E: RuleEngine, A: Approver> Guard<E, A> {
             })
             .await;
         approval.response = Some(response.kind);
-        approval.actor = response.actor;
+        // A name that could not be recorded as an identifier names nobody,
+        // before anything is decided: the verdict and its record then say
+        // the same thing.
+        approval.actor = response.actor.filter(|actor| usable_actor(actor));
         let approved = response.kind == ResponseKind::Approved;
         if approved && self.identify && approval.actor.is_none() {
             approval.refusal = Some(Refusal::ActorUnidentified);

@@ -80,6 +80,11 @@ pasu-proxy --policy rules.yaml --ui 127.0.0.1:8789 --approvers approvers.yaml ..
   unavailable.
 - The recorded `id` names the credential that answered. It does not prove
   which person used it.
+- A sign-in lasts 12 hours. That is the session, not the credential: a token
+  stays valid until its entry is removed or replaced. There is no credential
+  expiry and no limit on sign-in attempts.
+- Add entries with `--issue-approver`. The file holds only a digest, so an
+  entry written by hand for a weak token cannot be told from a strong one.
 - When upgrading from 0.3, register approvers before relying on approvals: the
   access token alone approved there and does not here.
 
