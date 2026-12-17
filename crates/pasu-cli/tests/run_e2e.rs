@@ -718,9 +718,13 @@ fn a_record_file_shortened_during_a_run_stops_the_records_and_nothing_else() {
     assert_eq!(out.status.code(), Some(7), "the command's exit status");
     assert!(marker.exists(), "the command did not run to its end");
     let stderr = String::from_utf8_lossy(&out.stderr);
+    // Said once, whichever of the two moments the emptying fell in: before
+    // the writer's check of the file, or between that check and its write.
     let reports = stderr
         .lines()
-        .filter(|line| line.contains("shorter than"))
+        .filter(|line| {
+            line.contains("shorter than") || line.contains("changed while this run was writing")
+        })
         .count();
     assert_eq!(reports, 1, "{stderr}");
     assert_eq!(
@@ -728,13 +732,26 @@ fn a_record_file_shortened_during_a_run_stops_the_records_and_nothing_else() {
         0,
         "{stderr}"
     );
-    // Nothing was appended after the file was emptied, to either file.
-    assert_eq!(std::fs::read(&events).expect("events"), b"");
+    let data = std::fs::read(&events).expect("events");
     let report = chain_of(&events);
-    assert!(matches!(
-        report.finding,
-        pasu_integrity::Finding::CompanionAhead { seq: 1 }
-    ));
+    if data.is_empty() {
+        // Before the check: nothing was appended to either file.
+        assert!(matches!(
+            report.finding,
+            pasu_integrity::Finding::CompanionAhead { seq: 1 }
+        ));
+    } else {
+        // Between the check and the write: the one row that was on its way
+        // is there, with no entry of its own, and nothing after it. No lock
+        // keeps out a program that takes none.
+        assert!(
+            stderr.contains("changed while this run was writing"),
+            "{stderr}"
+        );
+        assert_eq!(data.iter().filter(|byte| **byte == b'\n').count(), 1);
+    }
+    // Either way the pair is never reported as intact.
+    assert_ne!(report.finding, pasu_integrity::Finding::Intact);
 }
 
 /// Four runs start at once on a path that does not exist, and one of them is
