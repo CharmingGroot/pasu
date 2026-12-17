@@ -43,6 +43,8 @@ RECORD_VERSION = 2
 # How long a launcher has to name its cgroup and place the worker in it.
 PLACEMENT_SECONDS = 10.0
 CGROUP_LINE = "cgroup: "
+# Where the cgroup file system is mounted.
+CGROUP_ROOT = "/sys/fs/cgroup"
 
 
 class Server:
@@ -124,7 +126,7 @@ class Server:
         raise RuntimeError(why)
 
     @staticmethod
-    def examined(cgroup, worker):
+    def examined(cgroup, worker, root=CGROUP_ROOT):
         """The processes in `cgroup`, and why they are not the worker alone."""
         try:
             with open(os.path.join(cgroup, "cgroup.procs"), encoding="ascii") as procs:
@@ -133,18 +135,22 @@ class Server:
             members = []
         if not members:
             return members, "no process is in the cgroup the launcher named"
-        for pid in members:
-            try:
-                with open(f"/proc/{pid}/cmdline", "rb") as cmdline:
-                    arguments = cmdline.read().split(b"\0")
-                with open(f"/proc/{pid}/cgroup", encoding="ascii") as own:
-                    inside = own.read().strip().split("::", 1)[-1]
-            except OSError:
-                return members, "a process in the cgroup cannot be examined"
-            if worker not in arguments:
-                return members, "a process in the cgroup is not the worker"
-            if not cgroup.endswith(inside):
-                return members, "the worker is not in the cgroup the launcher named"
+        if len(members) != 1:
+            # Two workers in one cgroup are not told apart by their cgroup.
+            return members, "more than one process is in the cgroup the launcher named"
+        (pid,) = members
+        try:
+            with open(f"/proc/{pid}/cmdline", "rb") as cmdline:
+                arguments = cmdline.read().split(b"\0")
+            with open(f"/proc/{pid}/cgroup", encoding="ascii") as own:
+                inside = own.read().strip().split("::", 1)[-1]
+        except OSError:
+            return members, "a process in the cgroup cannot be examined"
+        if worker not in arguments:
+            return members, "a process in the cgroup is not the worker"
+        # The whole path, and not its end: another cgroup can end the same.
+        if os.path.normpath(cgroup) != os.path.normpath(root + inside):
+            return members, "the worker is not in the cgroup the launcher named"
         return members, None
 
     def launched(self, key, name, hold_s):
@@ -181,8 +187,12 @@ class Server:
         if process.returncode != 0:
             raise RuntimeError("the worker failed")
         # The launcher writes its own lines to the same stream.
-        answer = next(line for line in output.splitlines() if line.startswith("{"))
-        return {**json.loads(answer), "request": key, "cgroup": cgroup}
+        answer = json.loads(next(line for line in output.splitlines() if line.startswith("{")))
+        if answer["pid"] != members[0]:
+            # What answered is not what was seen in the cgroup: the
+            # placement that was checked says nothing of this answer.
+            raise RuntimeError("the process that answered is not the worker that was placed")
+        return {**answer, "request": key, "cgroup": cgroup}
 
     def handle(self, message):
         method, identifier = message.get("method"), message.get("id")

@@ -46,43 +46,61 @@ def measure(mode):
         else:
             command = run + ["shared-server", "--"] + server + ["--mode", "shared"]
         process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
-        calls = [("a", SLOW), ("b", FAST)]
-        for number, (name, hold_s) in enumerate(calls, start=1):
-            process.stdin.write(json.dumps({
-                "jsonrpc": "2.0", "id": number, "method": "tools/call",
-                "params": {"name": "hold_marker", "arguments": {"name": name, "hold_s": hold_s}},
-            }) + "\n")
-            process.stdin.flush()
-        process.stdin.close()
-        answers = {}
-        order = []
-        for line in process.stdout:
-            if not line.startswith("{"):
-                continue  # the launcher's own lines, in the shared control
-            message = json.loads(line)
-            order.append(message["id"])
-            answers[message["id"]] = json.loads(message["result"]["content"][0]["text"])
-        process.wait()
-        report = json.loads(subprocess.run(
-            [analyze, "replay", "--events", events, "--launcher", "pasu.run", "--format", "json"],
-            check=True, capture_output=True, text=True,
-        ).stdout)
-        broker = []
-        if os.path.exists(records):
-            with open(records, encoding="utf-8") as log:
-                broker = [json.loads(line) for line in log]
-        return {
-            "mode": mode,
-            "answered_in_order": order,
-            "answers": answers,
-            "opens": opens(report, markers),
-            "runs": sorted(incident["run"] for incident in report["incidents"]),
-            "complete": report["complete"],
-            "notes": report["notes"],
-            "broker": broker,
-        }
+        try:
+            return finish(process, mode, analyze, events, records, markers)
+        finally:
+            # Whatever happened, the server and its pipes are gone after this.
+            for stream in (process.stdin, process.stdout):
+                if stream and not stream.closed:
+                    stream.close()
+            if process.poll() is None:
+                process.kill()
+            process.wait()
     finally:
         shutil.rmtree(root, ignore_errors=True)
+
+
+def finish(process, mode, analyze, events, records, markers):
+    """Send the two calls, read the answers and replay what was recorded."""
+    calls = [("a", SLOW), ("b", FAST)]
+    for number, (name, hold_s) in enumerate(calls, start=1):
+        process.stdin.write(json.dumps({
+            "jsonrpc": "2.0", "id": number, "method": "tools/call",
+            "params": {"name": "hold_marker", "arguments": {"name": name, "hold_s": hold_s}},
+        }) + "\n")
+        process.stdin.flush()
+    process.stdin.close()
+    answers = {}
+    order = []
+    for line in process.stdout:
+        if not line.startswith("{"):
+            continue  # the launcher's own lines, in the shared control
+        message = json.loads(line)
+        order.append(message["id"])
+        answers[message["id"]] = json.loads(message["result"]["content"][0]["text"])
+    process.wait()
+    report = json.loads(subprocess.run(
+        [analyze, "replay", "--events", events, "--launcher", "pasu.run", "--format", "json"],
+        check=True, capture_output=True, text=True,
+    ).stdout)
+    broker = []
+    if os.path.exists(records):
+        with open(records, encoding="utf-8") as log:
+            broker = [json.loads(line) for line in log]
+    first, second = answers[1], answers[2]
+    return {
+        "mode": mode,
+        "answered_in_order": order,
+        "answers": answers,
+        # The two calls' own intervals, apart from the order of answers.
+        "open_at_once": first["started_ns"] < second["ended_ns"]
+        and second["started_ns"] < first["ended_ns"],
+        "opens": opens(report, markers),
+        "runs": sorted(incident["run"] for incident in report["incidents"]),
+        "complete": report["complete"],
+        "notes": report["notes"],
+        "broker": broker,
+    }
 
 
 def opens(report, markers):

@@ -85,7 +85,10 @@ With `--launch` the dedicated server starts every worker through a launcher,
 here `pasu run`: a cgroup of its own, an egress filter of its own and records
 of its own, with the broker's request key as the run identifier. The server
 gives the request to the worker only after it has seen, in the cgroup the
-launcher named, the worker and nothing else. Until then the worker has been
+launcher named, exactly one process, which is the worker and which says of
+itself that it is in that whole path. Two workers in one cgroup, and a
+cgroup whose path only ends the same, are refused. When the answer comes,
+the process that answered must be the one that was seen. Until then the worker has been
 told nothing. A launcher puts its child in the cgroup before it starts the
 worker there, so the cgroup is looked at until it holds the worker alone or
 the time is up.
@@ -100,7 +103,7 @@ were replayed with `pasu-analyze replay --launcher pasu.run`:
 
 | Question | Dedicated, one `pasu run` per worker | Shared, the server under one `pasu run` |
 | --- | --- | --- |
-| Were both calls open at once? | Yes | Yes |
+| Were both calls open at once, by the intervals the calls report? | Yes | Yes |
 | Runs recorded | Two, named by the two request keys | One |
 | The open of marker `a` | In the run of call 1 only | In the server's run |
 | The open of marker `b` | In the run of call 2 only | In the same run |
@@ -121,6 +124,8 @@ A worker whose placement cannot be seen is refused and told nothing:
 | Names no cgroup | Refused |
 | Names a cgroup that holds nothing | Refused |
 | Names a cgroup that holds something else than the worker | Refused |
+| Names a cgroup that holds two workers | Refused |
+| Names a cgroup whose path only ends like the worker's | Refused |
 
 ## Not shown, and not claimed
 

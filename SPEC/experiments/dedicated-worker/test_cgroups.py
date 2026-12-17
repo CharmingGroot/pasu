@@ -51,7 +51,11 @@ class PlacementIsCheckedBeforeTheRequest(unittest.TestCase):
             launch = [part.replace("{ran}", ran) for part in launch]
             answer, records = one_call(launch, directory, os.path.join(directory, "broker.jsonl"))
             self.assertIn("error", answer, answer)
-            self.assertIn(why, answer["error"]["message"])
+            reasons = (why,) if isinstance(why, str) else why
+            self.assertTrue(
+                any(reason in answer["error"]["message"] for reason in reasons),
+                answer["error"]["message"],
+            )
             self.assertEqual([record["kind"] for record in records], ["worker_refused"])
             self.assertNotIn("worker_start", [record["kind"] for record in records])
             self.assertFalse(os.path.exists(ran), "the worker was given the request")
@@ -71,13 +75,57 @@ class PlacementIsCheckedBeforeTheRequest(unittest.TestCase):
         with open("/proc/self/cgroup", encoding="ascii") as own:
             inside = own.read().strip().split("::", 1)[-1]
         script = f'echo "cgroup: /sys/fs/cgroup{inside}"; cat > /dev/null; : > "{{ran}}"'
-        self.refused(["sh", "-c", script, "sh"], "is not the worker")
+        # One process there that is not the worker, or several: either way
+        # the cgroup does not hold the worker alone.
+        self.refused(["sh", "-c", script, "sh"], ("is not the worker", "more than one process"))
 
     def test_a_worker_that_would_run_is_only_reached_after_the_check(self):
         # The control for the two above: the same wrapper marks that the
         # worker was reached, so the absence of the mark means something.
         script = 'echo "cgroup: /nonexistent/forged"; cat > /dev/null; : > "{ran}"'
         self.refused(["sh", "-c", script, "sh"], "no process is in the cgroup")
+
+
+class WhatCountsAsPlaced(unittest.TestCase):
+    """The check itself, on stand-ins for `cgroup.procs` and `/proc`."""
+
+    WORKER = b"/example/worker.py"
+
+    def examined(self, members, cgroup, inside, root="/sys/fs/cgroup"):
+        from io import BytesIO, StringIO
+        from unittest.mock import patch
+
+        import server
+
+        def opened(file, *args, **kwargs):
+            if file.endswith("/cgroup.procs"):
+                return StringIO(members)
+            if file.endswith("/cmdline"):
+                return BytesIO(b"python\0" + self.WORKER + b"\0")
+            if file.endswith("/cgroup"):
+                return StringIO(f"0::{inside}\n")
+            raise AssertionError(file)
+
+        with patch("builtins.open", opened):
+            return server.Server.examined(cgroup, self.WORKER, root)
+
+    def test_one_worker_in_the_cgroup_it_names_is_placed(self):
+        self.assertEqual(self.examined("101", "/sys/fs/cgroup/example", "/example"), ([101], None))
+
+    def test_two_workers_in_one_cgroup_are_not_a_worker_alone(self):
+        members, why = self.examined("101 102", "/sys/fs/cgroup/example", "/example")
+        self.assertEqual(members, [101, 102])
+        self.assertIn("more than one process", why)
+
+    def test_a_path_that_only_ends_the_same_is_another_cgroup(self):
+        for cgroup, inside in (
+            ("/sys/fs/cgroup/other/example", "/example"),
+            ("/sys/fs/cgroup/example", "/other/example"),
+            ("/sys/fs/cgroup/other", "/example"),
+            ("/elsewhere/example", "/example"),
+        ):
+            _, why = self.examined("101", cgroup, inside)
+            self.assertIn("is not in the cgroup the launcher named", str(why), (cgroup, inside))
 
 
 @unittest.skipUnless(PRIVILEGED, "needs privileged Linux, PASU_E2E_KERNEL=1 and the guard's binaries")
@@ -92,6 +140,26 @@ class EachWorkerInItsOwnCgroup(unittest.TestCase):
     def test_both_calls_were_open_at_once_on_both_paths(self):
         for found in (self.dedicated, self.shared):
             self.assertEqual(found["answered_in_order"], [2, 1], found["mode"])
+            # By the intervals the calls themselves report, and not only
+            # by the order their answers left in.
+            self.assertTrue(found["open_at_once"], found["mode"])
+
+    def test_the_membership_is_a_candidate_on_both_paths(self):
+        # What was measured, stated: an open of a marker is no confirmed
+        # member of its run here, on either path.
+        for found in (self.dedicated, self.shared):
+            for entries in found["opens"].values():
+                for entry in entries:
+                    self.assertEqual(
+                        (entry["membership"], entry["membership_rule"], entry["cause"]),
+                        ("candidate", "not_fully_bounded", "none"),
+                        found["mode"],
+                    )
+
+    def test_the_worker_that_answered_is_the_one_that_was_placed(self):
+        starts = {r["request"]: r for r in self.dedicated["broker"] if r["kind"] == "worker_start"}
+        for answer in self.dedicated["answers"].values():
+            self.assertEqual(answer["pid"], starts[answer["request"]]["pid"])
 
     def test_dedicated_workers_do_not_mix(self):
         found = self.dedicated
