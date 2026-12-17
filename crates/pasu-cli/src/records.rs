@@ -55,6 +55,12 @@ impl SharedLog {
         self.0.lock().ok().map(|log| log.run().to_string())
     }
 
+    /// Whether the record file stopped being written to, which was reported
+    /// when it happened.
+    pub fn stopped(&self) -> bool {
+        self.0.lock().is_ok_and(|log| log.file.stopped())
+    }
+
     /// See [`RunLog::end`].
     pub fn end(&self, cgroup_dir: &Path) -> anyhow::Result<bool> {
         let mut log = self

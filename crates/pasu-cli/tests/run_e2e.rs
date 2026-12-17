@@ -308,6 +308,22 @@ fn a_record_file_that_cannot_be_chained_fails_closed() {
         damage(&events);
         refuse(&events);
     }
+    // Only the header is left: the record file of an empty pair was removed.
+    // With no row to contradict it, it would verify against a new file.
+    let orphan = dir.join("orphan.jsonl");
+    fresh(&orphan);
+    assert!(
+        pasu_run_recorded(&orphan, Some("run-a"), &["true"])
+            .status()
+            .expect("orphan")
+            .success()
+    );
+    let header = pasu_integrity::header(&chain_of(&orphan).generation.expect("generation"));
+    std::fs::remove_file(&orphan).expect("remove the record file");
+    std::fs::write(companion(&orphan), &header).expect("leave the header");
+    refuse(&orphan);
+    assert!(!orphan.exists(), "a record file was made for a refused run");
+
     // A new path records again.
     let rotated = dir.join("rotated.jsonl");
     fresh(&rotated);
@@ -676,4 +692,47 @@ fn an_unusable_watch_path_fails_closed() {
         .expect("spawn pasu run");
     assert!(!status.success());
     assert!(!marker.exists(), "the command must not start");
+}
+
+/// The record file is emptied while a run writes to it. The run stops
+/// writing, says so once, and everything else goes on as it would have: the
+/// command runs to its end and its exit status is the run's.
+#[test]
+fn a_record_file_shortened_during_a_run_stops_the_records_and_nothing_else() {
+    if should_skip() {
+        return;
+    }
+    let dir = std::env::temp_dir().join("pasu-run-e2e");
+    let events = dir.join("shortened.jsonl");
+    fresh(&events);
+    let marker = dir.join("ran-to-the-end");
+    let _ = std::fs::remove_file(&marker);
+    let script = format!(
+        ": > {events}; /bin/true; /bin/true; /bin/true; touch {marker}; exit 7",
+        events = events.display(),
+        marker = marker.display()
+    );
+    let out = pasu_run_recorded(&events, Some("run-a"), &["sh", "-c", &script])
+        .output()
+        .expect("spawn");
+    assert_eq!(out.status.code(), Some(7), "the command's exit status");
+    assert!(marker.exists(), "the command did not run to its end");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    let reports = stderr
+        .lines()
+        .filter(|line| line.contains("shorter than"))
+        .count();
+    assert_eq!(reports, 1, "{stderr}");
+    assert_eq!(
+        stderr.matches("no longer written to").count(),
+        0,
+        "{stderr}"
+    );
+    // Nothing was appended after the file was emptied, to either file.
+    assert_eq!(std::fs::read(&events).expect("events"), b"");
+    let report = chain_of(&events);
+    assert!(matches!(
+        report.finding,
+        pasu_integrity::Finding::CompanionAhead { seq: 1 }
+    ));
 }

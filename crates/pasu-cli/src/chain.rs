@@ -91,12 +91,21 @@ fn describe(finding: Finding) -> String {
 const ROTATE: &str = "Nothing was changed. Keep both files as they are and pass a new path to \
                       --events; `pasu-analyze verify --events` says how far the old rows verify.";
 
+/// The bytes of `file` from `from` to its end.
+///
+/// A file that ends before `from` lost bytes this writer had confirmed. That
+/// is an error here and never an empty read: nothing new and something
+/// missing are not the same.
 fn read_from(file: &File, from: u64, what: &str) -> anyhow::Result<Vec<u8>> {
     let len = file
         .metadata()
         .with_context(|| format!("stat {what}"))?
         .len();
-    let mut bytes = vec![0; usize::try_from(len.saturating_sub(from)).context("file size")?];
+    anyhow::ensure!(
+        len >= from,
+        "{what} is shorter than when this run last wrote to it: {len} byte(s), {from} confirmed"
+    );
+    let mut bytes = vec![0; usize::try_from(len - from).context("file size")?];
     file.read_exact_at(&mut bytes, from)
         .with_context(|| format!("read {what}"))?;
     Ok(bytes)
@@ -118,24 +127,44 @@ impl ChainedFile {
     /// # Errors
     /// When the files cannot be opened or locked, when a record file with
     /// rows has no companion, when a companion exists without a record file,
-    /// or when the pair does not verify. Nothing is created or changed in
-    /// any of those cases, and the caller must not start its command.
+    /// or when the pair does not verify. Neither file is changed in any of
+    /// those cases and no file is removed, whoever made it. The caller must
+    /// not start its command.
     pub fn open(path: &Path) -> anyhow::Result<Self> {
         let companion_path = companion_path(path);
-        let existed = path.exists();
-        let data = OpenOptions::new()
-            .read(true)
-            .append(true)
-            .create(true)
-            .mode(MODE)
-            .open(path)
-            .with_context(|| format!("open events file {}", path.display()))?;
-        let refuse = |why: String| {
-            if !existed {
-                // The file was made a moment ago and holds nothing.
-                let _ = std::fs::remove_file(path);
+        let refuse =
+            |why: String| anyhow::anyhow!("events file {}: {why}. {ROTATE}", path.display());
+        let open = |create: bool| {
+            let mut options = OpenOptions::new();
+            options.read(true).append(true).mode(MODE);
+            if create {
+                // Fails when the file is there by now: then it is another
+                // run's, and it is opened as one that exists.
+                options.create_new(true);
             }
-            anyhow::anyhow!("events file {}: {why}. {ROTATE}", path.display())
+            options.open(path)
+        };
+        let context = || format!("open events file {}", path.display());
+        let data = match open(false) {
+            Ok(data) => data,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                // A companion with no record file is what is left of a pair
+                // whose rows are gone. It is refused before anything is
+                // made: a header alone would verify against an empty file.
+                if companion_path.exists() {
+                    return Err(refuse(
+                        "its companion file exists and it has no record file".into(),
+                    ));
+                }
+                match open(true) {
+                    Ok(data) => data,
+                    Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                        open(false).with_context(context)?
+                    }
+                    Err(error) => return Err(error).with_context(context),
+                }
+            }
+            Err(error) => return Err(error).with_context(context),
         };
         let lock = Locked::acquire(&data)?;
         let rows = read_from(&data, 0, "the events file")?;
@@ -147,6 +176,9 @@ impl ChainedFile {
             }
         };
         let at = match existing {
+            // Neither file holds anything. Under the lock, so of the runs
+            // that start together one makes the companion and the others
+            // find it.
             None if rows.is_empty() => {
                 let generation = new_generation()?;
                 let mut created = OpenOptions::new()
@@ -221,6 +253,8 @@ impl ChainedFile {
     fn append_locked(&mut self, row: &[u8]) -> anyhow::Result<()> {
         let _lock = Locked::acquire(&self.data)?;
         // What other runs appended since this writer's last row.
+        // Checked before anything is appended: a file that lost bytes this
+        // run confirmed is not the one it was writing.
         let rows = read_from(&self.data, self.at.end, "the events file")?;
         let entries_from = HEADER_BYTES as u64 + self.at.seq * pasu_integrity::ENTRY_BYTES as u64;
         let entries = read_from(&self.companion, entries_from, "the companion file")?;
@@ -461,8 +495,8 @@ mod tests {
         std::fs::remove_file(&events).unwrap();
         let companion = std::fs::read(companion_path(&events)).unwrap();
         let error = ChainedFile::open(&events).err().unwrap().to_string();
-        assert!(error.contains("does not hold"), "{error}");
-        // The record file made for the attempt is gone again.
+        assert!(error.contains("it has no record file"), "{error}");
+        // No record file was made for the attempt.
         assert!(!events.exists());
         assert_eq!(std::fs::read(companion_path(&events)).unwrap(), companion);
     }
@@ -595,6 +629,152 @@ mod tests {
         let error = file.append(&row("2")).err().unwrap().to_string();
         assert!(error.contains("another generation"), "{error}");
         assert_eq!(std::fs::read(&events).unwrap(), row("1"));
+    }
+
+    /// Only the header is left of a pair whose record file is gone. With no
+    /// row to contradict it, it would verify against a new, empty file.
+    #[test]
+    fn a_companion_header_without_its_record_file_is_not_adopted() {
+        let dir = Dir::new("header-only");
+        let events = dir.events();
+        ChainedFile::open(&events).unwrap();
+        std::fs::remove_file(&events).unwrap();
+        let companion = std::fs::read(companion_path(&events)).unwrap();
+        assert_eq!(companion.len(), HEADER_BYTES);
+        let error = ChainedFile::open(&events).err().unwrap().to_string();
+        assert!(error.contains("it has no record file"), "{error}");
+        assert!(error.contains("pass a new path to --events"), "{error}");
+        // Nothing was made and nothing was touched.
+        assert!(!events.exists());
+        assert_eq!(std::fs::read(companion_path(&events)).unwrap(), companion);
+    }
+
+    /// The same two files with the record file present and empty are a pair
+    /// nobody has written to yet.
+    #[test]
+    fn an_empty_record_file_with_its_header_is_continued() {
+        let dir = Dir::new("empty-pair");
+        let events = dir.events();
+        ChainedFile::open(&events).unwrap();
+        let generation = checked(&events).generation;
+        let mut file = ChainedFile::open(&events).unwrap();
+        file.append(&row("1")).unwrap();
+        let report = checked(&events);
+        assert_eq!((report.finding, report.verified), (Finding::Intact, 1));
+        assert_eq!(report.generation, generation);
+    }
+
+    /// Several runs start on a path that does not exist yet. One of them
+    /// makes the pair and the others join it.
+    #[test]
+    fn runs_that_start_together_on_a_new_path_share_one_pair() {
+        const RUNS: usize = 8;
+        for round in 0..5 {
+            let dir = Dir::new(&format!("together-{round}"));
+            let events = dir.events();
+            let barrier = std::sync::Arc::new(std::sync::Barrier::new(RUNS));
+            let handles: Vec<_> = (0..RUNS)
+                .map(|n| {
+                    let (events, barrier) = (events.clone(), barrier.clone());
+                    std::thread::spawn(move || {
+                        barrier.wait();
+                        let mut file = ChainedFile::open(&events).unwrap();
+                        file.append(&row(&format!("r{n}"))).unwrap();
+                    })
+                })
+                .collect();
+            for handle in handles {
+                handle.join().unwrap();
+            }
+            let report = checked(&events);
+            assert_eq!(report.finding, Finding::Intact);
+            assert_eq!(report.verified, RUNS as u64);
+        }
+    }
+
+    /// A refusal removes nothing, whoever made the file that is there.
+    #[test]
+    fn a_refusal_leaves_a_record_file_someone_else_made() {
+        let dir = Dir::new("not-ours");
+        let events = dir.events();
+        {
+            let mut file = ChainedFile::open(&events).unwrap();
+            file.append(&row("1")).unwrap();
+        }
+        // The record file is emptied by someone else: entries with no rows.
+        std::fs::write(&events, b"").unwrap();
+        let before = both(&events);
+        assert!(ChainedFile::open(&events).is_err());
+        assert!(events.exists(), "a file this run did not make was removed");
+        assert_eq!(both(&events), before);
+    }
+
+    /// Someone shortens a file behind a run that is writing to it. Reading
+    /// from the run's last position then finds nothing new, which must not
+    /// pass for nothing having happened.
+    #[test]
+    fn a_file_that_became_shorter_stops_the_writer_before_it_appends() {
+        fn truncate(path: &Path, by: u64) {
+            let file = OpenOptions::new().write(true).open(path).unwrap();
+            let len = file.metadata().unwrap().len();
+            file.set_len(len - by).unwrap();
+        }
+        let row_len = row("1").len() as u64;
+        type Damage = Box<dyn Fn(&Path)>;
+        let cases: Vec<(&str, Damage, &str)> = vec![
+            (
+                "data",
+                Box::new(move |e| truncate(e, row_len)),
+                "events file is shorter",
+            ),
+            (
+                "data-part",
+                Box::new(move |e| truncate(e, 2)),
+                "events file is shorter",
+            ),
+            (
+                "companion",
+                Box::new(|e| truncate(&companion_path(e), ENTRY_BYTES as u64)),
+                "companion file is shorter",
+            ),
+            (
+                "companion-part",
+                Box::new(|e| truncate(&companion_path(e), 5)),
+                "companion file is shorter",
+            ),
+            (
+                // The same row cut from both: a pair that verifies on its
+                // own, and is no longer the one this run was writing.
+                "both",
+                Box::new(move |e| {
+                    truncate(e, row_len);
+                    truncate(&companion_path(e), ENTRY_BYTES as u64);
+                }),
+                "is shorter",
+            ),
+            (
+                "emptied",
+                Box::new(|e| std::fs::write(e, b"").unwrap()),
+                "events file is shorter",
+            ),
+        ];
+        for (name, damage, expected) in cases {
+            let dir = Dir::new(&format!("shorter-{name}"));
+            let events = dir.events();
+            let mut file = ChainedFile::open(&events).unwrap();
+            for n in 1..=3 {
+                file.append(&row(&n.to_string())).unwrap();
+            }
+            damage(&events);
+            let before = both(&events);
+            let error = file.append(&row("4")).err().unwrap().to_string();
+            assert!(error.contains(expected), "{name}: {error}");
+            assert_eq!(both(&events), before, "{name}: appended after the damage");
+            assert!(file.stopped(), "{name}");
+            // Asked again, it still writes nothing.
+            assert!(file.append(&row("5")).is_err());
+            assert_eq!(both(&events), before, "{name}: wrote after stopping");
+        }
     }
 
     #[test]
