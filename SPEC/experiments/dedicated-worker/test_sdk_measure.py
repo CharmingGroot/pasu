@@ -9,6 +9,7 @@ this repository, and CI does not install it. Run it where the SDK of
 
 import asyncio
 import importlib.util
+import json
 import unittest
 
 SDK = importlib.util.find_spec("mcp") is not None
@@ -30,17 +31,47 @@ class TwoCallsOnOneSession(unittest.TestCase):
         # So what that process does cannot be given to one of the two calls.
         self.assertTrue(self.found["one_process"], self.found)
 
-    def test_the_server_sees_a_session_counter_and_no_model_call(self):
+    def test_the_server_sees_a_number_of_the_session_and_no_model_call(self):
         first, second = self.found["request_ids"]
         self.assertNotEqual(first, second)
-        # Small integers the client counts up within its session. Nothing
-        # of the caller reaches the server besides the tool's arguments.
+        # Numbers the client gives within its session. That these two follow
+        # each other is what this run observed, and no property to rely on:
+        # with other messages in between they do not.
         self.assertTrue(first.isdigit() and second.isdigit(), self.found)
-        self.assertEqual(int(second), int(first) + 1)
-        for call in self.found["calls"]:
-            self.assertEqual(
-                sorted(call), ["ended_ns", "label", "pid", "request_id", "sent_ns", "started_ns"]
-            )
+
+    def test_by_default_nothing_the_caller_chose_reaches_the_server(self):
+        import sdk_measure
+
+        for keys in self.found["meta_keys"]:
+            self.assertNotIn(sdk_measure.PROBE, keys)
+            # What is there is the SDK's own, under the protocol's prefix.
+            self.assertTrue(all(key.startswith("io.modelcontextprotocol/") for key in keys), keys)
+
+
+@unittest.skipUnless(SDK, "the mcp package is not installed")
+class MetadataTheCallerAdds(unittest.TestCase):
+    """The control for the default: a caller can add request metadata, and
+    it arrives. So "nothing arrives" holds for the default call only."""
+
+    @classmethod
+    def setUpClass(cls):
+        import sdk_measure
+
+        cls.probe = sdk_measure.PROBE
+        cls.found = asyncio.run(sdk_measure.measure({cls.probe: "synthetic"}))
+
+    def test_a_key_the_caller_added_arrives_with_both_calls(self):
+        for keys in self.found["meta_keys"]:
+            self.assertIn(self.probe, keys)
+
+    def test_only_its_name_is_carried_on(self):
+        # The value is the caller's claim. The server reports the key's
+        # name and the measurement holds no value of it.
+        self.assertNotIn("synthetic", json.dumps(self.found))
+
+    def test_the_calls_are_otherwise_as_by_default(self):
+        self.assertTrue(self.found["open_at_once"] and self.found["one_process"])
+        self.assertEqual(self.found["answered_in_order"], ["fast", "slow"])
 
 
 if __name__ == "__main__":

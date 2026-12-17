@@ -61,13 +61,21 @@ with the same result:
 | Are two calls open at once on one stdio session? | Yes. The slow call was sent first and both ran over the same interval |
 | In which order do the answers leave? | The fast call first, then the slow one |
 | How many processes ran the two calls? | One: the server process |
-| What does the server see to tell the requests apart? | A number the client counts up within its session, here 2 and 3 |
-| Does anything the caller chose reach the server besides the tool's arguments? | No |
+| What does the server see to tell the requests apart? | A number the client gives within its session, here 2 and 3. That they follow each other is what this run observed: with other messages in between they do not |
+| By default, does anything the caller chose reach the server besides the tool's arguments? | No. The request metadata holds the SDK's own entries under `io.modelcontextprotocol/` and nothing else |
+| With `meta` given to `call_tool`, does it reach the server? | Yes. A synthetic key arrived with both calls |
 
 So with the SDK as it is, what the server process does while two calls are
 open belongs to neither call in particular, and the request identifier is a
-session counter and not a model's call identifier. This is the shared path.
-It says nothing yet of a dedicated worker, of a cgroup or of an approval.
+number of the session and not a model's call identifier. This is the shared
+path. It says nothing yet of a dedicated worker, of a cgroup or of an
+approval.
+
+A caller can send a value of its own as request metadata, and the server
+receives it. That is a way for a caller to state something, not evidence of
+it: the value is the caller's claim, like a call identifier an application
+exports. Nothing here raises it to a link with an approval or with a model's
+call, and no model or approval path was run.
 
 ## Not shown, and not claimed
 

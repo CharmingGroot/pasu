@@ -26,6 +26,8 @@ from mcp import Client, StdioServerParameters
 
 SERVER = pathlib.Path(__file__).with_name("sdk_server.py")
 SLOW, FAST = 0.6, 0.05
+# A synthetic key under a reserved example domain. Its value says nothing.
+PROBE = "example.org/probe"
 
 
 def structured(result):
@@ -40,13 +42,16 @@ def structured(result):
     raise ValueError("the tool returned nothing to read")
 
 
-async def measure():
+async def measure(meta=None):
+    """Two calls on one session. With `meta`, each call also sends it as
+    request metadata, which the protocol lets a caller add."""
     params = StdioServerParameters(command=sys.executable, args=[str(SERVER)])
     order = []
 
     async def call(client, label, seconds):
         sent = time.monotonic_ns()
-        result = await client.call_tool("hold", {"label": label, "seconds": seconds})
+        more = {"meta": meta} if meta is not None else {}
+        result = await client.call_tool("hold", {"label": label, "seconds": seconds}, **more)
         order.append(label)
         return {"sent_ns": sent, **structured(result)}
 
@@ -65,8 +70,12 @@ async def measure():
         "one_process": a["pid"] == b["pid"],
         "request_ids": [a["request_id"], b["request_id"]],
         "request_ids_differ": a["request_id"] != b["request_id"],
+        "meta_keys": [a["meta_keys"], b["meta_keys"]],
     }
 
 
 if __name__ == "__main__":
-    print(json.dumps(asyncio.run(measure()), indent=2))
+    print(json.dumps({
+        "default": asyncio.run(measure()),
+        "with_meta": asyncio.run(measure({PROBE: "synthetic"})),
+    }, indent=2))

@@ -28,7 +28,19 @@ async def hold(label: str, seconds: float, ctx: Context) -> dict:
         "ended_ns": time.monotonic_ns(),
         # What the server was given to tell this request from another.
         "request_id": str(ctx.request_id),
+        # The names of what the caller sent beside the tool's arguments.
+        # Names only: a value is the caller's claim and is not carried on.
+        "meta_keys": meta_keys(ctx),
     }
+
+
+def meta_keys(ctx) -> list:
+    meta = getattr(ctx.request_context, "meta", None)
+    if meta is None:
+        return []
+    if not isinstance(meta, dict):
+        meta = meta.model_dump(exclude_none=True) if hasattr(meta, "model_dump") else dict(meta)
+    return sorted(str(key) for key in meta)
 
 
 if __name__ == "__main__":
