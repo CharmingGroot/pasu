@@ -26,6 +26,7 @@ jobs:
       - run: python3 -B SPEC/test_registry.py -v
       - run: python3 -B SPEC/test_architecture.py -v
       - run: python3 -B SPEC/test_evidence.py -v
+      - run: python3 -B SPEC/test_integrity.py -v
       - run: python3 -B SPEC/test_controls.py -v
       - run: python3 -B SPEC/experiments/dedicated-worker/test_experiment.py -v
       - name: Standalone observation contract
@@ -40,6 +41,8 @@ jobs:
           cargo clippy --locked -p pasu-journal --all-targets -- -D warnings
           cargo test --locked -p pasu-observe
           cargo clippy --locked -p pasu-observe --all-targets -- -D warnings
+          cargo test --locked -p pasu-integrity
+          cargo clippy --locked -p pasu-integrity --all-targets -- -D warnings
           cargo test --locked -p pasu-correlation
           cargo clippy --locked -p pasu-correlation --all-targets -- -D warnings
           cargo test --locked -p pasu-analyze
@@ -168,6 +171,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo build --locked -p pasu-events
       - run: cargo build --locked -p pasu-journal
+      - run: cargo build --locked -p pasu-integrity
       - name: build (포터블 crate)
         run: cargo build --locked
 

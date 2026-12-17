@@ -1,0 +1,95 @@
+# Run record file chain
+
+Decision [#158](https://github.com/CharmingGroot/pasu/issues/158): a run
+record file written by `pasu run --events` gets a hash chain, kept in a
+companion file. The format lives in the internal package
+[pasu-integrity](../crates/pasu-integrity/AGENTS.md). The journal's chain is
+[another one](journal.md) and the two never verify each other.
+
+**This page fixes the format. The writer and the verifier are not connected
+yet:** no pasu program reads or writes a companion file until they are.
+
+## Pair
+
+- A record file `FILE` and its companion `FILE.chain` are one pair.
+- A row is one line of the record file, its line feed included. Rows are
+  linked as the bytes they are: nothing is decoded, re-encoded or normalized.
+  A carriage return is a byte of the row.
+- A pair has a generation: 16 bytes from the operating system's random
+  source, made once when the pair is created. It is not the run identifier,
+  and one file may hold many runs.
+- Rows are numbered from 1. An empty pair has no row and the number 0.
+
+## Links
+
+All integers are unsigned 64-bit big-endian. `‖` is concatenation.
+
+```text
+domain     = "pasu-run-jsonl-chain-v1"                      23 bytes, ASCII
+start      = SHA-256(domain ‖ 0x00 ‖ generation)
+link(n)    = SHA-256(domain ‖ 0x00 ‖ generation ‖ n ‖ link(n-1) ‖ length ‖ row)
+link(0)    = start
+```
+
+- `length` is the number of bytes in `row`, line feed included. A row longer
+  than 65537 bytes, which is one maximal record and its line feed, is not
+  linked.
+- The head of a pair is the link of its last row, or `start` when it has none.
+- A link binds the kind of chain, the pair, the row's number, everything
+  before it and the row's exact bytes. Moving a row boundary, exchanging two
+  rows or copying rows into another pair all change it.
+
+## Companion file
+
+ASCII, fixed widths, no other form accepted.
+
+```text
+pasu-run-jsonl-chain v1\n                                   24 bytes
+generation <32 lowercase hexadecimal>\n                     44 bytes
+<n: 20 decimal digits> <end: 20 decimal digits> <link: 64 lowercase hexadecimal>\n
+```
+
+- The header is 68 bytes. Each entry is 107 bytes, so entry `n` starts at
+  byte 68 + 107 × (n − 1) and a writer reads the last one without reading
+  the rest.
+- `end` is the offset in the record file just past the row's line feed. It
+  grows with every entry.
+- A reader refuses the whole file for a header of another form, bytes that
+  are not a whole number of entries, a digit or letter out of place, a
+  number out of sequence or an offset that does not grow. It reads nothing
+  in part and repairs nothing.
+
+## Comparison
+
+| Finding | Meaning |
+| --- | --- |
+| `intact` | Every row has its entry and every link matches |
+| `unchained` | No companion file. Rows can be read; nothing can be checked |
+| `malformed` | The companion file is not one, with the reason |
+| `altered` at `n` | Row `n` is not the row its link was made for |
+| `data_ahead` | The record file goes on past the last entry: a writer stopped between the two files, or rows were added outside the chain. Says whether the surplus ends in a line feed |
+| `companion_ahead` from `n` | Entries describe rows the record file does not hold: its end was removed, or the companion was written ahead |
+
+Every finding but `unchained` and a header that does not parse also gives the
+last row whose link matches, the offset through which rows are verified and
+the link there. `data_ahead` and `companion_ahead` are different states and
+are never merged into one.
+
+## What it does not show
+
+- Someone who can write both files can rewrite both. An intact pair shows
+  that the rows are the ones the links were made for, and nothing about who
+  made them. An [anchor](journal.md) kept where the writer cannot reach is
+  what ties a pair to an earlier state.
+- Removing the same number of rows from the end of both files leaves an
+  intact pair. Only an anchor taken before shows it.
+- Nothing after the last anchor is tied to anything outside the pair.
+
+## Fixed vectors
+
+[`vectors/run-jsonl-chain.json`](vectors/run-jsonl-chain.json) holds one pair
+of four rows, an empty pair and the first link under another generation. The
+values were computed with Python's `hashlib`, apart from the implementation.
+`python3 -B SPEC/test_integrity.py -v` recomputes them from this page, and
+`cargo test --locked -p pasu-integrity` checks the implementation against
+them. A change to anything above needs a new domain string and new vectors.

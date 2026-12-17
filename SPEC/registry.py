@@ -40,6 +40,7 @@ INTERNAL = (
     "pasu-observe",
     "pasu-correlation",
     "pasu-analyze",
+    "pasu-integrity",
 )
 INDEX = "https://index.crates.io/{}/{}/{}"
 

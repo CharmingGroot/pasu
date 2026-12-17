@@ -133,6 +133,8 @@ class CompositionTest(unittest.TestCase):
             "pasu-core": ({"pasu-core"}, {}),
             "pasu-observe": ({"pasu-observe", "pasu-events"}, {}),
             "pasu-correlation": ({"pasu-correlation", "pasu-events"}, {}),
+            # Bytes in, findings out: no other pasu package, no storage.
+            "pasu-integrity": ({"pasu-integrity"}, {}),
             "pasu-journal": (self.journal, {"storage": True}),
             # The analysis program reads journals, so it always links SQLite,
             # also when it is only given run record files.

@@ -56,6 +56,7 @@ and `cargo test -p pasu-cli --test run_e2e`.
 | --- | --- | --- |
 | `pasu-observe` | `pasu-events` | `pasu-cli` moves to the registry, or another consumer needs run binding. |
 | `pasu-correlation` | `pasu-events` | The relation types are stable and a consumer outside this repository exists. |
+| `pasu-integrity` | None | The run record file chain is stable and a verifier outside this repository needs it. |
 | `pasu-analyze` | `pasu-correlation`, `pasu-events`, `pasu-journal`, `pasu-observe` | Its output format is declared stable. It also waits for `pasu-correlation`. |
 
 Check them with `cargo test --locked -p <package>`. Moving a package out of

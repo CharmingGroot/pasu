@@ -46,11 +46,11 @@ Change the workflow and the table together.
 
 | Job | Crates it builds or tests | Other inputs |
 | --- | --- | --- |
-| `check` | The default members, and `pasu-events`, `pasu-journal`, `pasu-observe`, `pasu-correlation`, `pasu-analyze` | `SPEC/**` |
+| `check` | The default members, and `pasu-events`, `pasu-journal`, `pasu-observe`, `pasu-correlation`, `pasu-analyze`, `pasu-integrity` | `SPEC/**` |
 | `ebpf` | `pasu-egress`, `pasu-daemon`, `pasu-cli` | |
 | `ebpf-e2e` | `pasu-egress`, `pasu-cli` | |
 | `envoy-e2e` | `pasu-proxy` | `tests/e2e/envoy/**`, `deploy/rules.yaml` |
-| `msrv` | The default members, `pasu-events`, `pasu-journal` | |
+| `msrv` | The default members, `pasu-events`, `pasu-journal`, `pasu-integrity` | |
 | `package` | One group each: `plain`, `pii-kr`, `audit`, `proxy` | |
 | `supply-chain` | None. Always runs | |
 
