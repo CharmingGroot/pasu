@@ -202,18 +202,41 @@ pub(crate) fn build(records: &[&Event], trust: Trust<'_>) -> (Vec<Incident>, Vec
     runs.retain(|run| seen[&run.id] == 1);
     runs.sort_by(|a, b| a.id.cmp(&b.id));
 
-    // Workers: a broker lifetime that names a recorded run and one call.
+    // Workers: a broker lifetime that names a recorded run and one call, and
+    // that the launcher's record of that run does not contradict.
     struct Worker {
         lifetime: Run,
         call: Call,
         start: Key,
+        /// False when the run has no end record: the worker is then inside
+        /// nothing that is known to have ended, and confirms nothing.
+        bounded: bool,
     }
     let mut workers = Vec::new();
     for (mut lifetime, start) in lifetimes(records, trust.brokers, &mut notes) {
-        let (Some(id), true) = (call_id(start), runs.iter().any(|r| r.id == lifetime.id)) else {
+        let parent = runs.iter().find(|run| run.id == lifetime.id);
+        let (Some(id), Some(parent)) = (call_id(start), parent) else {
             notes.push(Note::UnusableLifetime(Key::of(start)));
             continue;
         };
+        // The same machine and the same boot, so the two boot clocks are
+        // one clock. The cgroup is the worker's own, beside the run's.
+        let same_clock =
+            parent.scope.host == lifetime.scope.host && parent.scope.boot == lifetime.scope.boot;
+        // A worker runs inside its run. One that starts earlier or ends
+        // later contradicts the launcher, and neither record is believed.
+        let inside = parent.start_ns <= lifetime.start_ns
+            && match (lifetime.end_ns, parent.end_ns) {
+                (Some(worker_end), Some(run_end)) => worker_end <= run_end,
+                // The run ended and the worker is not known to have.
+                (None, Some(_)) => false,
+                (_, None) => true,
+            };
+        if !same_clock || !inside {
+            notes.push(Note::UnusableLifetime(Key::of(start)));
+            continue;
+        }
+        let bounded = parent.end_ns.is_some();
         let call = Call {
             run: lifetime.id.clone(),
             id: id.to_string(),
@@ -224,6 +247,7 @@ pub(crate) fn build(records: &[&Event], trust: Trust<'_>) -> (Vec<Incident>, Vec
             lifetime,
             call,
             start: Key::of(start),
+            bounded,
         });
     }
     let worker_lifetimes: Vec<Run> = workers.iter().map(|w| w.lifetime.clone()).collect();
@@ -236,14 +260,18 @@ pub(crate) fn build(records: &[&Event], trust: Trust<'_>) -> (Vec<Incident>, Vec
     for gap in &gaps {
         notes.push(Note::Gap(Key::of(gap)));
     }
+    // A gap lowers every observation it shares an instant with. Both are
+    // half-open intervals, so two that only meet at a boundary share none.
+    // Validation rules out an interval whose end overflows.
     let gap_over = |event: &Event| {
+        let end = |time: &pasu_events::Time| time.ns + time.precision_ns;
         gaps.iter()
             .find(|gap| {
                 gap.source == event.source
                     && gap.occurred.clock == Clock::Boot
                     && event.occurred.clock == Clock::Boot
-                    && gap.occurred.ns <= event.occurred.ns
-                    && event.occurred.ns < gap.occurred.ns + gap.occurred.precision_ns
+                    && gap.occurred.ns < end(&event.occurred)
+                    && event.occurred.ns < end(&gap.occurred)
             })
             .map(|gap| Key::of(gap))
     };
@@ -285,7 +313,24 @@ pub(crate) fn build(records: &[&Event], trust: Trust<'_>) -> (Vec<Incident>, Vec
             Attribution::Confirmed(id) => workers.iter().find(|w| w.lifetime.id == id),
             _ => None,
         };
-        let (level, reason, run, cause) = if let (Some(worker), None) = (worker, &gap) {
+        let unbounded = worker.filter(|worker| !worker.bounded && gap.is_none());
+        let (level, reason, run, cause) = if let Some(worker) = unbounded {
+            // Inside a worker whose run has no end record.
+            let cause = Cause {
+                action: record.clone(),
+                level: CauseLevel::Candidate,
+                calls: vec![worker.call.clone()],
+                reason: Reason::NotFullyBounded,
+                evidence: vec![worker.start.clone()],
+                excluded: Vec::new(),
+            };
+            (
+                Level::Candidate,
+                Reason::NotFullyBounded,
+                Some(worker.call.run.clone()),
+                Some(cause),
+            )
+        } else if let (Some(worker), None) = (worker, &gap) {
             let cause = Cause {
                 action: record.clone(),
                 level: CauseLevel::Confirmed,

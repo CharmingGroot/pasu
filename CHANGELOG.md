@@ -113,7 +113,9 @@ All notable changes to pasu are documented here. The format follows
   `pasu-events` records: observed process, file and connection edges, run
   membership, call references and the candidates for the cause of an action.
   A cause is confirmed only inside a worker lifetime recorded by a trusted
-  broker. ([#120](https://github.com/CharmingGroot/pasu/issues/120))
+  broker, and only where the launcher's record of the run does not
+  contradict that lifetime. A gap lowers every observation it shares an
+  instant with. ([#120](https://github.com/CharmingGroot/pasu/issues/120))
 - **`pasu-analyze replay`, unpublished.** Reads run record files and journals
   read-only and prints per-run relations as text or JSON. `pasu_journal::Reader`
   pages a journal by sequence number without reading or moving the consumer

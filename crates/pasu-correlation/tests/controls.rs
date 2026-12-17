@@ -259,3 +259,185 @@ fn a_run_identifier_recorded_twice_names_no_run() {
         "host records stay unattributed"
     );
 }
+
+fn confirmed_causes(analysis: &Analysis) -> usize {
+    analysis
+        .incidents
+        .iter()
+        .flat_map(|incident| &incident.causes)
+        .filter(|cause| cause.level == CauseLevel::Confirmed)
+        .count()
+}
+
+fn membership_of(analysis: &Analysis, kind: pasu_events::Kind, records: &[Event]) -> Level {
+    let id = &records.iter().find(|e| e.kind == kind).unwrap().id;
+    analysis
+        .incidents
+        .iter()
+        .flat_map(|incident| &incident.memberships)
+        .find(|membership| &membership.record.id == id)
+        .map_or(Level::Unknown, |membership| membership.level)
+}
+
+/// The connection is observed over [start, start + precision). Records were
+/// lost over [3000, 4000).
+fn connection_over(start: u64, precision: u64) -> (Analysis, Vec<Event>) {
+    let mut records = control("gap-over-the-action").records;
+    let action = records
+        .iter_mut()
+        .find(|e| e.kind == pasu_events::Kind::ConnectAttempt)
+        .unwrap();
+    action.occurred.ns = start;
+    action.occurred.precision_ns = precision;
+    action.validate().unwrap();
+    (run(&records), records)
+}
+
+/// A loss that covers any part of what an observation spans lowers it. The
+/// start of the observation alone does not decide.
+#[test]
+fn a_gap_over_part_of_an_observation_lowers_it() {
+    use pasu_events::Kind::ConnectAttempt;
+    for (start, precision) in [(2999, 2), (2000, 1001), (3999, 5), (2500, 5000)] {
+        let (analysis, records) = connection_over(start, precision);
+        assert_eq!(
+            membership_of(&analysis, ConnectAttempt, &records),
+            Level::Candidate,
+            "[{start}, {})",
+            start + precision
+        );
+        assert!(!analysis.incidents[0].complete);
+    }
+}
+
+/// Half-open intervals that only meet share no instant.
+#[test]
+fn an_observation_that_only_touches_a_gap_stays_confirmed() {
+    use pasu_events::Kind::ConnectAttempt;
+    for (start, precision) in [(2999, 1), (2000, 1000), (4000, 1), (4000, 500)] {
+        let (analysis, records) = connection_over(start, precision);
+        assert_eq!(
+            membership_of(&analysis, ConnectAttempt, &records),
+            Level::Confirmed,
+            "[{start}, {})",
+            start + precision
+        );
+    }
+}
+
+fn workers_with(change: impl Fn(&mut Event)) -> Analysis {
+    let mut records = control("positive-dedicated-workers").records;
+    for record in &mut records {
+        change(record);
+        record.validate().unwrap();
+    }
+    run(&records)
+}
+
+fn is_launcher(event: &Event) -> bool {
+    event.source == "pasu.run"
+}
+
+#[test]
+fn the_unchanged_worker_control_confirms_both_calls() {
+    let analysis = workers_with(|_| {});
+    assert_eq!(confirmed_causes(&analysis), 2);
+    assert!(analysis.notes.is_empty(), "{:?}", analysis.notes);
+}
+
+/// A worker that outlives the run it names contradicts the launcher. Neither
+/// its call nor its run is confirmed for what happened inside it.
+#[test]
+fn a_worker_that_ends_after_its_run_confirms_nothing() {
+    for end in [2500, 3000, 3999] {
+        let analysis = workers_with(|event| {
+            if is_launcher(event) && event.kind == pasu_events::Kind::RunEnd {
+                event.occurred.ns = end;
+            }
+        });
+        assert_eq!(confirmed_causes(&analysis), 0, "run ends at {end}");
+        let confirmed_members = analysis
+            .incidents
+            .iter()
+            .flat_map(|incident| &incident.memberships)
+            .filter(|membership| membership.level == Level::Confirmed)
+            .count();
+        assert_eq!(confirmed_members, 0, "run ends at {end}");
+        let unusable = analysis
+            .notes
+            .iter()
+            .filter(|note| matches!(note, Note::UnusableLifetime(_)))
+            .count();
+        assert_eq!(unusable, 2, "{:?}", analysis.notes);
+    }
+    // Ending exactly when the run does is inside it.
+    let analysis = workers_with(|event| {
+        if is_launcher(event) && event.kind == pasu_events::Kind::RunEnd {
+            event.occurred.ns = 4000;
+        }
+    });
+    assert_eq!(confirmed_causes(&analysis), 2);
+}
+
+#[test]
+fn a_worker_that_starts_before_its_run_confirms_nothing() {
+    let analysis = workers_with(|event| {
+        if is_launcher(event) && event.kind == pasu_events::Kind::RunStart {
+            event.occurred.ns = 3050;
+        }
+    });
+    assert_eq!(confirmed_causes(&analysis), 0);
+}
+
+/// Boot time does not compare across boots, and a host is a host.
+#[test]
+fn a_worker_on_another_boot_or_host_confirms_nothing() {
+    for field in ["boot", "host"] {
+        let analysis = workers_with(|event| {
+            if is_launcher(event) {
+                let scope = event.scope.as_mut().unwrap();
+                match field {
+                    "boot" => scope.boot = "other-boot".into(),
+                    _ => scope.host = "other-host".into(),
+                }
+            }
+        });
+        assert_eq!(confirmed_causes(&analysis), 0, "{field}");
+    }
+}
+
+/// A broker puts each worker in its own cgroup beside the launcher's. The
+/// cgroup of a worker is therefore never the run's, and that is no conflict.
+#[test]
+fn workers_in_sibling_cgroups_are_confirmed() {
+    let analysis = workers_with(|event| {
+        if !is_launcher(event) {
+            if let Some(scope) = event.scope.as_mut() {
+                scope.cgroup += 10_000;
+                scope.generation += 7;
+            }
+        }
+    });
+    assert_eq!(confirmed_causes(&analysis), 2);
+}
+
+/// A run with no end record bounds nothing. The worker is no contradiction,
+/// and it is not proof either.
+#[test]
+fn a_worker_of_a_run_without_an_end_is_a_candidate() {
+    let mut records = control("positive-dedicated-workers").records;
+    records.retain(|e| !(is_launcher(e) && e.kind == pasu_events::Kind::RunEnd));
+    let analysis = run(&records);
+    assert_eq!(confirmed_causes(&analysis), 0);
+    let candidates: Vec<_> = analysis
+        .incidents
+        .iter()
+        .flat_map(|incident| &incident.causes)
+        .filter(|cause| cause.level == CauseLevel::Candidate)
+        .collect();
+    assert_eq!(candidates.len(), 2);
+    // Each still names only the call of its own worker.
+    for cause in candidates {
+        assert_eq!(cause.calls.len(), 1);
+    }
+}
