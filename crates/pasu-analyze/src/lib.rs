@@ -40,8 +40,12 @@ pub struct Otlp {
     pub other_spans: u64,
     /// Tool executions that could not be used.
     pub rejected: u64,
-    /// Tool executions that repeat an earlier one exactly. Kept once.
+    /// Tool executions that repeat another one exactly, in the same file or
+    /// in another. Kept once.
     pub duplicates: u64,
+    /// Of those, the repeats of a tool execution another file holds. The
+    /// rest are the files' own, counted in [`OtlpInput::duplicates`].
+    pub duplicates_between_files: u64,
     /// Tool executions that share a trace and span identifier with a
     /// different one. Both are kept, and the analysis uses neither.
     pub conflicts: u64,
@@ -67,8 +71,9 @@ pub struct OtlpInput {
     pub other_spans: u64,
     pub rejected: u64,
     pub malformed: u64,
-    /// Tool executions of this file that repeat one read before them, in
-    /// this file or an earlier one.
+    /// Tool executions this file holds more than once, counted beyond the
+    /// first. A repeat of what another file holds is not this file's: which
+    /// of the two came first depends on the order they were read in.
     pub duplicates: u64,
 }
 
@@ -227,10 +232,18 @@ impl Input {
         // An exact repeat of a tool execution an OTLP file already gave is
         // dropped. Ones that differ are all kept, so the analysis reports
         // the conflict and uses none of them.
+        let mut own: BTreeMap<String, Vec<Event>> = BTreeMap::new();
+        let mut repeats = 0;
         for event in read.events {
+            let mine = own.entry(event.id.clone()).or_default();
+            if mine.contains(&event) {
+                input.duplicates += 1;
+            } else {
+                mine.push(event.clone());
+            }
             let group = seen.seen.entry(event.id.clone()).or_default();
             if group.contains(&event) {
-                input.duplicates += 1;
+                repeats += 1;
                 continue;
             }
             group.push(event.clone());
@@ -240,7 +253,8 @@ impl Input {
         seen.other_spans += input.other_spans;
         seen.rejected += input.rejected;
         seen.malformed += input.malformed;
-        seen.duplicates += input.duplicates;
+        seen.duplicates += repeats;
+        seen.duplicates_between_files += repeats - input.duplicates;
         seen.conflicts = seen
             .seen
             .values()
@@ -602,6 +616,7 @@ pub fn report(input: &Input, analysis: &Analysis) -> Value {
             "other_spans": otlp.other_spans,
             "rejected": otlp.rejected,
             "duplicates": otlp.duplicates,
+            "duplicates_between_files": otlp.duplicates_between_files,
             "conflicts": otlp.conflicts,
             "malformed": otlp.malformed,
             "inputs": otlp
@@ -670,7 +685,8 @@ pub fn summary(input: &Input, analysis: &Analysis) -> String {
         let _ = writeln!(
             out,
             "OTLP/JSON: {} file(s), {} tool request(s) as source {OTLP_SOURCE}, {} other span(s), \
-             {} REJECTED, {} part(s) MALFORMED, {} duplicate(s) dropped, {} in conflict. \
+             {} REJECTED, {} part(s) MALFORMED, {} duplicate(s) dropped ({} between files), \
+             {} in conflict. \
              These are application claims.",
             otlp.files,
             otlp.tool_requests,
@@ -678,13 +694,14 @@ pub fn summary(input: &Input, analysis: &Analysis) -> String {
             otlp.rejected,
             otlp.malformed,
             otlp.duplicates,
+            otlp.duplicates_between_files,
             otlp.conflicts
         );
         for file in &otlp.inputs {
             let _ = writeln!(
                 out,
                 "  {}: {} tool request(s), {} other span(s), {} rejected, {} malformed, \
-                 {} duplicate(s)",
+                 {} duplicate(s) of its own",
                 file.path,
                 file.tool_requests,
                 file.other_spans,

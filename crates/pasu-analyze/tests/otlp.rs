@@ -124,7 +124,7 @@ fn a_file_alone_is_enough_and_replays_to_the_same_bytes() {
         report["input"]["otlp"],
         json!({"source":"app.otlp","files":1,"bytes":size,
             "tool_requests":1,"other_spans":1,"rejected":0,"duplicates":0,"conflicts":0,
-            "malformed":0,
+            "duplicates_between_files":0,"malformed":0,
             "inputs":[{"path":file.to_str().unwrap(),"bytes":size,"tool_requests":1,
                 "other_spans":1,"rejected":0,"malformed":0,"duplicates":0}]})
     );
@@ -693,7 +693,7 @@ fn each_file_is_counted_under_its_own_path() {
         rows,
         [
             (path(&first), 1, 0, 0),
-            (path(&second), 1, 1, 1),
+            (path(&second), 1, 0, 1),
             (path(&empty), 0, 0, 0)
         ]
     );
@@ -702,6 +702,7 @@ fn each_file_is_counted_under_its_own_path() {
         (&seen["files"], &seen["duplicates"]),
         (&json!(3), &json!(1))
     );
+    assert_eq!(seen["duplicates_between_files"], 1);
     assert_eq!(report["input"]["records"], 1);
 }
 
@@ -786,4 +787,119 @@ fn the_order_of_the_inputs_changes_nothing() {
     }
     // And the same input read again is the same result.
     assert_eq!(read(b"ej120"), first);
+}
+
+/// The same tool execution in two files is a repeat between the files and a
+/// repeat of neither file. Each file's own count is of what it holds twice
+/// itself, so it is the same whichever file is read first.
+#[test]
+fn a_repeat_between_files_is_counted_apart_from_a_repeat_within_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let span = || tool_span("00f067aa0ba902b7", "read_file", "call_1");
+    let mut no_time = tool_span("00f067aa0ba902b1", "read_file", "call_2");
+    no_time.as_object_mut().unwrap().remove("startTimeUnixNano");
+    let mut differs = span();
+    differs["attributes"][1] = text("gen_ai.tool.name", "write_file");
+    let once = export(None, vec![span()]);
+    let twice = export(None, vec![span(), span()]);
+    let old = write(
+        dir.path(),
+        "old.jsonl",
+        &format!(
+            "{}\n",
+            recorded(&format!("{TRACE}:00f067aa0ba902b7"), "older")
+        ),
+    );
+    // (files, total duplicates, between files, conflicts, each file's own)
+    type Case<'a> = (&'a [(&'a str, String)], u64, u64, u64, &'a [u64]);
+    let cases: [Case; 5] = [
+        (
+            &[("a.json", once.clone()), ("b.json", once.clone())],
+            1,
+            1,
+            0,
+            &[0, 0],
+        ),
+        (
+            &[("a.json", twice.clone()), ("b.json", once.clone())],
+            2,
+            1,
+            0,
+            &[1, 0],
+        ),
+        (
+            &[("a.json", twice.clone()), ("b.json", twice.clone())],
+            3,
+            1,
+            0,
+            &[1, 1],
+        ),
+        (
+            &[
+                ("a.json", twice),
+                ("b.json", EMPTY.to_string()),
+                ("c.json", once.clone()),
+            ],
+            2,
+            1,
+            0,
+            &[1, 0, 0],
+        ),
+        (
+            &[
+                ("a.json", export(None, vec![span(), no_time])),
+                ("b.json", export(None, vec![differs, span()])),
+            ],
+            1,
+            1,
+            2,
+            &[0, 0],
+        ),
+    ];
+    for (n, (files, total, between, conflicts, own)) in cases.into_iter().enumerate() {
+        let paths: Vec<PathBuf> = files
+            .iter()
+            .map(|(name, body)| write(dir.path(), name, body))
+            .collect();
+        let read = |order: Vec<&Path>, more: &[&str]| {
+            let (ok, report, stderr) = otlp(&order, more);
+            assert!(ok, "{stderr}");
+            let seen = report["input"]["otlp"].clone();
+            let mut rows: Vec<(String, u64)> = seen["inputs"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|i| {
+                    (
+                        i["path"].as_str().unwrap().to_string(),
+                        i["duplicates"].as_u64().unwrap(),
+                    )
+                })
+                .collect();
+            rows.sort();
+            let counts = (
+                seen["duplicates"].as_u64().unwrap(),
+                seen["duplicates_between_files"].as_u64().unwrap(),
+                seen["conflicts"].as_u64().unwrap(),
+            );
+            (
+                counts,
+                rows.into_iter().map(|row| row.1).collect::<Vec<_>>(),
+                report["input"]["records"].clone(),
+            )
+        };
+        let forward: Vec<&Path> = paths.iter().map(PathBuf::as_path).collect();
+        let backward: Vec<&Path> = forward.iter().rev().copied().collect();
+        let first = read(forward.clone(), &[]);
+        assert_eq!(first.0, (total, between, conflicts), "case {n}");
+        assert_eq!(first.1, own, "case {n}");
+        assert_eq!(read(backward.clone(), &[]), first, "case {n} reversed");
+        // A record file's line of the same identifier changes none of them.
+        let mixed = read(backward, &["--events", old.to_str().unwrap()]);
+        assert_eq!(
+            (mixed.0, mixed.1),
+            (first.0, first.1.clone()),
+            "case {n} mixed"
+        );
+    }
 }

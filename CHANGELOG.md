@@ -173,7 +173,7 @@ All notable changes to pasu are documented here. The format follows
   over 16 MiB or files over 64 MiB together are refused before parsing.
   Repeats, conflicts, rejected and unsupported spans and malformed parts are
   counted apart, for all files and for each file by its path, and only over
-  what the files held. A rejected tool execution or a malformed part makes
+  what the files held. A repeat between two files is counted for neither. A rejected tool execution or a malformed part makes
   the result incomplete. Checked
   against synthetic exports and against one real agent framework, whose
   instrumentations leave the call identifier off the tool span by default.
