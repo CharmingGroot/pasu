@@ -4,6 +4,17 @@ Synthetic records and the state a run timeline shows for each, for
 [#149](https://github.com/CharmingGroot/pasu/issues/149). The console's run view (`/runs` of `pasu-ui`)
 shows them, from the report alone.
 
+```sh
+pasu-analyze replay --events run.jsonl --journal journal.db --format json > report.json
+pasu-proxy --policy rules.yaml --upstream URL --ui 127.0.0.1:8789 --timeline-report report.json
+```
+
+The proxy analyzes nothing and opens no record file. It reads the report
+file again for each page, up to 32 MiB. A file that is missing, too large or
+no report gives a page that says the report could not be read, and no run:
+neither the last report read nor an empty list. At startup such a file stops
+the proxy before anything listens.
+
 - `expected.json` lists the scenes. A scene names its records and the state
   each run, action and approval is shown in.
 - Five scenes reuse the [attribution controls](../controls/README.md). Two

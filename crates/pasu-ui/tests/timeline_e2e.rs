@@ -302,3 +302,102 @@ async fn a_report_with_nothing_and_a_checked_journal_say_what_they_are() {
     // Something that is no report is refused when the console is set up.
     assert!(Timeline::from_json("{}").is_err() && Timeline::from_json("not json").is_err());
 }
+
+/// A console that shows a report file reads it when a page is asked for.
+fn from_file(path: &std::path::Path) -> Console {
+    let access = Access::generate().unwrap();
+    let url = access.login_url(ADDR.parse().unwrap());
+    let token = url.split_once("token=").unwrap().1.to_string();
+    let timeline = Timeline::from_path(path).unwrap();
+    let app = router_with_views(
+        UiApprover::new().state(),
+        AuditFeed::new(4),
+        None,
+        Some(timeline),
+        access,
+    );
+    Console { app, token }
+}
+
+fn one_run(run: &str) -> String {
+    json!({"complete": true, "notes": [], "incidents": [{"run": run, "complete": true,
+        "causes": [], "memberships": [], "references": [], "observed": []}]})
+    .to_string()
+}
+
+#[tokio::test]
+async fn a_report_file_is_read_again_for_each_page() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("report.json");
+    std::fs::write(&file, one_run("first-run")).unwrap();
+    let console = from_file(&file);
+    assert!(console.get("/runs").await.contains(">first-run</a>"));
+    // A newer report replaces it without a restart.
+    std::fs::write(&file, one_run("second-run")).unwrap();
+    let list = console.get("/runs").await;
+    assert!(list.contains(">second-run</a>") && !list.contains("first-run"));
+    assert!(console
+        .get("/runs/run?id=second-run")
+        .await
+        .contains("second-run"));
+}
+
+#[tokio::test]
+async fn a_report_that_cannot_be_read_is_said_so_and_shows_no_run() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("report.json");
+    std::fs::write(&file, one_run("first-run")).unwrap();
+    let console = from_file(&file);
+    type Change<'a> = (&'a str, Box<dyn Fn() + 'a>);
+    let broken: [Change; 4] = [
+        ("gone", Box::new(|| std::fs::remove_file(&file).unwrap())),
+        (
+            "not JSON",
+            Box::new(|| std::fs::write(&file, "{not json").unwrap()),
+        ),
+        (
+            "no report",
+            Box::new(|| std::fs::write(&file, r#"{"complete":true}"#).unwrap()),
+        ),
+        (
+            "too large",
+            Box::new(|| {
+                let pad = "x".repeat(pasu_ui::timeline::REPORT_LIMIT as usize);
+                let body = format!(r#"{{"pad":"{pad}","incidents":[]}}"#);
+                std::fs::write(&file, body).unwrap();
+            }),
+        ),
+    ];
+    for (name, change) in broken {
+        std::fs::write(&file, one_run("first-run")).unwrap();
+        assert!(
+            console.get("/runs").await.contains(">first-run</a>"),
+            "{name}"
+        );
+        change();
+        for path in ["/runs", "/runs/run?id=first-run"] {
+            let html = console.get(path).await;
+            assert!(
+                html.contains("The report could not be read"),
+                "{name} {path}"
+            );
+            // Neither the last report it read nor an empty list of runs.
+            assert!(!html.contains(">first-run</a>"), "{name} {path}");
+            assert!(!html.contains("holds no run"), "{name} {path}");
+            assert!(!html.contains("xxxxxxxx"), "{name} {path}");
+            // The path of the file is the operator's, not the browser's.
+            assert!(!html.contains("report.json"), "{name} {path}");
+        }
+    }
+}
+
+#[test]
+fn a_file_that_is_no_report_is_refused_when_the_console_is_set_up() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("report.json");
+    assert!(Timeline::from_path(&file).is_err());
+    std::fs::write(&file, "{}").unwrap();
+    assert!(Timeline::from_path(&file).is_err());
+    std::fs::write(&file, one_run("a")).unwrap();
+    assert!(Timeline::from_path(&file).is_ok());
+}

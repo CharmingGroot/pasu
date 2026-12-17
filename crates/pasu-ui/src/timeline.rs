@@ -22,10 +22,42 @@ pub const PAGE_ROWS: usize = 20;
 /// The longest filter text kept.
 const FILTER_LIMIT: usize = 120;
 
+/// The most bytes read from a report file.
+pub const REPORT_LIMIT: u64 = 32 * 1024 * 1024;
+
 /// One analysis report, held for display.
 #[derive(Clone)]
 pub struct Timeline {
-    report: Arc<Value>,
+    source: Source,
+}
+
+#[derive(Clone)]
+enum Source {
+    Given(Arc<Value>),
+    /// Read again for each page, so a newer report shows without a restart
+    /// and one that is gone is not shown from memory.
+    File(Arc<std::path::Path>),
+}
+
+fn checked(report: Value) -> Result<Value, &'static str> {
+    if !report["incidents"].is_array() {
+        return Err("not an analysis report: it has no incidents");
+    }
+    Ok(report)
+}
+
+fn read(path: &std::path::Path) -> Result<Value, &'static str> {
+    use std::io::Read as _;
+    let file = std::fs::File::open(path).map_err(|_| "the report file cannot be opened")?;
+    // One byte past the limit is enough to know it is too large.
+    let mut bytes = Vec::new();
+    file.take(REPORT_LIMIT + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| "the report file cannot be read")?;
+    if bytes.len() as u64 > REPORT_LIMIT {
+        return Err("the report file is larger than the limit");
+    }
+    checked(serde_json::from_slice(&bytes).map_err(|_| "not an analysis report: not JSON")?)
 }
 
 impl Timeline {
@@ -34,11 +66,8 @@ impl Timeline {
     /// # Errors
     /// When `report` is not such a document: it has no list of incidents.
     pub fn from_report(report: Value) -> Result<Self, &'static str> {
-        if !report["incidents"].is_array() {
-            return Err("not an analysis report: it has no incidents");
-        }
         Ok(Self {
-            report: Arc::new(report),
+            source: Source::Given(Arc::new(checked(report)?)),
         })
     }
 
@@ -50,6 +79,37 @@ impl Timeline {
         let report = serde_json::from_str(text).map_err(|_| "not an analysis report: not JSON")?;
         Self::from_report(report)
     }
+
+    /// Show the report in the file at `path`, read again for each page. At
+    /// most [`REPORT_LIMIT`] bytes are read.
+    ///
+    /// # Errors
+    /// When the file holds no report now. Later, a file that cannot be read
+    /// gives a page that says so, and no run.
+    pub fn from_path(path: impl Into<std::path::PathBuf>) -> Result<Self, &'static str> {
+        let path: std::path::PathBuf = path.into();
+        read(&path)?;
+        Ok(Self {
+            source: Source::File(path.into()),
+        })
+    }
+
+    fn report(&self) -> Result<Arc<Value>, &'static str> {
+        match &self.source {
+            Source::Given(report) => Ok(report.clone()),
+            Source::File(path) => read(path).map(Arc::new),
+        }
+    }
+}
+
+/// The page shown when the report cannot be read. It names the reason and
+/// never the file: nothing was shown, which is not the same as no run.
+fn unreadable(why: &str) -> String {
+    format!(
+        "<div class=card><h2>The report could not be read</h2><p class=sub>{}. Nothing is \
+         shown, and nothing is known about the runs until a report can be read.</p></div>",
+        escape(why)
+    )
 }
 
 pub(crate) fn router(timeline: Timeline) -> Router {
@@ -221,11 +281,11 @@ async fn list(
     Extension(nav): Extension<Nav>,
     Query(place): Query<Place>,
 ) -> Html<String> {
-    Html(page(
-        "/runs",
-        &list_body(&timeline.report, place.clean()),
-        nav,
-    ))
+    let body = match timeline.report() {
+        Ok(report) => list_body(&report, place.clean()),
+        Err(why) => unreadable(why),
+    };
+    Html(page("/runs", &body, nav))
 }
 
 fn list_body(report: &Value, place: Place) -> String {
@@ -447,7 +507,11 @@ async fn detail(
     Extension(nav): Extension<Nav>,
     Query(chosen): Query<Chosen>,
 ) -> Html<String> {
-    Html(page("/runs", &detail_body(&timeline.report, &chosen), nav))
+    let body = match timeline.report() {
+        Ok(report) => detail_body(&report, &chosen),
+        Err(why) => unreadable(why),
+    };
+    Html(page("/runs", &body, nav))
 }
 
 /// One thing that happened in a run, for ordering by its own clock.

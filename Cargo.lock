@@ -1653,6 +1653,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+ "tempfile",
  "tokio",
  "tower 0.5.3",
  "yaml_serde",

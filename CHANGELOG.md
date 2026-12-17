@@ -175,6 +175,9 @@ All notable changes to pasu are documented here. The format follows
   chosen row are kept in the address. `Timeline`, `router_with_views` and
   `serve_views` are new, and the demo shows two concurrent runs. A replay
   report gains `record_index`, the time and kind of each record by key.
+  `pasu-proxy --ui ADDR --timeline-report FILE` shows a report file, read
+  again for each page. A file that cannot be read gives a page that says so
+  and shows no run.
   ([#149](https://github.com/CharmingGroot/pasu/issues/149))
 - **A replay lists tool requests that name no call.** `unlinked_tool_requests`
   holds each one once, with its time and the reason `missing_call_id`, linked
