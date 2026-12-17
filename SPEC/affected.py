@@ -117,6 +117,44 @@ def table_problems(table, graph):
 UNSET = object()
 
 
+MATRIX = "      matrix:"
+GROUP = re.compile(r"        group: \[([^\]\n#]+)\]")
+
+
+def matrix_groups(body):
+    """The groups of a job's matrix: an empty list when the job has none,
+    None when it has one this reader does not understand.
+
+    `body` holds the job's lines without blank lines and comments. The one
+    form accepted is a matrix under `strategy` whose whole content is a
+    single `group: [a, b]` line. Anything else in it, such as another axis,
+    `include`, `exclude` or a second `group`, changes which jobs run in ways
+    that are not worked out here.
+    """
+    mentions = [i for i, line in enumerate(body) if re.match(r"\s*matrix\b", line)]
+    if not mentions:
+        return []
+    if len(mentions) != 1 or body[mentions[0]] != MATRIX:
+        return None
+    start = mentions[0] + 1
+    inside = []
+    for line in body[start:]:
+        if len(line) - len(line.lstrip(" ")) <= len(MATRIX) - len(MATRIX.lstrip(" ")):
+            break
+        inside.append(line)
+    if len(inside) != 1:
+        return None
+    match = GROUP.fullmatch(inside[0])
+    if not match:
+        return None
+    names = [group.strip() for group in match.group(1).split(",")]
+    if len(set(names)) != len(names):
+        return None
+    if not all(re.fullmatch(r"[A-Za-z_][\w-]*", group) for group in names):
+        return None
+    return names
+
+
 def workflow_jobs(text):
     """The jobs a workflow file defines, with one name per matrix group in
     the form the job table uses, or None when the text is not understood.
@@ -154,15 +192,11 @@ def workflow_jobs(text):
             blocks[name].append(line)
     found = set()
     for name, body in blocks.items():
-        block = "\n".join(body)
-        groups = re.search(r"^      matrix:\n        group: \[([^\]\n#]+)\]$", block, re.M)
-        if re.search(r"^\s*matrix:", block, re.M) and not groups:
+        groups = matrix_groups(body)
+        if groups is None:
             return None
         if groups:
-            names = [g.strip() for g in groups.group(1).split(",")]
-            if not all(re.fullmatch(r"[A-Za-z_][\w-]*", g) for g in names):
-                return None
-            found.update(f"{name}:{g}" for g in names)
+            found.update(f"{name}:{group}" for group in groups)
         else:
             found.add(name)
     return found or None

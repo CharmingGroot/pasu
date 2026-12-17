@@ -35,7 +35,7 @@ Change the workflow and the table together.
    | The workspace changed shape | A member added or removed, a crate directory the graph does not list |
    | An input could not be read | No common ancestor, a failed diff, a diff whose last field is cut short, an unreadable graph |
    | The graph differs from the manifests | Any difference `check_dependencies.py` reports |
-   | The table is incomplete | A member no job reaches, a job naming a stranger, a job the workflow has and the table lacks or the other way round, a workflow that cannot be read. The workflow is read in the one plain form it is written in: a job name in quotes or followed by a comment, a job named twice, another shape of matrix or an indentation it cannot place all make it unreadable |
+   | The table is incomplete | A member no job reaches, a job naming a stranger, a job the workflow has and the table lacks or the other way round, a workflow that cannot be read. The workflow is read in the one plain form it is written in: a job name in quotes or followed by a comment, a job named twice or an indentation it cannot place all make it unreadable. A matrix is read only when its whole content is one `group: [a, b]` line: another axis, `include`, `exclude`, a second `group` or a group named twice beside or in place of that line makes it unreadable, because each changes which jobs run |
    | A crate listed under `conservative` changed | `pasu-core` |
    | The event is not a pull request | Pushes to `main` and `release/**` |
 

@@ -347,6 +347,58 @@ class WorkflowJobs(unittest.TestCase):
             with self.subTest(other=other):
                 self.assertIsNone(affected.workflow_jobs(text.replace(line, other)))
 
+    def test_a_matrix_with_anything_beside_its_group_is_not_understood(self):
+        """The group line stays as it is and something is added to the
+        matrix. Reading the one line and ignoring the rest would keep the
+        old jobs and miss whatever the addition creates."""
+        text = affected.WORKFLOW.read_text(encoding="utf-8")
+        group = "        group: [plain, pii-kr, audit, proxy]"
+        self.assertEqual(text.count(group), 1)
+        additions = (
+            "        include:\n          - group: sentinel",
+            "        exclude:\n          - group: plain",
+            "        os: [linux, macos]",
+            "        group: [sentinel]",
+            "        group: [plain, pii-kr, audit, proxy]",
+            "        include: [{group: sentinel}]",
+            "          - sentinel",
+        )
+        for extra in additions:
+            for changed in (group + "\n" + extra, extra + "\n" + group):
+                with self.subTest(extra=extra, first=changed.splitlines()[0]):
+                    jobs = affected.workflow_jobs(text.replace(group, changed))
+                    self.assertIsNone(jobs)
+                    found = run(["crates/pasu-proxy/src/main.rs"], workflow=jobs)
+                    self.assertTrue(found.full)
+        # One group named twice would be one job counted once.
+        for changed in ("        group: [plain, plain, audit, proxy]", "        group: [plain, ]"):
+            self.assertIsNone(affected.workflow_jobs(text.replace(group, changed)), changed)
+        # A second matrix, and one that is not where a strategy puts it.
+        strategy = "    strategy:\n      fail-fast: false\n      matrix:\n" + group
+        self.assertIn(strategy, text)
+        for changed in (
+            strategy + "\n      matrix:\n        group: [sentinel]",
+            strategy.replace("      matrix:", "       matrix:"),
+            strategy.replace("      matrix:\n", "      matrix: # groups\n"),
+            strategy.replace("      matrix:\n" + group, "      matrix: {group: [plain]}"),
+            strategy.replace("      matrix:\n" + group, "      matrix:"),
+        ):
+            with self.subTest(changed=changed):
+                self.assertIsNone(affected.workflow_jobs(text.replace(strategy, changed)))
+
+    def test_comments_and_blank_lines_inside_a_matrix_change_nothing(self):
+        text = affected.WORKFLOW.read_text(encoding="utf-8")
+        group = "        group: [plain, pii-kr, audit, proxy]"
+        jobs = affected.workflow_jobs(text)
+        for changed in (
+            "        # one job per group\n" + group,
+            group + "\n\n        # end of the groups",
+            "\n" + group + "\n",
+        ):
+            with self.subTest(changed=changed):
+                self.assertEqual(affected.workflow_jobs(text.replace(group, changed)), jobs)
+        self.assertFalse(run(["crates/pasu-correlation/src/lib.rs"], workflow=jobs).full)
+
     def test_comments_and_blank_lines_between_jobs_change_nothing(self):
         text = affected.WORKFLOW.read_text(encoding="utf-8")
         jobs = affected.workflow_jobs(text)
