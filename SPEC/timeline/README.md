@@ -86,6 +86,23 @@ again, and it takes no time from the text of an identifier.
   clocks are shown in sections of their own and are not compared. A key two
   differing records share has no entry.
 
+## What a relation rests on
+
+Each action of a run opens to its evidence, closed until asked for and
+opened with the keyboard like any disclosure:
+
+- the action's own record, with its source, quality and time,
+- the rule that places it in the run and the record that rule used,
+- the rule of the cause and the record it used,
+- every candidate that stays, each with the record that names it,
+- every candidate that was set aside, with the reason in words: it belongs
+  to another run, its run was not recorded, or it lies outside the worker
+  that acted. A reason this console does not know is shown as it is.
+
+The source of a record is the part of its key before the identifier, as the
+event contract writes a key. A record that is not in `record_index` is said
+to be missing, and a quality the report does not give is `not recorded`.
+
 ## Integrity of what is shown
 
 Every scene here is replayed from record lines alone, with no check of the

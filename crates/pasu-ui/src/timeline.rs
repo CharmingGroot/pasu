@@ -622,6 +622,92 @@ fn beside(report: &Value) -> String {
     out
 }
 
+/// A record a relation rests on: its key, where it came from and how it was
+/// obtained. The source is the part of the key the event contract puts
+/// before the identifier, not something read out of the identifier.
+fn witness(index: &Value, key: &str) -> String {
+    let entry = &index[key];
+    if !entry.is_object() {
+        return format!(
+            "<span class=mono>{}</span> <span class=muted>· not in this report's index</span>",
+            escape(key)
+        );
+    }
+    let source = key.split_once('/').map_or("unknown", |(source, _)| source);
+    let quality = entry["quality"].as_str().unwrap_or("not recorded");
+    format!(
+        "<span class=mono>{}</span> <span class=muted>· source {} · quality {} · {}</span>",
+        escape(key),
+        escape(source),
+        escape(quality),
+        when(&entry["occurred"]),
+    )
+}
+
+/// Why a candidate was set aside, in words.
+fn set_aside(why: &str) -> String {
+    match why {
+        "other_run" => "belongs to another run".to_string(),
+        "unrecorded_run" => "its run was not recorded".to_string(),
+        "outside_worker" => "outside the worker that acted".to_string(),
+        other => escape(other),
+    }
+}
+
+/// What one relation rests on, closed until it is asked for.
+fn relation(index: &Value, action: &str, member: Option<&Value>, cause: &Value) -> String {
+    let rule = |reason: &Value| escape(reason["rule"].as_str().unwrap_or("none"));
+    let from = |reason: &Value| match reason["record"].as_str() {
+        Some(key) => format!(", from {}", witness(index, key)),
+        None => String::new(),
+    };
+    let membership = member.map_or_else(
+        || "<li>No record places this action in the run.</li>".to_string(),
+        |m| {
+            format!(
+                "<li>In this run by rule {}{}</li>",
+                rule(&m["reason"]),
+                from(&m["reason"])
+            )
+        },
+    );
+    let calls = items(cause, "calls").len();
+    let records: String = items(cause, "evidence")
+        .iter()
+        .filter_map(Value::as_str)
+        .map(|key| format!("<li>{}</li>", witness(index, key)))
+        .collect();
+    let stays = match (calls, records.is_empty()) {
+        (0, true) => "<li>No candidate stays.</li>".to_string(),
+        (0, false) => format!("<li>No candidate stays. Records looked at:<ul>{records}</ul></li>"),
+        (n, _) => format!("<li>Candidates that stay: {n}<ul>{records}</ul></li>"),
+    };
+    let excluded = items(cause, "excluded");
+    let aside = if excluded.is_empty() {
+        "<li>Nothing was set aside.</li>".to_string()
+    } else {
+        let lines: String = excluded
+            .iter()
+            .map(|e| {
+                format!(
+                    "<li><span class=mono>{}</span>: {}</li>",
+                    escape(text(e, "call")),
+                    set_aside(text(e, "why"))
+                )
+            })
+            .collect();
+        format!("<li>Set aside: {}<ul>{lines}</ul></li>", excluded.len())
+    };
+    format!(
+        "<details><summary>Evidence and alternatives</summary><ul class=evidence>\
+         <li>Action record {}</li>{membership}<li>Cause by rule {}{}</li>{stays}{aside}</ul>\
+         </details>",
+        witness(index, action),
+        rule(&cause["reason"]),
+        from(&cause["reason"]),
+    )
+}
+
 /// A time as its record holds it: the clock and the interval
 /// `[ns, ns + precision_ns)`. A value that is no such interval is not shown
 /// as a time at all.
@@ -718,10 +804,11 @@ fn detail_body(report: &Value, chosen: &Chosen) -> String {
     }
     for cause in items(incident, "causes") {
         let key = text(cause, "action");
-        let membership = items(incident, "memberships")
+        let member = items(incident, "memberships")
             .iter()
-            .find(|m| m["record"] == key)
-            .map_or(Value::Null, |m| m["level"].clone());
+            .find(|m| m["record"] == key);
+        let membership = member.map_or(Value::Null, |m| m["level"].clone());
+        let more = relation(index, key, member, cause);
         let calls: Vec<String> = items(cause, "calls")
             .iter()
             .filter_map(Value::as_str)
@@ -742,7 +829,7 @@ fn detail_body(report: &Value, chosen: &Chosen) -> String {
             key,
             format!(
                 "<span class=chip>{}</span> <span class=mono>{}</span><br>in this run: {} · \
-                 cause: {} {calls}<br><span class=muted>rule {} · evidence {}</span>",
+                 cause: {} {calls}<br><span class=muted>rule {} · evidence {}</span>{more}",
                 escape(kind),
                 escape(key),
                 level(&membership),

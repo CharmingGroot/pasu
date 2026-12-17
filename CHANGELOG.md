@@ -177,7 +177,11 @@ All notable changes to pasu are documented here. The format follows
   report gains `record_index`, the time and kind of each record by key.
   `pasu-proxy --ui ADDR --timeline-report FILE` shows a report file, read
   again for each page. A file that cannot be read gives a page that says so
-  and shows no run.
+  and shows no run. An integrity check is shown for the rows it covers:
+  rows from before the chain, another journal and other inputs are said to
+  be unverified. A time is shown as the interval its record holds. Each
+  action opens to its evidence, the quality of each record, the candidates
+  that stay and those set aside with the reason.
   ([#149](https://github.com/CharmingGroot/pasu/issues/149))
 - **A replay lists tool requests that name no call.** `unlinked_tool_requests`
   holds each one once, with its time and the reason `missing_call_id`, linked

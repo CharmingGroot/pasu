@@ -118,7 +118,16 @@ async fn two_concurrent_runs_are_listed_apart_and_never_share_an_action() {
     let two = console.get("/runs/run?id=two-concurrent-runs-2").await;
     assert!(one.contains("boot-0:connect:3500:700") && !one.contains("boot-0:connect:3500:800"));
     assert!(two.contains("boot-0:connect:3500:800") && !two.contains("boot-0:connect:3500:700"));
-    assert!(one.contains("call_0a") && !one.contains("call_0b"));
+    // The other run's call is named only as a candidate that was set aside.
+    assert!(one.contains("call_0a"));
+    for (at, _) in one.match_indices("call_0b") {
+        let rest = &one[at..];
+        assert!(
+            rest.starts_with("call_0b</span>: belongs to another run"),
+            "{}",
+            &rest[..60]
+        );
+    }
     // Membership is confirmed and the cause is a candidate, each as a word.
     assert!(
         one.contains("in this run: <span class=\"pill pill-ok\">confirmed</span>"),
@@ -575,9 +584,7 @@ async fn a_check_is_shown_for_the_rows_it_covers_and_no_others() {
     assert!(html.contains("Integrity: partly checked"), "{html}");
     assert!(html.contains("OTLP/JSON input has no check"));
     // No page claims an anchor: the report carries none.
-    for html in [&html] {
-        assert!(!html.contains("anchored up to"));
-    }
+    assert!(!html.contains("anchored up to"));
     // A check entry with no counts is not read as a whole check.
     let bare = console(json!({"complete": true, "notes": [], "incidents": [],
         "integrity": [{"verified": true, "finding": {"kind": "intact"}}]}));
@@ -623,4 +630,65 @@ async fn a_time_is_shown_as_the_interval_its_record_holds() {
     assert!(run.contains("boot [1003500, 1003501) ns"), "{run}");
     assert!(run.contains("unix [1800000002000000000, "), "{run}");
     assert!(!run.contains('±'));
+}
+
+/// Each relation opens to what it rests on: both records with their source
+/// and quality, the rule, every candidate that stays, and every candidate
+/// that was set aside with the reason.
+#[tokio::test]
+async fn a_relation_shows_its_evidence_its_quality_and_what_was_set_aside() {
+    let all = scenes();
+    let dedicated = all.get("/runs/run?id=dedicated-workers-1").await;
+    // Closed until asked for, and opened with the keyboard as any summary is.
+    assert_eq!(dedicated.matches("<details").count(), 2, "{dedicated}");
+    assert!(!dedicated.contains("<details open"));
+    assert!(dedicated.contains("<summary>Evidence and alternatives</summary>"));
+    // The action as observed: its own evidence and quality.
+    assert!(dedicated
+        .contains("Action record <span class=mono>pasu.ebpf/boot-1:connect:3500:710</span>"));
+    assert!(
+        dedicated.contains("source pasu.ebpf · quality observed"),
+        "{dedicated}"
+    );
+    // The record the relation rests on, with its source and quality.
+    assert!(
+        dedicated.contains("In this run by rule worker, from <span class=mono>pasu.broker/boot-1:4201:3000:start</span>")
+    );
+    assert!(dedicated.contains("source pasu.broker · quality observed"));
+    assert!(dedicated.contains("Nothing was set aside"));
+
+    let shared = all.get("/runs/run?id=shared-worker-1").await;
+    // Both candidates stay, each with the record that names it.
+    assert!(shared.contains("Candidates that stay: 2"), "{shared}");
+    assert!(shared.contains("app.otlp/trace-shared-worker-1:call_2a"));
+    assert!(shared.contains("app.otlp/trace-shared-worker-1:call_2b"));
+    assert!(shared.contains("source app.otlp · quality observed"));
+    // The calls of other runs were set aside, each with why.
+    assert!(shared.contains("Set aside: 6"), "{shared}");
+    assert!(shared.contains("two-concurrent-runs-1/call_0a</span>: belongs to another run"));
+    assert!(!shared.contains("other_run"));
+
+    // What the report does not say is said to be missing, and a reason this
+    // console does not know is shown as it is, as text.
+    let odd = console(json!({"complete": true, "notes": [], "record_index": {
+            "k/a": {"kind": "connect_attempt", "occurred": {"clock": "boot", "ns": 1, "precision_ns": 1}}},
+        "incidents": [{"run": "r", "complete": true, "references": [], "observed": [],
+            "memberships": [{"record": "k/a", "level": "candidate", "reason": {"rule": "scope"}}],
+            "causes": [{"action": "k/a", "level": "unknown", "calls": [], "evidence": ["k/missing"],
+                "reason": {"rule": "none"},
+                "excluded": [{"call": "r/c", "why": "<b>new_reason</b>"}, {"call": "r/d", "why": "unrecorded_run"},
+                    {"call": "r/e", "why": "outside_worker"}]}]}]}));
+    let html = odd.get("/runs/run?id=r").await;
+    assert!(html.contains("quality not recorded"), "{html}");
+    assert!(
+        html.contains("k/missing") && html.contains("not in this report"),
+        "{html}"
+    );
+    assert!(
+        html.contains("r/c</span>: &lt;b&gt;new_reason&lt;/b&gt;")
+            && !html.contains("<b>new_reason")
+    );
+    assert!(html.contains("r/d</span>: its run was not recorded"));
+    assert!(html.contains("r/e</span>: outside the worker that acted"));
+    assert!(html.contains("No candidate stays"));
 }
