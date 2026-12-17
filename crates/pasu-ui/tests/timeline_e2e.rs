@@ -401,3 +401,82 @@ fn a_file_that_is_no_report_is_refused_when_the_console_is_set_up() {
     std::fs::write(&file, one_run("a")).unwrap();
     assert!(Timeline::from_path(&file).is_ok());
 }
+
+/// Run `work` on another thread and fail if it is still running after two
+/// seconds: a read that waits for a writer that never comes.
+fn within<T: Send + 'static>(what: &str, work: impl FnOnce() -> T + Send + 'static) -> T {
+    let (done, wait) = std::sync::mpsc::channel();
+    std::thread::spawn(move || done.send(work()));
+    wait.recv_timeout(std::time::Duration::from_secs(2))
+        .unwrap_or_else(|_| panic!("{what} did not return: it waits on the file"))
+}
+
+#[cfg(unix)]
+fn fifo(path: &std::path::Path) {
+    let _ = std::fs::remove_file(path);
+    let made = std::process::Command::new("mkfifo")
+        .arg(path)
+        .status()
+        .unwrap();
+    assert!(made.success());
+}
+
+/// A path that is no regular file is refused at once, at setup and for each
+/// page. A FIFO nobody writes to would otherwise hold the reader for ever.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_report_path_that_is_no_regular_file_is_refused_without_waiting() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("report.json");
+    // At setup.
+    fifo(&file);
+    let path = file.clone();
+    assert!(within("setup", move || Timeline::from_path(path).is_err()));
+    let directory = dir.path().to_path_buf();
+    assert!(within("setup on a directory", move || Timeline::from_path(
+        directory
+    )
+    .is_err()));
+    // After setup: the file is replaced by a FIFO, then comes back.
+    std::fs::remove_file(&file).unwrap();
+    std::fs::write(&file, one_run("first-run")).unwrap();
+    let console = from_file(&file);
+    assert!(console.get("/runs").await.contains(">first-run</a>"));
+    fifo(&file);
+    for path in ["/runs", "/runs/run?id=first-run"] {
+        let html = tokio::time::timeout(std::time::Duration::from_secs(2), console.get(path))
+            .await
+            .unwrap_or_else(|_| panic!("{path} did not answer: it waits on the file"));
+        assert!(html.contains("The report could not be read"), "{path}");
+        assert!(html.contains("not a regular file"), "{path}: {html}");
+        assert!(!html.contains(">first-run</a>"), "{path}");
+    }
+    // Other pages of the console answer meanwhile.
+    assert!(console.get("/audit").await.contains("Recent decisions"));
+    std::fs::remove_file(&file).unwrap();
+    std::fs::write(&file, one_run("second-run")).unwrap();
+    assert!(console.get("/runs").await.contains(">second-run</a>"));
+}
+
+/// The limit is the last size that is read: a report of exactly that many
+/// bytes is shown, and one byte more is refused.
+#[tokio::test]
+async fn a_report_of_exactly_the_limit_is_read_and_one_byte_more_is_not() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("report.json");
+    let body = one_run("edge-run");
+    let limit = pasu_ui::timeline::REPORT_LIMIT as usize;
+    // The same JSON, padded with spaces.
+    let padded = |len: usize| format!("{body}{}", " ".repeat(len - body.len()));
+    std::fs::write(&file, padded(limit)).unwrap();
+    assert_eq!(std::fs::metadata(&file).unwrap().len() as usize, limit);
+    let console = from_file(&file);
+    assert!(console.get("/runs").await.contains(">edge-run</a>"));
+    std::fs::write(&file, padded(limit + 1)).unwrap();
+    let html = console.get("/runs").await;
+    assert!(html.contains("larger than the limit"), "{html}");
+    assert!(!html.contains(">edge-run</a>"));
+    assert!(Timeline::from_path(&file).is_err());
+    std::fs::write(&file, padded(limit)).unwrap();
+    assert!(console.get("/runs").await.contains(">edge-run</a>"));
+}

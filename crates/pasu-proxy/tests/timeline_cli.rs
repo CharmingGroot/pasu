@@ -60,7 +60,7 @@ fn a_report_needs_the_ui_and_a_file_that_is_a_report() {
 
     // A file that is missing or holds no report stops startup, and no
     // console address is printed: nothing listened.
-    for content in [None, Some("{}"), Some("not json")] {
+    for content in [Some("{}"), Some("not json"), None] {
         match content {
             Some(text) => std::fs::write(&report, text).unwrap(),
             None => std::fs::remove_file(&report).unwrap(),
@@ -68,6 +68,17 @@ fn a_report_needs_the_ui_and_a_file_that_is_a_report() {
         let (ok, stderr) = run(&["--ui", "127.0.0.1:0", "--timeline-report", path]);
         assert!(!ok, "{content:?}");
         assert!(stderr.contains("--timeline-report"), "{stderr}");
+        assert!(!stderr.contains("approval UI on"), "{stderr}");
+    }
+    // A path that is a FIFO is refused too, and without waiting for a
+    // writer: `run` fails a proxy that has not exited in time.
+    #[cfg(unix)]
+    {
+        let made = Command::new("mkfifo").arg(&report).status().unwrap();
+        assert!(made.success());
+        let (ok, stderr) = run(&["--ui", "127.0.0.1:0", "--timeline-report", path]);
+        assert!(!ok);
+        assert!(stderr.contains("not a regular file"), "{stderr}");
         assert!(!stderr.contains("approval UI on"), "{stderr}");
     }
     let _ = std::fs::remove_dir_all(&dir);

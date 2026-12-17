@@ -13,7 +13,11 @@ The proxy analyzes nothing and opens no record file. It reads the report
 file again for each page, up to 32 MiB. A file that is missing, too large or
 no report gives a page that says the report could not be read, and no run:
 neither the last report read nor an empty list. At startup such a file stops
-the proxy before anything listens.
+the proxy before anything listens. Only a regular file is read: the path
+is opened without waiting and the open file is asked what it is, so a FIFO
+or a directory is refused at once, at startup and for each page. A report of
+exactly 32 MiB is read and one byte more is not. Reading and parsing run off
+the threads that serve requests, at most two at a time.
 
 - `expected.json` lists the scenes. A scene names its records and the state
   each run, action and approval is shown in.

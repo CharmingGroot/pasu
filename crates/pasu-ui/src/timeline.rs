@@ -29,6 +29,7 @@ pub const REPORT_LIMIT: u64 = 32 * 1024 * 1024;
 #[derive(Clone)]
 pub struct Timeline {
     source: Source,
+    reads: Arc<tokio::sync::Semaphore>,
 }
 
 #[derive(Clone)]
@@ -46,9 +47,31 @@ fn checked(report: Value) -> Result<Value, &'static str> {
     Ok(report)
 }
 
+/// Open `path` for reading without waiting on it. A FIFO with no writer
+/// would hold an ordinary open for ever, before any limit applies.
+fn open(path: &std::path::Path) -> std::io::Result<std::fs::File> {
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        options.custom_flags(libc::O_NONBLOCK);
+    }
+    options.open(path)
+}
+
 fn read(path: &std::path::Path) -> Result<Value, &'static str> {
     use std::io::Read as _;
-    let file = std::fs::File::open(path).map_err(|_| "the report file cannot be opened")?;
+    let file = open(path).map_err(|_| "the report file cannot be opened")?;
+    // Asked of the open file and not of the path: the path may be changed
+    // between a look at it and the open.
+    let regular = file
+        .metadata()
+        .map_err(|_| "the report file cannot be read")?
+        .is_file();
+    if !regular {
+        return Err("the report is not a regular file");
+    }
     // One byte past the limit is enough to know it is too large.
     let mut bytes = Vec::new();
     file.take(REPORT_LIMIT + 1)
@@ -60,6 +83,11 @@ fn read(path: &std::path::Path) -> Result<Value, &'static str> {
     checked(serde_json::from_slice(&bytes).map_err(|_| "not an analysis report: not JSON")?)
 }
 
+/// Report files being read at once. A read and its parse run off the
+/// threads that serve requests, and a page that asks while these are taken
+/// waits its turn.
+const READS: usize = 2;
+
 impl Timeline {
     /// Show `report`, the JSON document of a replay.
     ///
@@ -68,6 +96,7 @@ impl Timeline {
     pub fn from_report(report: Value) -> Result<Self, &'static str> {
         Ok(Self {
             source: Source::Given(Arc::new(checked(report)?)),
+            reads: Arc::new(tokio::sync::Semaphore::new(READS)),
         })
     }
 
@@ -91,14 +120,23 @@ impl Timeline {
         read(&path)?;
         Ok(Self {
             source: Source::File(path.into()),
+            reads: Arc::new(tokio::sync::Semaphore::new(READS)),
         })
     }
 
-    fn report(&self) -> Result<Arc<Value>, &'static str> {
-        match &self.source {
-            Source::Given(report) => Ok(report.clone()),
-            Source::File(path) => read(path).map(Arc::new),
-        }
+    async fn report(&self) -> Result<Arc<Value>, &'static str> {
+        let path = match &self.source {
+            Source::Given(report) => return Ok(report.clone()),
+            Source::File(path) => path.clone(),
+        };
+        let _turn = self
+            .reads
+            .acquire()
+            .await
+            .map_err(|_| "the report file cannot be read")?;
+        tokio::task::spawn_blocking(move || read(&path).map(Arc::new))
+            .await
+            .map_err(|_| "the report file cannot be read")?
     }
 }
 
@@ -281,7 +319,7 @@ async fn list(
     Extension(nav): Extension<Nav>,
     Query(place): Query<Place>,
 ) -> Html<String> {
-    let body = match timeline.report() {
+    let body = match timeline.report().await {
         Ok(report) => list_body(&report, place.clean()),
         Err(why) => unreadable(why),
     };
@@ -507,7 +545,7 @@ async fn detail(
     Extension(nav): Extension<Nav>,
     Query(chosen): Query<Chosen>,
 ) -> Html<String> {
-    let body = match timeline.report() {
+    let body = match timeline.report().await {
         Ok(report) => detail_body(&report, &chosen),
         Err(why) => unreadable(why),
     };
