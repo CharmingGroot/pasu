@@ -11,6 +11,10 @@ can leave in another order than the requests arrived.
   --mode shared      the tool runs inside this process (the negative control)
   --mode dedicated   every call starts one `worker.py` process and, with
                      --records, writes a broker record for it
+
+With --launch the worker is started through a launcher that puts it in a
+cgroup of its own, and the request is given to the worker only after this
+server has seen the worker, and nothing else, in that cgroup.
 """
 import argparse
 import json
@@ -35,7 +39,12 @@ TOOL = {
 }
 # Version of the broker record written with --records. Experiment only: it is
 # not a pasu-events record.
-RECORD_VERSION = 1
+RECORD_VERSION = 2
+# How long a launcher has to name its cgroup and place the worker in it.
+PLACEMENT_SECONDS = 10.0
+CGROUP_LINE = "cgroup: "
+# Where the cgroup file system is mounted.
+CGROUP_ROOT = "/sys/fs/cgroup"
 
 
 class Server:
@@ -45,6 +54,7 @@ class Server:
         self.records = threading.Lock()
         self.session = uuid.uuid4().hex
         self.sequence = 0
+        self.cgroups = set()
 
     def reply(self, message):
         with self.out:
@@ -65,6 +75,8 @@ class Server:
         with self.records:
             self.sequence += 1
             key = f"{self.session}-{self.sequence}"
+        if self.options.launch:
+            return self.launched(key, name, hold_s)
         started = time.time_ns()
         process = subprocess.Popen(
             [sys.executable, os.path.join(HERE, "worker.py")],
@@ -82,6 +94,105 @@ class Server:
         if process.returncode != 0:
             raise RuntimeError("the worker failed")
         return {**json.loads(output), "request": key}
+
+    def placed(self, process, key):
+        """The cgroup the launcher named and the processes in it, once the
+        worker and nothing else is there. Raises when that cannot be seen."""
+        deadline = time.monotonic() + self.options.placement_seconds
+        cgroup = None
+        for line in process.stdout:
+            if line.startswith(CGROUP_LINE):
+                cgroup = line[len(CGROUP_LINE):].strip()
+                break
+            if time.monotonic() > deadline:
+                break
+        if not cgroup:
+            raise RuntimeError("the launcher named no cgroup")
+        with self.records:
+            if cgroup in self.cgroups:
+                raise RuntimeError("the cgroup already holds another worker of this server")
+            self.cgroups.add(cgroup)
+        # A launcher puts its child in the cgroup and then starts the worker
+        # in it. Between the two the process there is not yet the worker, so
+        # the cgroup is looked at until it holds the worker and nothing else,
+        # or the time is up. What is refused is the state at the end.
+        worker = os.path.join(HERE, "worker.py").encode()
+        members, why = [], "no process is in the cgroup the launcher named"
+        while time.monotonic() < deadline:
+            members, why = self.examined(cgroup, worker)
+            if not why:
+                return cgroup, members
+            time.sleep(0.01)
+        raise RuntimeError(why)
+
+    @staticmethod
+    def examined(cgroup, worker, root=CGROUP_ROOT):
+        """The processes in `cgroup`, and why they are not the worker alone."""
+        try:
+            with open(os.path.join(cgroup, "cgroup.procs"), encoding="ascii") as procs:
+                members = [int(pid) for pid in procs.read().split()]
+        except OSError:
+            members = []
+        if not members:
+            return members, "no process is in the cgroup the launcher named"
+        if len(members) != 1:
+            # Two workers in one cgroup are not told apart by their cgroup.
+            return members, "more than one process is in the cgroup the launcher named"
+        (pid,) = members
+        try:
+            with open(f"/proc/{pid}/cmdline", "rb") as cmdline:
+                arguments = cmdline.read().split(b"\0")
+            with open(f"/proc/{pid}/cgroup", encoding="ascii") as own:
+                inside = own.read().strip().split("::", 1)[-1]
+        except OSError:
+            return members, "a process in the cgroup cannot be examined"
+        if worker not in arguments:
+            return members, "a process in the cgroup is not the worker"
+        # The whole path, and not its end: another cgroup can end the same.
+        if os.path.normpath(cgroup) != os.path.normpath(root + inside):
+            return members, "the worker is not in the cgroup the launcher named"
+        return members, None
+
+    def launched(self, key, name, hold_s):
+        """One worker in a cgroup of its own. The request is written to the
+        worker only after its placement was seen: until then it has been
+        told nothing and has done nothing."""
+        command = [part.replace("{key}", key) for part in json.loads(self.options.launch)]
+        command += [sys.executable, os.path.join(HERE, "worker.py")]
+        started = time.time_ns()
+        process = subprocess.Popen(
+            command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
+        )
+        watchdog = threading.Timer(self.options.placement_seconds, process.kill)
+        watchdog.start()
+        try:
+            cgroup, members = self.placed(process, key)
+        except RuntimeError as error:
+            process.kill()
+            process.wait()
+            self.record({"kind": "worker_refused", "request": key, "at_ns": time.time_ns(), "why": str(error)})
+            raise
+        finally:
+            watchdog.cancel()
+        self.record({
+            "kind": "worker_start", "request": key, "pid": members[0], "at_ns": started,
+            "cgroup": cgroup, "placement_checked_before_request": True,
+        })
+        request = {"directory": self.options.directory, "name": name, "hold_s": hold_s}
+        output, _ = process.communicate(json.dumps(request) + "\n")
+        self.record({
+            "kind": "worker_end", "request": key, "pid": members[0],
+            "at_ns": time.time_ns(), "exit": process.returncode,
+        })
+        if process.returncode != 0:
+            raise RuntimeError("the worker failed")
+        # The launcher writes its own lines to the same stream.
+        answer = json.loads(next(line for line in output.splitlines() if line.startswith("{")))
+        if answer["pid"] != members[0]:
+            # What answered is not what was seen in the cgroup: the
+            # placement that was checked says nothing of this answer.
+            raise RuntimeError("the process that answered is not the worker that was placed")
+        return {**answer, "request": key, "cgroup": cgroup}
 
     def handle(self, message):
         method, identifier = message.get("method"), message.get("id")
@@ -117,4 +228,10 @@ if __name__ == "__main__":
     parser.add_argument("--mode", choices=["shared", "dedicated"], required=True)
     parser.add_argument("--directory", required=True, help="where the marker files are")
     parser.add_argument("--records", help="append broker records to this file (dedicated mode)")
+    parser.add_argument(
+        "--launch",
+        help="a JSON list: the command that starts a worker in a cgroup of its own and prints "
+        "`cgroup: <path>`. `{key}` is replaced by the request key",
+    )
+    parser.add_argument("--placement-seconds", type=float, default=PLACEMENT_SECONDS)
     Server(parser.parse_args()).serve()

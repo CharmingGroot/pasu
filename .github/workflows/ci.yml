@@ -29,6 +29,7 @@ jobs:
       - run: python3 -B SPEC/test_integrity.py -v
       - run: python3 -B SPEC/test_controls.py -v
       - run: python3 -B SPEC/experiments/dedicated-worker/test_experiment.py -v
+      - run: python3 -B SPEC/experiments/dedicated-worker/test_cgroups.py -v
       - name: Standalone observation contract
         run: |
           cargo test --locked -p pasu-events --all-targets

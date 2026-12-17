@@ -19,7 +19,11 @@ def run(directory, name, hold_s):
     with open(path, "rb") as marker:
         marker.read(1)
         time.sleep(hold_s)
-    return {"pid": os.getpid(), "path": path, "held_ns": time.monotonic_ns() - started}
+    ended = time.monotonic_ns()
+    # One clock for every process of the host, so two workers' intervals
+    # can be compared.
+    return {"pid": os.getpid(), "path": path, "held_ns": ended - started,
+            "started_ns": started, "ended_ns": ended}
 
 
 if __name__ == "__main__":
