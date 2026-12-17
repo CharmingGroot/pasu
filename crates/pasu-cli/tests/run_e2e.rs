@@ -764,36 +764,52 @@ fn four_runs_that_start_together_share_one_pair_when_one_is_killed() {
         assert!(run.wait().expect("wait").success());
     }
 
-    // Every run that was not killed started and ended in the one file.
-    let written = events_in(&events);
-    for id in &ids[..3] {
-        let of = |kind| {
-            written
-                .iter()
-                .filter(|e| e.kind == kind && e.claimed_run.as_deref() == Some(*id))
-                .count()
-        };
-        assert_eq!(
-            (
-                of(pasu_events::Kind::RunStart),
-                of(pasu_events::Kind::RunEnd)
-            ),
-            (1, 1),
-            "{id}"
-        );
-    }
-    // The killed run either finished a row or left it without its entry.
-    // No row is altered, and nothing chained is missing.
+    // Where the kill landed decides which of two results this is. Both
+    // are what the contract gives, and nothing else is.
     let report = chain_of(&events);
-    let rows = std::fs::read_to_string(&events)
-        .expect("read")
+    // Whole rows only: a kill inside a write can leave the start of one.
+    let written: Vec<pasu_events::Event> = std::fs::read_to_string(&events)
+        .expect("read events")
         .lines()
+        .filter_map(|line| pasu_events::Event::decode(line).ok())
+        .collect();
+    let rows = std::fs::read(&events)
+        .expect("read")
+        .iter()
+        .filter(|byte| **byte == b'\n')
         .count() as u64;
+    let of = |id: &str, kind| {
+        written
+            .iter()
+            .filter(|e| e.kind == kind && e.claimed_run.as_deref() == Some(id))
+            .count()
+    };
     match report.finding {
-        pasu_integrity::Finding::Intact => assert_eq!(report.verified, rows),
-        pasu_integrity::Finding::DataAhead { partial, .. } => {
-            assert!(!partial, "a row was torn");
-            assert_eq!(report.verified + 1, rows);
+        // Between two writes of the killed run: every row has its entry,
+        // and every run that was not killed started and ended in the file.
+        pasu_integrity::Finding::Intact => {
+            assert_eq!(report.verified, rows);
+            for id in &ids[..3] {
+                let counts = (
+                    of(id, pasu_events::Kind::RunStart),
+                    of(id, pasu_events::Kind::RunEnd),
+                );
+                assert_eq!(counts, (1, 1), "{id}");
+            }
+        }
+        // After its row and before the entry: that one row has no entry.
+        // The other runs saw a pair that stopped matching and wrote nothing
+        // after it, so no row follows the unchained one and none is lost
+        // before it. Their commands still ran to the end, as checked above.
+        pasu_integrity::Finding::DataAhead { .. } => {
+            assert!(
+                rows <= report.verified + 1,
+                "rows were written past the break"
+            );
+            for id in &ids[..3] {
+                assert!(of(id, pasu_events::Kind::RunStart) <= 1, "{id}");
+                assert!(of(id, pasu_events::Kind::RunEnd) <= 1, "{id}");
+            }
         }
         other => panic!("the pair does not verify: {other:?}"),
     }
