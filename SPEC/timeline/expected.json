@@ -1,0 +1,162 @@
+{
+  "launchers": [
+    "pasu.run"
+  ],
+  "brokers": [
+    "pasu.broker"
+  ],
+  "scenes": [
+    {
+      "name": "two-concurrent-runs",
+      "records": "SPEC/controls/inputs/positive-two-runs-one-destination.json",
+      "runs": {
+        "run-1": {
+          "end": "recorded",
+          "actions": {
+            "pasu.ebpf/boot-1:connect:3500:700": {
+              "membership": "confirmed",
+              "cause": "candidate",
+              "calls": [
+                "run-1/call_a"
+              ]
+            }
+          }
+        },
+        "run-2": {
+          "end": "recorded",
+          "actions": {
+            "pasu.ebpf/boot-1:connect:3500:800": {
+              "membership": "confirmed",
+              "cause": "candidate",
+              "calls": [
+                "run-2/call_b"
+              ]
+            }
+          }
+        }
+      },
+      "markers": [],
+      "approvals": []
+    },
+    {
+      "name": "dedicated-workers",
+      "records": "SPEC/controls/inputs/positive-dedicated-workers.json",
+      "runs": {
+        "run-1": {
+          "end": "recorded",
+          "actions": {
+            "pasu.ebpf/boot-1:connect:3500:710": {
+              "membership": "confirmed",
+              "cause": "confirmed",
+              "calls": [
+                "run-1/call_a"
+              ]
+            },
+            "pasu.ebpf/boot-1:connect:3500:720": {
+              "membership": "confirmed",
+              "cause": "confirmed",
+              "calls": [
+                "run-1/call_b"
+              ]
+            }
+          }
+        }
+      },
+      "markers": [],
+      "approvals": []
+    },
+    {
+      "name": "shared-worker",
+      "records": "SPEC/controls/inputs/shared-worker.json",
+      "runs": {
+        "run-1": {
+          "end": "recorded",
+          "actions": {
+            "pasu.ebpf/boot-1:open:3500:700": {
+              "membership": "candidate",
+              "cause": "candidate",
+              "calls": [
+                "run-1/call_a",
+                "run-1/call_b"
+              ]
+            }
+          }
+        }
+      },
+      "markers": [],
+      "approvals": []
+    },
+    {
+      "name": "approval-without-a-run",
+      "records": "SPEC/timeline/inputs/approval-without-a-run.json",
+      "runs": {},
+      "markers": [],
+      "approvals": [
+        {
+          "request": "pasu-proxy/request-1",
+          "outcome": "allowed",
+          "approver": "approver-1"
+        }
+      ]
+    },
+    {
+      "name": "span-without-a-call-id",
+      "records": "SPEC/timeline/inputs/span-without-a-call-id.json",
+      "runs": {
+        "run-1": {
+          "end": "recorded",
+          "actions": {}
+        }
+      },
+      "markers": [],
+      "approvals": [],
+      "not_in_the_report": [
+        "app.otlp/5b8efff798038103d269b633813fc60c:00f067aa0ba902b7"
+      ]
+    },
+    {
+      "name": "run-without-an-end-record",
+      "records": "SPEC/controls/inputs/run-without-an-end-record.json",
+      "runs": {
+        "run-1": {
+          "end": "no_end_record",
+          "actions": {
+            "pasu.ebpf/boot-1:connect:3500:700": {
+              "membership": "candidate",
+              "cause": "candidate",
+              "calls": [
+                "run-1/call_a"
+              ]
+            }
+          }
+        }
+      },
+      "markers": [
+        "open_run"
+      ],
+      "approvals": []
+    },
+    {
+      "name": "collection-gap",
+      "records": "SPEC/controls/inputs/gap-over-the-action.json",
+      "runs": {
+        "run-1": {
+          "end": "recorded",
+          "actions": {
+            "pasu.ebpf/boot-1:connect:3500:700": {
+              "membership": "candidate",
+              "cause": "candidate",
+              "calls": [
+                "run-1/call_a"
+              ]
+            }
+          }
+        }
+      },
+      "markers": [
+        "gap"
+      ],
+      "approvals": []
+    }
+  ]
+}

@@ -179,6 +179,8 @@ Development dependencies are not drawn.
 
 Two packages share tests without a dependency: `pasu-observe` and
 `pasu-correlation` both include [`controls/scorer.rs`](controls/README.md).
+The [timeline scenes](timeline/README.md) reuse the controls and state what a
+run timeline shows for each, checked by `pasu-analyze`.
 
 ### Planned packages
 

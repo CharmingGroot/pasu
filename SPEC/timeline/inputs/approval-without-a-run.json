@@ -1,0 +1,65 @@
+{
+  "description": "A guard asked for approval and an identified approver answered. No launcher recorded a run, and no record names one.",
+  "records": [
+    {
+      "version": 3,
+      "source": "pasu-proxy",
+      "id": "ask-1",
+      "evidence": "pasu-proxy:ask-1",
+      "occurred": {
+        "clock": "unix",
+        "ns": 1800000000000000005,
+        "precision_ns": 1
+      },
+      "collected": {
+        "clock": "unix",
+        "ns": 1800000060000000000,
+        "precision_ns": 1
+      },
+      "quality": "observed",
+      "kind": "decision",
+      "verdict": "ask",
+      "target": {
+        "tool": "read_file"
+      },
+      "cause": {
+        "source": "gen_ai.tool.call",
+        "id": "call_a"
+      },
+      "approval": {
+        "request_id": "request-1"
+      }
+    },
+    {
+      "version": 3,
+      "source": "pasu-proxy",
+      "id": "answer-1",
+      "evidence": "pasu-proxy:answer-1",
+      "occurred": {
+        "clock": "unix",
+        "ns": 1800000000000000008,
+        "precision_ns": 1
+      },
+      "collected": {
+        "clock": "unix",
+        "ns": 1800000060000000000,
+        "precision_ns": 1
+      },
+      "quality": "observed",
+      "kind": "decision",
+      "verdict": "allow",
+      "target": {
+        "tool": "read_file"
+      },
+      "cause": {
+        "source": "gen_ai.tool.call",
+        "id": "call_a"
+      },
+      "approval": {
+        "request_id": "request-1",
+        "response_kind": "approved",
+        "actor_id": "approver-1"
+      }
+    }
+  ]
+}
