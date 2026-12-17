@@ -11,6 +11,8 @@ No screen exists yet.
   have records of their own in `inputs/`, in the form the controls use.
 - `cargo test --locked -p pasu-analyze --test timeline` replays every scene
   with `pasu-analyze` and compares what the report gives with `expected.json`.
+  `cargo test --locked -p pasu-correlation --test unlinked` holds the rules
+  of the two lists.
 
 ## States
 
@@ -21,7 +23,8 @@ A state is a word on the screen, never a colour alone.
 | Run membership of an action | `confirmed`, `candidate`, `unknown` | `incidents[].memberships[].level` |
 | Cause of an action | `confirmed`, `candidate`, `unknown`, with every call it may be | `incidents[].causes[].level` and `calls` |
 | End of a run | `recorded`, `no_end_record` | An `open_run` note for the run |
-| Collection gap | A marked interval, apart from an interval with no records | A `gap` note |
+| Collection gap | A marked interval, apart from an interval with no records | `gaps[]`: the record, its evidence and the interval it holds, on its own clock |
+| Tool request that names no call | `not linked`, once, under no run, with the run it claims shown as a claim | `unlinked_tool_requests[]` |
 | Approval | Outcome and approver, listed apart from every run | `approvals[]` |
 | Result | `complete`, `incomplete` | `complete` |
 
@@ -36,19 +39,29 @@ A candidate with two calls is shown with both, and neither is picked.
 | `dedicated-workers` | A broker starts one worker for each call | Both actions `confirmed` for run and for cause, one call each |
 | `shared-worker` | Two calls, one shared worker, one file open | Membership `candidate`, cause `candidate` with both calls |
 | `approval-without-a-run` | A guard's ask and an approver's answer, and no run | No run. The approval with its outcome and approver, under no run |
-| `span-without-a-call-id` | An exported tool execution that names its run and no call, and a decision for the same tool | The run, with no action and no cause. The span is linked to no decision |
+| `span-without-a-call-id` | An exported tool execution that names its run and no call, and a decision for the same tool | The run, with no action and no cause. The span once as `not linked`, reason `missing_call_id`, under no run and linked to no decision |
 | `run-without-an-end-record` | A run whose launcher wrote no end | End `no_end_record`, result `incomplete`, the action `candidate` |
-| `collection-gap` | Kernel records lost over the action | A marked gap, result `incomplete`, the action `candidate` |
+| `collection-gap` | Kernel records lost over the action | A marked gap over the interval its record holds, end `recorded`, result `incomplete`, the action `candidate` |
 
-## What the report does not give yet
+## What the screen reads
 
-- **A span without a call identifier is in no part of the report.** It is
-  read and counted in `input.records`, and no incident lists it. A screen
-  that reads the report alone cannot show it as an observation of its own.
-  `expected.json` names it under `not_in_the_report`, and the test holds
-  that this is so, so the gap is closed on purpose and not by accident.
+The screen reads the report and nothing else. It does not open a record file
+again, and it takes no time from the text of an identifier.
+
+- **A tool request that names no call** is in `unlinked_tool_requests`, once,
+  after repeats were dropped and conflicts left out. It carries its record,
+  source, evidence, tool, time with clock and precision, quality, the run it
+  claims if any, and the reason `missing_call_id`. Arguments and results are
+  never there. Its run, tool and time link it to no decision. Naming no call
+  is not a loss: the result stays `complete`. A span that was rejected or is
+  in conflict is a loss or a conflict, and is no entry here.
+- **A gap** is in `gaps` with the interval its record holds. The end of a
+  run and the completeness of the result are states of their own: a run can
+  have an end record and a result that is `incomplete`.
 - **An approval carries no run.** It is shown apart from runs until a record
   says which run asked.
+- Both lists are left out when they have no entry. A missing list is an
+  empty one.
 
 ## Integrity of what is shown
 

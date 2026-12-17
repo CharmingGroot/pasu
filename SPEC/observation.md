@@ -195,6 +195,15 @@ files before naming a source.
 pasu-analyze replay --events run.jsonl --journal journal.db --format json
 ```
 
+Two lists stand beside the incidents, each left out when it has no entry:
+
+| List | Holds | Rule |
+| --- | --- | --- |
+| `unlinked_tool_requests` | A tool request that names no call: record, source, evidence, tool, time, quality, the run it claims and the reason `missing_call_id` | Once for each identity, after repeats and conflicts. Linked to no decision and no action by its run, tool or time. Not a loss |
+| `gaps` | A collection gap a note names: record, evidence and the interval its record holds | The time is the record's. None is taken from the text of an identifier |
+
+The [timeline scenes](timeline/README.md) state what a screen shows for them.
+
 The controls that an analysis must pass are built in
 [#166](https://github.com/CharmingGroot/pasu/issues/166). Relations and incidents are
 computed in [#120](https://github.com/CharmingGroot/pasu/issues/120) and shown in

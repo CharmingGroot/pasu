@@ -22,7 +22,7 @@ pub mod topology;
 
 use std::collections::BTreeMap;
 
-use pasu_events::Event;
+use pasu_events::{Event, Kind, Quality, Target, Time};
 
 pub use approval::{Approval, Disagreement, Outcome};
 pub use incident::{Call, Cause, CauseLevel, Excluded, Incident, Membership, Reason, Reference};
@@ -138,8 +138,45 @@ pub struct Analysis {
     /// Every request for approval, ordered by source and request key. A
     /// decision names no run, so these stand beside the incidents.
     pub approvals: Vec<Approval>,
+    /// Tool requests that name no call, ordered by key. Each is listed once
+    /// and linked to nothing.
+    pub unlinked: Vec<Unlinked>,
+    /// The collection gaps the notes name, ordered by key, with the time
+    /// their records hold.
+    pub gaps: Vec<Gap>,
     /// What limits the result as a whole, ordered.
     pub notes: Vec<Note>,
+}
+
+/// Why a tool request is linked to nothing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Unreferenced {
+    /// The record names no call. Nothing was lost: the application did not
+    /// say which call it executed.
+    MissingCallId,
+}
+
+/// A tool request that names no call. The run it claims, its tool and its
+/// time attach it to no decision and to no action: they are what the
+/// application said, and another request may share every one of them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Unlinked {
+    pub record: Key,
+    pub evidence: String,
+    pub tool: Option<String>,
+    pub occurred: Time,
+    pub quality: Quality,
+    /// A claim, as on every application record.
+    pub claimed_run: Option<String>,
+    pub why: Unreferenced,
+}
+
+/// A gap of collection, with the interval its record holds.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Gap {
+    pub record: Key,
+    pub evidence: String,
+    pub occurred: Time,
 }
 
 impl Analysis {
@@ -198,11 +235,40 @@ pub fn analyze(records: &[Event], trust: Trust<'_>, limits: Limits) -> Analysis 
     }
     notes.sort();
     notes.dedup();
+    // From the records the analysis used: one of each identity, none in
+    // conflict, none refused, none past the limit.
+    let unlinked = usable
+        .iter()
+        .filter(|event| event.kind == Kind::ToolRequest && event.cause.is_none())
+        .map(|event| Unlinked {
+            record: Key::of(event),
+            evidence: event.evidence.clone(),
+            tool: match &event.target {
+                Some(Target::Tool(name)) => Some(name.clone()),
+                _ => None,
+            },
+            occurred: event.occurred,
+            quality: event.quality,
+            claimed_run: event.claimed_run.clone(),
+            why: Unreferenced::MissingCallId,
+        })
+        .collect();
+    let gaps = usable
+        .iter()
+        .filter(|event| notes.contains(&Note::Gap(Key::of(event))))
+        .map(|event| Gap {
+            record: Key::of(event),
+            evidence: event.evidence.clone(),
+            occurred: event.occurred,
+        })
+        .collect();
     Analysis {
         rules: RULES,
         incidents,
         unattributed,
         approvals,
+        unlinked,
+        gaps,
         notes,
     }
 }
