@@ -61,13 +61,13 @@ a change to that target must not add. Tracked in [#175](https://github.com/Charm
 | Linux runtime | pasu-egress | bin `pasu-egress` | A minimal attach program for one cgroup | Policy loading | Operators and tests | Same package |
 | Observation | pasu-observe | lib | Turning launcher, kernel and OTLP GenAI input into `pasu-events` records bound to a cgroup lifetime | Kernel, file and network access, relations | `pasu-cli`, `pasu-analyze` | pasu-events |
 | Storage | pasu-journal | lib | Bounded SQLite store: append, replay from a cursor, read-only reader, hash chain, background writer | Deciding, analyzing, choosing which records to keep | `pasu-audit` `journal`, `pasu-analyze` | pasu-events |
-| Storage | pasu-integrity | lib | The hash chain of a run record file: links over row bytes, the companion file's encoding and parsing, and the comparison of the two | Opening or locking files, random numbers, repair, the journal's chain | None yet: `pasu-cli` and `pasu-analyze` are to follow | None |
+| Storage | pasu-integrity | lib | The hash chain of a run record file: links over row bytes, the companion file's encoding and parsing, and the comparison of the two | Opening or locking files, random numbers, repair, the journal's chain | `pasu-analyze`. `pasu-cli` is to follow | None |
 | Analysis | pasu-correlation | lib | Per-run observed edges, run membership, call references and causes from several records, with gaps and limits | Input files, databases, output formats, any effect on a guard | `pasu-analyze` | pasu-events |
 | Program | pasu-proxy | lib | The LLM API boundary: provider formats, tool call extraction, inspection, the `ext-proc` server | Choosing the rule engine, UI and sinks | Its own binary, embedding gateways | pasu-core. Optional inspectors |
 | Program | pasu-proxy | bin `pasu-proxy` | Wiring rules, UI, inspectors and sinks behind one listener | Kernel egress | Operators | pasu-rules, pasu-ui. Optional: pasu-audit |
 | Program | pasu-cli | bin `pasu` | Running one command in a dedicated cgroup under the kernel guard, and writing its run records | Model traffic, analysis | Operators | pasu-rules, pasu-audit, pasu-egress, pasu-events, pasu-observe |
 | Program | pasu-daemon | bin `pasu-daemon` | Guarding a configured cgroup and serving the admin socket | Run records, analysis | Operators | pasu-rules, pasu-audit, pasu-egress |
-| Program | pasu-analyze | bin `pasu-analyze`, lib | Choosing input files and databases, reading them read-only, printing relations and chain checks | Writing any store, moving a cursor, changing a policy or a verdict | Operators | pasu-events, pasu-journal, pasu-correlation, pasu-observe |
+| Program | pasu-analyze | bin `pasu-analyze`, lib | Choosing input files and databases, reading them read-only, printing relations and chain checks | Writing any store, moving a cursor, changing a policy or a verdict | Operators | pasu-events, pasu-journal, pasu-correlation, pasu-observe, pasu-integrity |
 
 Where a rule is decided:
 
@@ -158,6 +158,7 @@ flowchart TD
     analyze --> events
     analyze --> journal
     analyze --> observe
+    analyze --> integrity
 ```
 
 - `pasu-core` and `pasu-events` have no edge between them, in either direction.
@@ -230,7 +231,7 @@ The Linux rows require a Linux kernel and the eBPF toolchain to build and run.
 | Store and replay records | `-p pasu-journal` | SQLite store and events. No guard package. |
 | Chain a run record file | `-p pasu-integrity` | The chain format alone. No other pasu package, no SQLite. |
 | Relate records in memory | `-p pasu-correlation` | Relations and events. No SQLite, network runtime or eBPF toolchain. |
-| Analyze stored records | `-p pasu-analyze` | The program, correlation, journal, observe and events. Always links SQLite. No guard package. |
+| Analyze stored records | `-p pasu-analyze` | The program, correlation, journal, observe, integrity and events. Always links SQLite. No guard package. |
 | Embedded guard | `-p pasu-core` | Application supplies the rule engine and any sinks. |
 | Embedded YAML policy | `-p pasu-rules` | Rule engine and core. No network front end. |
 | Standalone PII scanner | `-p pasu-pii-kr --no-default-features` | Regex scanner without YAML loading or Korean validators. |

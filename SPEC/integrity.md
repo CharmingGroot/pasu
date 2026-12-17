@@ -6,8 +6,9 @@ companion file. The format lives in the internal package
 [pasu-integrity](../crates/pasu-integrity/AGENTS.md). The journal's chain is
 [another one](journal.md) and the two never verify each other.
 
-**This page fixes the format. The writer and the verifier are not connected
-yet:** no pasu program reads or writes a companion file until they are.
+`pasu-analyze verify --events` checks a pair. **The writer is not connected
+yet:** `pasu run --events` writes no companion file until it is, so a file it
+writes today is reported as `unchained`.
 
 ## Pair
 
@@ -74,6 +75,46 @@ Every finding but `unchained` and a header that does not parse also gives the
 last row whose link matches, the offset through which rows are verified and
 the link there. `data_ahead` and `companion_ahead` are different states and
 are never merged into one.
+
+## Checking a pair
+
+`pasu-analyze verify --events FILE` reads `FILE` and `FILE.chain`, read-only,
+and exits with 0 only for an intact pair. `verify` takes `--events` or
+`--journal`, never both.
+
+- **The pair is read while nothing writes to it, or the check says so.** A
+  writer appends to the record file first and to the companion second, so a
+  reader between the two would see a row outside the chain. The size and the
+  modification time of both files are taken before and after reading, and
+  the pair is read again when they differ, three times at most. A pair that
+  never holds still is reported as `stable: false`: nothing is confirmed, and
+  nothing is called damaged. A change that leaves size and time as they were
+  is not noticed by this.
+- `unchained` fails the check. So does every other finding but `intact`.
+- `rows`, `end` and `bytes` say how far the rows verify and how long the
+  record file is, whatever the finding.
+- `--expect-head` compares the head with one kept elsewhere.
+- `--export-anchor` writes an [anchor](journal.md) with medium `run-jsonl`,
+  this chain's domain and the generation as the store. It is written only
+  for a pair that passed, and never over an existing file.
+- An anchor of this chain has one form, and no other is taken for a pair:
+  medium `run-jsonl`, this chain's domain, the pair's generation as the
+  store, `origin-seq` 0 with the start link as `origin-link`, and
+  `unchained` 0. A run record file has no row outside its chain, so an
+  anchor that counts one was not issued for it. A journal's anchor keeps its
+  own rules, including rows written before its chain existed.
+- `--anchor` compares the pair with an earlier anchor. An anchor of a
+  journal, of another domain or of another generation is `other_store` and
+  fails: the two kinds of chain do not vouch for each other. `matches` says
+  through which row the pair is tied to the anchor and how many rows after
+  it are checked against nothing outside the pair. `ahead` means rows the
+  anchor covers are gone, and `conflict` that the pair was rewritten. An
+  anchor in any other form than the one above is `other_store`. Whatever is
+  not `matches` fails the check and no new anchor is written. For a pair
+  that did not hold still the comparison is not made: `not_compared`.
+
+Three ranges are kept apart: rows that verify inside the pair, rows an
+anchor ties to an earlier state, and rows after the anchor.
 
 ## What it does not show
 

@@ -27,8 +27,19 @@ enum Command {
 #[derive(Debug, clap::Args)]
 struct Verify {
     /// A journal database written by a guard. Opened read-only.
-    #[clap(long, value_name = "DB")]
-    journal: PathBuf,
+    #[clap(
+        long,
+        value_name = "DB",
+        required_unless_present = "events",
+        conflicts_with = "events"
+    )]
+    journal: Option<PathBuf>,
+    /// A run record file written by `pasu run --events`, checked against its
+    /// companion file `FILE.chain`. Both are opened read-only. A file with
+    /// no companion fails the check: its rows can be read and nothing about
+    /// them can be confirmed.
+    #[clap(long, value_name = "FILE")]
+    events: Option<PathBuf>,
     /// The head printed by an earlier check and kept outside the journal's
     /// reach. Without it, a rewrite of the whole file passes.
     #[clap(long, value_name = "HEX")]
@@ -91,10 +102,80 @@ enum Format {
     Json,
 }
 
+/// Write `anchor` to a new file. An existing file is never replaced.
+fn export(path: &std::path::Path, anchor: &pasu_journal::Anchor) -> anyhow::Result<()> {
+    use anyhow::Context as _;
+    use std::io::Write as _;
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path)
+        .with_context(|| format!("create anchor {}", path.display()))?;
+    file.write_all(anchor.encode().as_bytes())
+        .with_context(|| format!("write anchor {}", path.display()))
+}
+
+const EXPORTED: &str = "anchor written. It is independent only once it is kept out of reach of \
+                        the file's writer.";
+const NOT_EXPORTED: &str = "no anchor written: the checks did not pass.";
+
+/// `verify --events`: a run record file against its companion file.
+fn verify_events(
+    opt: &Verify,
+    events: &std::path::Path,
+    given: Option<&pasu_journal::Anchor>,
+) -> anyhow::Result<bool> {
+    use anyhow::Context as _;
+    use pasu_analyze::run_chain;
+    use pasu_journal::Anchoring;
+
+    let checked = run_chain::check(events)?;
+    let expected = opt.expect_head.as_deref();
+    // None for an unstable read: no relation to the anchor is stated.
+    let found = given.and_then(|anchor| checked.compare(anchor));
+    let passes = checked.passes(expected)
+        && given.is_none_or(|_| matches!(found, Some(Anchoring::Matches { .. })));
+    let mut exported = false;
+    if let (Some(path), true) = (&opt.export_anchor, passes) {
+        let anchor = checked.anchor().context("an intact pair has an anchor")?;
+        export(path, &anchor)?;
+        exported = true;
+    }
+    match opt.format {
+        Format::Json => {
+            let mut out = run_chain::report(&checked);
+            out["passes"] = passes.into();
+            out["expected_head"] = expected.into();
+            out["anchor"] = match (&found, given) {
+                (Some(found), _) => anchoring(found),
+                (None, Some(_)) => serde_json::json!({"status": "not_compared"}),
+                (None, None) => serde_json::Value::Null,
+            };
+            out["exported"] = exported.into();
+            println!("{}", serde_json::to_string_pretty(&out)?);
+        }
+        Format::Text => {
+            println!("{}", run_chain::line(&checked, expected));
+            match (&found, given) {
+                (Some(found), _) => println!("{}", anchoring_line(found)),
+                (None, Some(_)) => {
+                    println!("anchor not compared: the pair did not hold still.");
+                }
+                (None, None) => {}
+            }
+            if exported {
+                println!("{EXPORTED}");
+            } else if opt.export_anchor.is_some() {
+                println!("{NOT_EXPORTED}");
+            }
+        }
+    }
+    Ok(passes)
+}
+
 fn verify(opt: &Verify) -> anyhow::Result<bool> {
     use anyhow::Context as _;
     use pasu_journal::{Anchor, Anchoring, Reader};
-    use std::io::Write as _;
 
     let given = match &opt.anchor {
         Some(path) => {
@@ -104,8 +185,12 @@ fn verify(opt: &Verify) -> anyhow::Result<bool> {
         }
         None => None,
     };
-    let context = || format!("check journal {}", opt.journal.display());
-    let reader = Reader::open(&opt.journal).with_context(context)?;
+    if let Some(events) = &opt.events {
+        return verify_events(opt, events, given.as_ref());
+    }
+    let journal = opt.journal.as_deref().context("--journal or --events")?;
+    let context = || format!("check journal {}", journal.display());
+    let reader = Reader::open(journal).with_context(context)?;
     // The chain and the anchored point are read from one snapshot.
     let (checked, found) = match &given {
         Some(anchor) => {
@@ -122,13 +207,7 @@ fn verify(opt: &Verify) -> anyhow::Result<bool> {
     let mut exported = false;
     if let (Some(path), true) = (&opt.export_anchor, passes) {
         let anchor = checked.anchor().context("an intact chain has an anchor")?;
-        let mut file = std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(path)
-            .with_context(|| format!("create anchor {}", path.display()))?;
-        file.write_all(anchor.encode().as_bytes())
-            .with_context(|| format!("write anchor {}", path.display()))?;
+        export(path, &anchor)?;
         exported = true;
     }
     match opt.format {
@@ -146,9 +225,9 @@ fn verify(opt: &Verify) -> anyhow::Result<bool> {
                 println!("{}", anchoring_line(found));
             }
             if exported {
-                println!("anchor written. It is independent only once it is kept out of reach of the journal's writer.");
+                println!("{EXPORTED}");
             } else if opt.export_anchor.is_some() {
-                println!("no anchor written: the checks did not pass.");
+                println!("{NOT_EXPORTED}");
             }
         }
     }
