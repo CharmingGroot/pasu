@@ -176,6 +176,62 @@ fn four_field_audit_lines_are_not_rejected_input() {
         text.contains("1 audit line(s) without time or run, 0 line(s) REJECTED"),
         "{text}"
     );
+    // Four fields with those names are not enough: each has a type and
+    // the verdict a set of values. The same contract as the journal import.
+    for other in [
+        r#"{"layer":"llm-proxy","subject":"read","verdict":"unknown","reason":null}"#,
+        r#"{"layer":null,"subject":[],"verdict":{},"reason":5}"#,
+        r#"{"layer":"llm-proxy","subject":"read","verdict":"allow","reason":5}"#,
+        r#"{"layer":"llm-proxy","subject":"read","verdict":"allow","reason":{}}"#,
+        r#"{"layer":7,"subject":"read","verdict":"allow","reason":null}"#,
+        r#"{"layer":"llm-proxy","subject":["read"],"verdict":"allow","reason":null}"#,
+        r#"{"layer":" ","subject":"read","verdict":"allow","reason":null}"#,
+        r#"{"layer":"llm-proxy","subject":"","verdict":"allow","reason":null}"#,
+        r#"{"layer":"llm-proxy","subject":"read","verdict":"Allow","reason":null}"#,
+        r#"{"layer":"llm-proxy","subject":"read","verdict":"allow","reason":null,"verdict":"deny"}"#,
+        r#"{"layer":"a","layer":"b","subject":"read","verdict":"allow","reason":null}"#,
+        r#"{"layer":"llm-proxy","subject":"read","verdict":"allow"}"#,
+    ] {
+        let (report, text) = replay_lines(&[ask().to_string(), other.to_string()]);
+        assert_eq!(
+            report["input"],
+            json!({"records":1,"skipped":1,"legacy":0,"rejected":1,"evicted":0}),
+            "{other}"
+        );
+        assert_eq!(report["complete"], false, "{other}");
+        // The request beside it may have been answered by what was not read.
+        assert_eq!(
+            report["approvals"][0]["answer_may_be_unread"], true,
+            "{other}"
+        );
+        assert!(text.contains("1 line(s) REJECTED"), "{text}");
+    }
+    // Every verdict and both kinds of reason are audit lines.
+    for (verdict, reason) in [("allow", "null"), ("ask", "\"why\""), ("deny", "\"\"")] {
+        let line = format!(
+            r#"{{"layer":"llm-proxy","subject":"read","verdict":"{verdict}","reason":{reason}}}"#
+        );
+        let (report, _) = replay_lines(&[ask().to_string(), line]);
+        assert_eq!(
+            (&report["input"]["legacy"], &report["input"]["rejected"]),
+            (&json!(1), &json!(0))
+        );
+        assert_eq!(report["complete"], true);
+        assert_eq!(report["approvals"][0]["answer_may_be_unread"], false);
+    }
+    // The size limit of a record applies to an audit line too.
+    let long = format!(
+        r#"{{"layer":"llm-proxy","subject":"read","verdict":"allow","reason":"{}"}}"#,
+        "x".repeat(64 * 1024)
+    );
+    let (report, _) = replay_lines(&[ask().to_string(), long]);
+    assert_eq!(
+        (&report["input"]["legacy"], &report["input"]["rejected"]),
+        (&json!(0), &json!(1))
+    );
+    // A line ending left by another system is not part of the line.
+    let (report, _) = replay_lines(&[format!("{audit}\r"), ask().to_string()]);
+    assert_eq!(report["input"]["legacy"], 1);
     // Five fields, or three, is not that line.
     for other in [
         r#"{"layer":"a","subject":"b","verdict":"allow","reason":null,"extra":1}"#,

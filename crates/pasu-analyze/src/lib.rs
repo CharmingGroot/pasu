@@ -207,12 +207,13 @@ impl Input {
     }
 }
 
-/// Whether `line` is the four-field line a guard writes for each decision.
+/// Whether `line` is the four-field line a guard writes for each decision,
+/// by the contract the journal imports such lines under. A line with those
+/// four names and a wrong type, an unknown verdict, a repeated name or an
+/// extra one is not an audit line: it is input that could not be read.
 fn audit_line(line: &str) -> bool {
-    const FIELDS: [&str; 4] = ["layer", "subject", "verdict", "reason"];
-    serde_json::from_str::<serde_json::Map<String, Value>>(line).is_ok_and(|object| {
-        object.len() == FIELDS.len() && FIELDS.iter().all(|field| object.contains_key(*field))
-    })
+    let line = line.strip_suffix('\r').unwrap_or(line);
+    pasu_journal::audit_verdict(line.as_bytes()).is_some()
 }
 
 impl Input {

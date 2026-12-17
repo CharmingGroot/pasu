@@ -7,7 +7,7 @@ mod import;
 mod storage;
 mod worker;
 pub use anchor::{Anchor, AnchorError, Anchoring};
-pub use import::{Imported, LegacyDecision};
+pub use import::{audit_verdict, Imported, LegacyDecision};
 use pasu_events::Event;
 use sqlite::{Connection, OpenFlags, State};
 use std::path::Path;
