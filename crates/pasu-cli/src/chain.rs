@@ -131,6 +131,12 @@ impl ChainedFile {
     /// those cases and no file is removed, whoever made it. The caller must
     /// not start its command.
     pub fn open(path: &Path) -> anyhow::Result<Self> {
+        Self::open_between(path, &mut || {})
+    }
+
+    /// [`ChainedFile::open`] with a point right after the record file was
+    /// found missing, for tests that let another run create the pair there.
+    fn open_between(path: &Path, missing: &mut dyn FnMut()) -> anyhow::Result<Self> {
         let companion_path = companion_path(path);
         let refuse =
             |why: String| anyhow::anyhow!("events file {}: {why}. {ROTATE}", path.display());
@@ -148,13 +154,28 @@ impl ChainedFile {
         let data = match open(false) {
             Ok(data) => data,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                missing();
                 // A companion with no record file is what is left of a pair
                 // whose rows are gone. It is refused before anything is
                 // made: a header alone would verify against an empty file.
-                if companion_path.exists() {
-                    return Err(refuse(
-                        "its companion file exists and it has no record file".into(),
-                    ));
+                //
+                // But the record file was looked for a moment ago, and
+                // another run may have made the whole pair since. So it is
+                // looked for once more, still without creating it. Found, it
+                // is that run's pair and is verified under the lock like any
+                // other. Still missing, the companion stands alone.
+                let alone = companion_path
+                    .try_exists()
+                    .with_context(|| format!("look for {}", companion_path.display()))?;
+                if alone {
+                    return match open(false) {
+                        Ok(data) => Self::attach(path, data),
+                        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Err(refuse(
+                            "its companion file exists and it has no record file".into(),
+                        )),
+                        // Not absent: unreadable. That is its own error.
+                        Err(error) => Err(error).with_context(context),
+                    };
                 }
                 match open(true) {
                     Ok(data) => data,
@@ -166,6 +187,15 @@ impl ChainedFile {
             }
             Err(error) => return Err(error).with_context(context),
         };
+        Self::attach(path, data)
+    }
+
+    /// Verify or create the pair of the open record file `data`, under its
+    /// lock, and take the writer's position.
+    fn attach(path: &Path, data: File) -> anyhow::Result<Self> {
+        let companion_path = companion_path(path);
+        let refuse =
+            |why: String| anyhow::anyhow!("events file {}: {why}. {ROTATE}", path.display());
         let lock = Locked::acquire(&data)?;
         let rows = read_from(&data, 0, "the events file")?;
         let existing = match std::fs::read(&companion_path) {
@@ -690,6 +720,85 @@ mod tests {
             assert_eq!(report.finding, Finding::Intact);
             assert_eq!(report.verified, RUNS as u64);
         }
+    }
+
+    /// Run A finds no record file. Before it looks for a companion, run B
+    /// creates the pair and writes its first row. A then sees a companion:
+    /// not what is left of a lost pair, but the pair B just made.
+    #[test]
+    fn a_run_that_saw_no_record_file_joins_the_pair_another_run_made_meanwhile() {
+        let dir = Dir::new("meanwhile");
+        let events = dir.events();
+        let mut b = None;
+        let mut a = ChainedFile::open_between(&events, &mut || {
+            let mut other = ChainedFile::open(&events).unwrap();
+            other.append(&row("b")).unwrap();
+            b = Some(other);
+        })
+        .unwrap();
+        let mut b = b.expect("the other run started");
+        a.append(&row("a")).unwrap();
+        let report = checked(&events);
+        assert_eq!((report.finding, report.verified), (Finding::Intact, 2));
+        // One row of each, once, and no number given twice.
+        assert_eq!(
+            std::fs::read(&events).unwrap(),
+            [row("b"), row("a")].concat()
+        );
+        let companion = Companion::parse(&std::fs::read(companion_path(&events)).unwrap()).unwrap();
+        let numbers: Vec<u64> = companion.entries.iter().map(|e| e.seq).collect();
+        assert_eq!(numbers, [1, 2]);
+        // Both go on in the one pair.
+        b.append(&row("b2")).unwrap();
+        a.append(&row("a2")).unwrap();
+        let report = checked(&events);
+        assert_eq!((report.finding, report.verified), (Finding::Intact, 4));
+        assert_eq!(report.generation, Some(companion.generation));
+    }
+
+    /// The same moment, and the companion that appears is all there is: the
+    /// record file is still missing when it is looked for again.
+    #[test]
+    fn a_companion_that_appears_without_a_record_file_is_still_refused() {
+        let dir = Dir::new("appears");
+        let events = dir.events();
+        let header = header(&Generation([3; GENERATION_BYTES]));
+        let error = ChainedFile::open_between(&events, &mut || {
+            std::fs::write(companion_path(&events), &header).unwrap();
+        })
+        .err()
+        .unwrap()
+        .to_string();
+        assert!(error.contains("it has no record file"), "{error}");
+        assert!(!events.exists(), "a record file was made");
+        assert_eq!(std::fs::read(companion_path(&events)).unwrap(), header);
+    }
+
+    /// A record file that cannot be opened for another reason than being
+    /// absent is an error as it is, and is not taken for a missing one.
+    #[test]
+    fn a_record_file_that_cannot_be_opened_is_not_a_missing_one() {
+        let dir = Dir::new("unopenable");
+        // A directory where the record file should be.
+        let events = dir.events();
+        std::fs::create_dir(&events).unwrap();
+        let error = format!("{:#}", ChainedFile::open(&events).err().unwrap());
+        assert!(error.contains("open events file"), "{error}");
+        assert!(!error.contains("no record file"), "{error}");
+        assert!(!companion_path(&events).exists());
+
+        // The same when it turns up between the two looks.
+        let other = Dir::new("unopenable-later");
+        let events = other.events();
+        let error = ChainedFile::open_between(&events, &mut || {
+            std::fs::create_dir(&events).unwrap();
+            std::fs::write(companion_path(&events), b"x").unwrap();
+        })
+        .err()
+        .unwrap();
+        let error = format!("{error:#}");
+        assert!(error.contains("open events file"), "{error}");
+        assert!(!error.contains("no record file"), "{error}");
     }
 
     /// A refusal removes nothing, whoever made the file that is there.

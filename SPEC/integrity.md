@@ -94,7 +94,11 @@ after another.
   | Any | Does not verify | Refused |
 
   Both files are created for their owner alone. Runs that start together on
-  a new path share the pair one of them makes.
+  a new path share the pair one of them makes. A run that found no record
+  file and then finds a companion looks for the record file once more,
+  without creating it: another run may have made the pair in between, and
+  that pair is then verified and joined. A record file that cannot be opened
+  for another reason than being absent is an error of its own.
 - **A record file with rows and no companion is not appended to.** The run is
   refused before its command starts, and neither file is created or changed.
   The same holds for a companion without its record file and for any pair

@@ -736,3 +736,65 @@ fn a_record_file_shortened_during_a_run_stops_the_records_and_nothing_else() {
         pasu_integrity::Finding::CompanionAhead { seq: 1 }
     ));
 }
+
+/// Four runs start at once on a path that does not exist, and one of them is
+/// killed while it runs. The others finish, and what all four wrote is one
+/// pair that a reader can account for.
+#[test]
+fn four_runs_that_start_together_share_one_pair_when_one_is_killed() {
+    if should_skip() {
+        return;
+    }
+    let events = std::env::temp_dir().join("pasu-run-e2e/four.jsonl");
+    fresh(&events);
+    let ids = ["run-a", "run-b", "run-c", "run-d"];
+    let mut runs: Vec<_> = ids
+        .iter()
+        .map(|id| {
+            pasu_run_recorded(&events, Some(id), &["sleep", "1"])
+                .spawn()
+                .expect("spawn")
+        })
+        .collect();
+    std::thread::sleep(std::time::Duration::from_millis(400));
+    let mut killed = runs.pop().expect("four runs");
+    killed.kill().expect("kill one run");
+    let _ = killed.wait();
+    for mut run in runs {
+        assert!(run.wait().expect("wait").success());
+    }
+
+    // Every run that was not killed started and ended in the one file.
+    let written = events_in(&events);
+    for id in &ids[..3] {
+        let of = |kind| {
+            written
+                .iter()
+                .filter(|e| e.kind == kind && e.claimed_run.as_deref() == Some(*id))
+                .count()
+        };
+        assert_eq!(
+            (
+                of(pasu_events::Kind::RunStart),
+                of(pasu_events::Kind::RunEnd)
+            ),
+            (1, 1),
+            "{id}"
+        );
+    }
+    // The killed run either finished a row or left it without its entry.
+    // No row is altered, and nothing chained is missing.
+    let report = chain_of(&events);
+    let rows = std::fs::read_to_string(&events)
+        .expect("read")
+        .lines()
+        .count() as u64;
+    match report.finding {
+        pasu_integrity::Finding::Intact => assert_eq!(report.verified, rows),
+        pasu_integrity::Finding::DataAhead { partial, .. } => {
+            assert!(!partial, "a row was torn");
+            assert_eq!(report.verified + 1, rows);
+        }
+        other => panic!("the pair does not verify: {other:?}"),
+    }
+}
