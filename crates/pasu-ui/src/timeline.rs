@@ -30,6 +30,9 @@ pub const REPORT_LIMIT: u64 = 32 * 1024 * 1024;
 pub struct Timeline {
     source: Source,
     reads: Arc<tokio::sync::Semaphore>,
+    /// Called where a read of the file begins, for tests that hold reads
+    /// there. Nothing in a console that serves.
+    on_read: Option<Arc<dyn Fn() + Send + Sync>>,
 }
 
 #[derive(Clone)]
@@ -97,6 +100,7 @@ impl Timeline {
         Ok(Self {
             source: Source::Given(Arc::new(checked(report)?)),
             reads: Arc::new(tokio::sync::Semaphore::new(READS)),
+            on_read: None,
         })
     }
 
@@ -121,6 +125,7 @@ impl Timeline {
         Ok(Self {
             source: Source::File(path.into()),
             reads: Arc::new(tokio::sync::Semaphore::new(READS)),
+            on_read: None,
         })
     }
 
@@ -129,14 +134,25 @@ impl Timeline {
             Source::Given(report) => return Ok(report.clone()),
             Source::File(path) => path.clone(),
         };
-        let _turn = self
+        // The turn belongs to the read, not to the request. A request that
+        // is given up stops waiting here, and the read it began runs on:
+        // the turn is handed to that read and returned when it ends.
+        let turn = self
             .reads
-            .acquire()
+            .clone()
+            .acquire_owned()
             .await
             .map_err(|_| "the report file cannot be read")?;
-        tokio::task::spawn_blocking(move || read(&path).map(Arc::new))
-            .await
-            .map_err(|_| "the report file cannot be read")?
+        let on_read = self.on_read.clone();
+        tokio::task::spawn_blocking(move || {
+            let _turn = turn;
+            if let Some(entered) = on_read {
+                entered();
+            }
+            read(&path).map(Arc::new)
+        })
+        .await
+        .map_err(|_| "the report file cannot be read")?
     }
 }
 
@@ -683,4 +699,106 @@ fn detail_body(report: &Value, chosen: &Chosen) -> String {
         },
         integrity(report),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::{Condvar, Mutex};
+
+    /// Reads held where they begin, and how many are there at once.
+    #[derive(Default)]
+    struct Held {
+        inside: AtomicUsize,
+        most: AtomicUsize,
+        entered: AtomicUsize,
+        open: Mutex<bool>,
+        opened: Condvar,
+    }
+
+    impl Held {
+        fn enter(&self) {
+            let now = self.inside.fetch_add(1, Ordering::SeqCst) + 1;
+            self.most.fetch_max(now, Ordering::SeqCst);
+            self.entered.fetch_add(1, Ordering::SeqCst);
+            let mut open = self.open.lock().unwrap();
+            while !*open {
+                open = self.opened.wait(open).unwrap();
+            }
+            self.inside.fetch_sub(1, Ordering::SeqCst);
+        }
+
+        fn release(&self) {
+            *self.open.lock().unwrap() = true;
+            self.opened.notify_all();
+        }
+
+        async fn until_entered(&self, count: usize) {
+            for _ in 0..400 {
+                if self.entered.load(Ordering::SeqCst) >= count {
+                    return;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            }
+            panic!("{count} reads did not begin");
+        }
+    }
+
+    /// Lets the held reads go when the test ends, however it ends: a held
+    /// read would keep the runtime from shutting down.
+    struct Release(Arc<Held>);
+
+    impl Drop for Release {
+        fn drop(&mut self) {
+            self.0.release();
+        }
+    }
+
+    /// A page that stops waiting does not free its place while the read it
+    /// began is still running. Requests are given up, more come, and the
+    /// reads under way never pass the limit.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn reads_given_up_by_their_requests_still_count_against_the_limit() {
+        let dir = std::env::temp_dir().join(format!("pasu-ui-reads-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("report.json");
+        std::fs::write(&file, r#"{"incidents":[]}"#).unwrap();
+        let held = Arc::new(Held::default());
+        let _release = Release(held.clone());
+        let mut timeline = Timeline::from_path(&file).unwrap();
+        let hook = held.clone();
+        timeline.on_read = Some(Arc::new(move || hook.enter()));
+
+        let ask = |timeline: &Timeline| {
+            let timeline = timeline.clone();
+            tokio::spawn(async move { timeline.report().await.is_ok() })
+        };
+        let first: Vec<_> = (0..4).map(|_| ask(&timeline)).collect();
+        held.until_entered(READS).await;
+        // The requests are given up while two reads are under way.
+        for request in &first {
+            request.abort();
+        }
+        for request in first {
+            assert!(request.await.unwrap_err().is_cancelled());
+        }
+        // More come. Their turn has not come: the two reads still run.
+        let second: Vec<_> = (0..2).map(|_| ask(&timeline)).collect();
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        assert_eq!(
+            held.entered.load(Ordering::SeqCst),
+            READS,
+            "a read began past the limit"
+        );
+        assert_eq!(held.most.load(Ordering::SeqCst), READS);
+        // Once the reads under way end, the waiting ones are read.
+        held.release();
+        for request in second {
+            assert!(request.await.unwrap());
+        }
+        assert_eq!(held.entered.load(Ordering::SeqCst), READS + 2);
+        assert!(held.most.load(Ordering::SeqCst) <= READS);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
