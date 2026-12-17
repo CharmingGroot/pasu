@@ -4,13 +4,23 @@
 [![crates.io](https://img.shields.io/crates/v/pasu-proxy.svg?label=pasu-proxy)](https://crates.io/crates/pasu-proxy)
 [![License](https://img.shields.io/badge/license-Apache--2.0-46505b.svg)](LICENSE)
 
-**pasu is a Rust security tool for AI agents. It gates tool calls, restricts network egress on Linux, and reconstructs agent runs from recorded events.**
+**A Rust security tool that correlates AI agent tool calls with activity observed on Linux.**
 
 [한국어](README.md) · [Deployment](docs/deployment.md) · [Integrations](integrations/README.md) · [Architecture](SPEC/README.md) · [Roadmap](SPEC/releases.md) · [Contributing](CONTRIBUTING.md)
 
-Two file reads are approved. The process handling both calls opens a file once. Which call caused the open? pasu compares the requests, proxy decisions and Linux observations. When the evidence fits both calls, the report keeps both as candidates.
+## What was allowed, and what actually happened?
 
-> **Development branch `release/v0.5`** · The examples below use this source tree. The 0.3.0 packages on crates.io do not include the run timeline or `pasu-analyze`. [Package availability](SPEC/crate-rollout.md) · [Changelog](CHANGELOG.md)
+A policy allows two `read_file` calls. The shared worker process tries to open a file once. Which call caused the attempt?
+
+pasu compares tool requests, policy decisions, approval records and kernel events. When the evidence fits both calls, **both remain candidates**. A check for **actions outside the approved scope** is planned for v0.6.
+
+> **Development branch `release/v0.5`** · The examples use this source tree. The 0.3.0 packages on crates.io do not include the run timeline or `pasu-analyze`. [Package availability](SPEC/crate-rollout.md) · [Changelog](CHANGELOG.md)
+
+## Architecture
+
+![Read-only replay compares application requests, guard decisions, approvals and Linux events to assess run membership and possible causes separately](docs/architecture.en.svg)
+
+`pasu-analyze` reads saved records. You can replay a run without starting a proxy or a kernel guard. A call ID can link an application request to a decision. That ID alone cannot establish which call caused a file open.
 
 ## Replay a run
 
@@ -31,13 +41,14 @@ run run-1 (complete)
   cause: candidate [run-1/call_a, run-1/call_b]
 ```
 
-The final two lines are wrapped here for readability.
+This excerpt wraps the output for one run. `complete` means replay processed all eight input records.
 
-| Question | Result |
+| Question | Evidence in the example |
 | --- | --- |
-| Did replay process all the input? | `complete` · All eight records were processed. |
-| Which run opened the file? | `candidate` · The observation has `partial` quality, so membership in `run-1` remains tentative. |
-| Which call caused it? | `candidate` · Both `call_a` and `call_b` used the same worker. Both remain possible. |
+| Who approved the calls? | Both decisions say `allow`. The empty `approvals` list leaves human approval unverified. |
+| What happened? | PID 700 tried to open a file once. The event cannot establish whether the process read any bytes. |
+| Which run and call were responsible? | The observation has `partial` quality, so `run-1` remains a candidate. Both `call_a` and `call_b` used the same worker. Either could have caused the attempt. |
+| Did the action exceed the approved scope? | The records do not specify which files an approver permitted. The answer remains unknown. |
 
 See the [full JSON result](SPEC/examples/replay-shared-worker.json) and [evidence levels](SPEC/observation.md#evidence-levels).
 
@@ -57,11 +68,18 @@ The demo uses a [synthetic report](SPEC/timeline/README.md) and a [mock egress d
 
 | Goal | Component | Scope |
 | --- | --- | --- |
-| Review proposed tool calls | [`pasu-proxy`](crates/pasu-proxy/README.md) | Checks tool names in responses routed through the proxy. Allows, denies or requests approval. |
-| Restrict outbound connections | [`pasu run` · `pasu-daemon`](docs/deployment.md) | Attaches an eBPF filter to a Linux cgroup v2 and checks destination IPs. |
 | Investigate a run | [`pasu-analyze`](SPEC/observation.md) | Reads JSONL, SQLite journals and OTLP/JSON files. Reports run membership and possible causes separately. |
+| Observe Linux activity and control egress | [`pasu run` · `pasu-daemon`](docs/deployment.md) | An eBPF filter checks destination IPs for a Linux cgroup v2. `pasu run` can also record activity. |
+| Review tool calls | [`pasu-proxy`](crates/pasu-proxy/README.md) | Checks tool names in responses routed through the proxy. Allows, denies or requests approval. |
 
 Each component can run independently. `pasu run` does not route model requests through the proxy automatically. Configure both the client's API endpoint and the Linux environment to use both controls. Analysis never changes a guard decision.
+
+### Linux egress and recording
+
+- **Deployment** — Follow the [Linux deployment guide](docs/deployment.md) to prepare a dedicated cgroup and privileges to load eBPF. Attaching to the host root cgroup can cut off administrative access. Set the workload's privileges and isolation separately. Kernel enforcement is unavailable on macOS and Windows.
+- **Egress** — The filter uses IPs, including addresses resolved from exact hostnames. It cannot evaluate domain suffixes or inspect TLS payloads. Loopback and certain IPv6 ranges have [exceptions](docs/deployment.md#notes). A connection attempt alone cannot establish a successful transfer.
+- **Observation** — `pasu run --events FILE` records run boundaries, program executions and connection attempts. `--watch-path` records file open attempts matching an absolute path prefix. Relative paths and links are not resolved, so the filter can miss accesses.
+- **Integrity** — Keep `FILE` with `FILE.chain` and restrict the agent's write access. After recording stops, run `pasu-analyze verify --events FILE`. Detecting a complete rewrite or a matching truncation of both files requires a separately stored [external anchor](SPEC/integrity.md).
 
 ### Model API and approvals
 
@@ -82,7 +100,7 @@ registry=$(mktemp) &&
 - **Approval** — The startup URL opens the console. Approving or denying a request requires a registered approver's separate token. The issuance command prints the token once to stderr and writes the ID and digest to the registry. Keep both credentials and the registry out of the agent's reach. An absent approver or a timeout results in denial. [Approval contract](SPEC/approval.md)
 - **Compatibility** — The proxy supports OpenAI Chat Completions and Responses, Anthropic and Gemini. It buffers streaming responses for inspection. Unknown paths are denied by default. Paths listed with `--passthrough-path` skip inspection. [Envoy ext_proc and LiteLLM integrations](integrations/README.md)
 
-To persist decisions, build `pasu-proxy` with `--features journal` and start it with `--journal PATH`. Replay accepts [journals](SPEC/journal.md) and [OTLP/JSON files](SPEC/events.md). This branch does not accept live OTLP streams. Risk scoring is [planned](SPEC/releases.md).
+To persist decisions, build `pasu-proxy` with `--features journal` and start it with `--journal PATH`. Replay accepts [journals](SPEC/journal.md) and [OTLP/JSON files](SPEC/events.md). This branch does not accept live OTLP streams.
 
 <details>
 <summary>Prompt inspection and redaction options</summary>
@@ -100,12 +118,16 @@ Inspection is off by default. Add these flags to the proxy command. Blocking tak
 
 </details>
 
-### Linux egress and recording
+## Roadmap
 
-- **Deployment** — Follow the [Linux deployment guide](docs/deployment.md) to prepare a dedicated cgroup and privileges to load eBPF. Attaching to the host root cgroup can cut off administrative access. Set the workload's privileges and isolation separately. Kernel enforcement is unavailable on macOS and Windows.
-- **Egress** — The filter uses IPs, including addresses resolved from exact hostnames. It cannot evaluate domain suffixes or inspect TLS payloads. Loopback and certain IPv6 ranges have [exceptions](docs/deployment.md#notes). A connection attempt alone cannot establish a successful transfer.
-- **Observation** — `pasu run --events FILE` records run boundaries, program executions and connection attempts. `--watch-path` adds file opens matching an absolute path prefix. Relative paths and links are not resolved, so the filter can miss accesses.
-- **Integrity** — Keep `FILE` with `FILE.chain` and restrict the agent's write access. After recording stops, run `pasu-analyze verify --events FILE`. Detecting a complete rewrite or a matching truncation of both files requires a separately stored [external anchor](SPEC/integrity.md).
+| Stage | Capability |
+| --- | --- |
+| v0.5 development branch | Compare requests, decisions and approvals with Linux activity. Report run membership and possible causes. |
+| v0.6 planned | Reconstruct the [policy and scope at approval](https://github.com/CharmingGroot/pasu/issues/168) and evaluate [scope departures](https://github.com/CharmingGroot/pasu/issues/169) separately for each run and call. |
+| v0.7 planned | Show how each piece of evidence contributes to a reproducible risk score. |
+| v0.8 planned | Add external observation sources and export findings to SIEM systems and OpenTelemetry. |
+
+Versions are targets in the [release plan](SPEC/releases.md). Automatic response to risk scores is unscheduled.
 
 ## Development and testing
 

@@ -4,13 +4,23 @@
 [![crates.io](https://img.shields.io/crates/v/pasu-proxy.svg?label=pasu-proxy)](https://crates.io/crates/pasu-proxy)
 [![License](https://img.shields.io/badge/license-Apache--2.0-46505b.svg)](LICENSE)
 
-**pasu는 AI 에이전트의 도구 호출을 검토하고 Linux에서 네트워크 송신을 제한하며, 실행 기록을 분석하는 Rust 보안 도구입니다.**
+**AI 에이전트의 도구 호출과 Linux에서 관측한 행위를 대조하는 Rust 보안 도구입니다.**
 
 [English](README.en.md) · [배포](docs/deployment.md) · [연동](integrations/README.md) · [아키텍처](SPEC/README.md) · [로드맵](SPEC/releases.md) · [기여](CONTRIBUTING.md)
 
-파일 읽기 요청 두 건을 승인했는데, 두 요청을 처리하는 프로세스에서 파일 열기가 한 번 관측됐습니다. pasu는 요청과 판정, Linux에서 관측한 행위를 대조합니다. 어느 호출이 파일을 열었는지 구별할 근거가 부족하면 두 호출을 모두 후보로 남깁니다.
+## 어떤 호출을 허용했고, 실제로 무슨 일이 일어났을까요?
 
-> **개발 브랜치 `release/v0.5`** · 아래 예제는 이 브랜치의 소스 기준입니다. crates.io의 0.3.0 패키지에는 실행 타임라인과 `pasu-analyze`가 포함되지 않습니다. [배포 범위](SPEC/crate-rollout.md) · [변경 이력](CHANGELOG.md)
+두 건의 `read_file` 요청이 정책 검사를 통과했습니다. 같은 작업자 프로세스에서 파일 열기 시도가 한 번 기록됐습니다. 두 호출 중 어느 쪽이 원인이었을까요?
+
+pasu는 도구 요청과 정책 판정, 승인 내역을 커널 이벤트와 대조합니다. 두 호출을 구별할 근거가 부족하면 **둘 다 원인 후보로 남깁니다.** **승인 범위를 벗어났는지** 판정하는 기능은 v0.6에서 구현할 계획입니다.
+
+> **개발 브랜치 `release/v0.5`** · 아래 예제는 이 브랜치의 소스를 사용합니다. crates.io 0.3.0 패키지에는 실행 타임라인과 `pasu-analyze`가 포함되지 않습니다. [배포 범위](SPEC/crate-rollout.md) · [변경 이력](CHANGELOG.md)
+
+## 아키텍처
+
+![앱의 도구 요청, 가드의 판정과 승인 기록, Linux 관측을 읽기 전용으로 분석해 어느 실행과 호출에 연결되는지 각각 평가하는 구조](docs/architecture.svg)
+
+`pasu-analyze`는 저장된 기록을 읽습니다. 프록시나 커널 가드를 가동하지 않아도 분석할 수 있습니다. 앱이 보낸 호출 ID는 요청과 판정을 연결할 때 쓰입니다. 같은 ID만으로 특정 호출이 파일 열기를 시도했다고 확정할 수는 없습니다.
 
 ## 실행 기록 재생하기
 
@@ -31,13 +41,14 @@ run run-1 (complete)
   cause: candidate [run-1/call_a, run-1/call_b]
 ```
 
-재생 결과의 마지막 두 줄을 읽기 쉽게 줄바꿈했습니다.
+출력에서 실행 한 건을 발췌해 줄을 나눴습니다. `complete`는 입력 8건을 모두 처리했다는 뜻입니다.
 
-| 질문 | 결과 |
+| 질문 | 예제에서 확인할 수 있는 근거 |
 | --- | --- |
-| 입력을 모두 처리했는가? | `complete` · 제공한 기록 8건을 처리했습니다. |
-| 어느 실행에서 파일을 열었는가? | `candidate` · 관측 품질이 `partial`이어서 `run-1`을 후보로 둡니다. |
-| 어떤 호출이 원인인가? | `candidate` · 같은 작업자를 사용한 `call_a`와 `call_b`가 모두 남습니다. |
+| 누가 승인했는가? | 두 판정 모두 `allow`입니다. `approvals` 목록이 비어 있어 사람의 승인 여부는 알 수 없습니다. |
+| 실제로 무엇을 했는가? | PID 700의 파일 열기 시도 한 건이 기록됐습니다. 파일 내용을 읽었는지는 알 수 없습니다. |
+| 어느 실행과 호출에 연결되는가? | 관측 품질이 `partial`이어서 `run-1`은 후보입니다. 같은 작업자를 공유한 `call_a`와 `call_b` 중 원인을 가릴 수 없습니다. |
+| 승인 범위를 벗어났는가? | 이 기록에는 승인 당시 허용한 파일 범위가 없습니다. 이탈 여부는 미확인입니다. |
 
 [전체 JSON 결과](SPEC/examples/replay-shared-worker.json)와 [판정 기준](SPEC/observation.md#evidence-levels)을 함께 확인할 수 있습니다.
 
@@ -53,15 +64,22 @@ cargo run --locked -p pasu-ui --example ui_demo
 
 데모는 [합성 보고서](SPEC/timeline/README.md)와 [모의 송신 제어 화면](docs/console.png)을 사용합니다. 호스트의 네트워크 정책은 바뀌지 않습니다. 이 브랜치에서 **Runs**는 `pasu-ui` 라이브러리와 데모가 제공하며, 프록시의 `--ui`만으로는 열리지 않습니다.
 
-## 구성 선택
+## 구성 요소 선택
 
 | 목적 | 구성 요소 | 적용 범위 |
 | --- | --- | --- |
-| 모델이 제안한 도구 호출 검토 | [`pasu-proxy`](crates/pasu-proxy/README.md) | 프록시를 통과하는 모델 응답에서 도구 이름을 검사하고 허용·거부하거나 승인을 요청합니다. |
-| 프로세스의 직접 송신 제한 | [`pasu run` · `pasu-daemon`](docs/deployment.md) | Linux cgroup v2에 eBPF 필터를 연결해 목적지 IP를 검사합니다. |
-| 실행 단위 조사 | [`pasu-analyze`](SPEC/observation.md) | JSONL, SQLite 저널과 OTLP/JSON 파일을 읽어 행위의 실행 소속과 원인 후보를 구분합니다. |
+| 실행 조사 | [`pasu-analyze`](SPEC/observation.md) | JSONL, SQLite 저널, OTLP/JSON 파일을 읽고 행위가 속한 실행과 원인 후보를 구분합니다. |
+| Linux 행위 관측과 송신 제어 | [`pasu run` · `pasu-daemon`](docs/deployment.md) | cgroup v2에 연결한 eBPF 필터로 목적지 IP를 검사합니다. `pasu run`은 실행 기록도 수집할 수 있습니다. |
+| 도구 호출 검토 | [`pasu-proxy`](crates/pasu-proxy/README.md) | 프록시를 통과하는 모델 응답에서 도구 이름을 검사해 허용·거부하거나 승인을 요청합니다. |
 
 각 구성 요소를 독립적으로 사용할 수 있습니다. `pasu run`은 모델 요청을 프록시로 자동 전달하지 않습니다. 두 제어를 함께 쓰려면 에이전트의 API 주소와 Linux 실행 환경을 각각 설정합니다. 분석 결과는 가드 판정을 변경하지 않습니다.
+
+### Linux 송신 제어와 기록
+
+- **실행 환경** — [Linux 빌드와 배포](docs/deployment.md)에 따라 전용 cgroup과 eBPF 로드 권한을 준비합니다. 호스트 루트 cgroup에 필터를 연결하면 관리 연결도 끊길 수 있습니다. 가드와 별개로 에이전트 권한과 격리 환경을 설정합니다. macOS와 Windows에서는 커널 송신 제어를 지원하지 않습니다.
+- **송신** — 커널은 IP와 정확한 호스트 이름을 해석한 주소를 사용합니다. 도메인 접미사 규칙과 TLS 본문은 검사하지 않습니다. 루프백과 일부 IPv6 주소에는 [예외](docs/deployment.md#notes)가 있습니다. 연결 시도만으로 전송 성공을 판단할 수 없습니다.
+- **관측** — `pasu run --events FILE`은 실행 경계, 프로세스 실행, 연결 시도를 기록합니다. `--watch-path`는 지정한 절대 경로 접두사에 대한 파일 열기 시도를 추가로 기록합니다. 상대 경로와 링크를 해석하지 않으므로 관측이 누락될 수 있습니다.
+- **무결성** — `FILE`과 `FILE.chain`을 함께 보관하고 에이전트의 쓰기를 제한합니다. 기록이 끝난 뒤 `pasu-analyze verify --events FILE`로 검사합니다. 전체 재작성이나 두 파일의 동시 잘림을 판단하려면 별도로 보관한 [외부 기준점](SPEC/integrity.md)이 필요합니다.
 
 ### 모델 API와 승인
 
@@ -82,7 +100,7 @@ registry=$(mktemp) &&
 - **승인** — 시작할 때 출력되는 URL로 콘솔에 접속합니다. 승인·거부에는 등록된 승인자의 별도 토큰이 필요합니다. 발급 명령은 토큰을 표준 오류에 한 번 출력하고 등록 파일에는 식별자와 해시를 저장합니다. 에이전트가 두 자격 증명과 등록 파일에 접근하지 못하게 하세요. 승인자 미등록 또는 시간 초과 시 요청을 거부합니다. [승인 절차](SPEC/approval.md)
 - **호환성** — OpenAI Chat Completions·Responses, Anthropic과 Gemini를 지원합니다. 스트리밍 응답은 모아서 검사합니다. 지원하지 않는 경로는 기본 거부하며 `--passthrough-path`에 등록한 경로는 검사 없이 전달합니다. [Envoy ext_proc · LiteLLM 연동](integrations/README.md)
 
-저널에 판정을 저장하려면 `pasu-proxy` 빌드에 `--features journal`을 추가하고 실행 시 `--journal PATH`를 지정합니다. [저널](SPEC/journal.md)과 [OTLP/JSON 파일](SPEC/events.md)은 재생 입력으로 사용할 수 있습니다. 이 브랜치에서는 실시간 OTLP 수신을 제공하지 않습니다. 위험 점수 산정은 [후속 계획](SPEC/releases.md)에 포함됩니다.
+저널에 판정을 저장하려면 `pasu-proxy` 빌드에 `--features journal`을 추가하고 실행 시 `--journal PATH`를 지정합니다. [저널](SPEC/journal.md)과 [OTLP/JSON 파일](SPEC/events.md)은 재생 입력으로 사용할 수 있습니다. 이 브랜치에서는 실시간 OTLP 수신을 제공하지 않습니다.
 
 <details>
 <summary>프롬프트 검사와 마스킹 옵션</summary>
@@ -100,12 +118,16 @@ registry=$(mktemp) &&
 
 </details>
 
-### Linux 송신 제어와 기록
+## 로드맵
 
-- **실행 환경** — [Linux 빌드와 배포](docs/deployment.md)에 따라 전용 cgroup과 eBPF 로드 권한을 준비합니다. 호스트 루트 cgroup에 필터를 연결하면 관리 연결도 끊길 수 있습니다. 가드와 별개로 에이전트 권한과 격리 환경을 설정합니다. macOS와 Windows에서는 커널 송신 제어를 지원하지 않습니다.
-- **송신** — 커널은 IP와 정확한 호스트 이름을 해석한 주소를 사용합니다. 도메인 접미사 규칙과 TLS 본문은 검사하지 않습니다. 루프백과 일부 IPv6 주소에는 [예외](docs/deployment.md#notes)가 있습니다. 연결 시도만으로 전송 성공을 판단할 수 없습니다.
-- **관측** — `pasu run --events FILE`은 실행 경계, 프로세스 실행, 연결 시도를 기록합니다. `--watch-path`는 지정한 절대 경로 접두사에 대한 파일 열기를 추가합니다. 상대 경로와 링크를 해석하지 않으므로 관측이 누락될 수 있습니다.
-- **무결성** — `FILE`과 `FILE.chain`을 함께 보관하고 에이전트의 쓰기를 제한합니다. 기록이 끝난 뒤 `pasu-analyze verify --events FILE`로 검사합니다. 전체 재작성이나 두 파일의 동시 잘림을 판단하려면 별도로 보관한 [외부 기준점](SPEC/integrity.md)이 필요합니다.
+| 단계 | 확인할 수 있는 내용 |
+| --- | --- |
+| v0.5 개발 브랜치 | 기록된 요청·판정·승인 내역과 Linux 행위를 대조해 행위가 속한 실행과 원인 후보를 표시합니다. |
+| v0.6 계획 | [승인 당시 정책과 범위](https://github.com/CharmingGroot/pasu/issues/168)를 재구성하고 실행별·호출별로 [범위 이탈](https://github.com/CharmingGroot/pasu/issues/169)을 판정합니다. |
+| v0.7 계획 | 근거별 기여도를 표시하고 같은 기록으로 위험 점수를 재현합니다. |
+| v0.8 계획 | 외부 관측원을 추가하고 분석 결과를 SIEM과 OpenTelemetry로 내보냅니다. |
+
+버전은 [릴리스 계획](SPEC/releases.md)의 목표입니다. 위험 점수에 따른 자동 대응 일정은 정해지지 않았습니다.
 
 ## 개발과 검증
 
