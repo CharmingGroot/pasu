@@ -16,6 +16,7 @@
 // 예외를 허용하지 않으므로 deny 를 쓰고, 그 한 곳만 명시적으로 열어 둔다.
 #![deny(unsafe_code)]
 
+mod chain;
 mod records;
 
 use pasu_audit::JsonlSink;

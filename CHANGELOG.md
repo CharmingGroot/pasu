@@ -52,6 +52,13 @@ All notable changes to pasu are documented here. The format follows
   `SPEC/approval.md`.
   ([#159](https://github.com/CharmingGroot/pasu/issues/159))
 
+- **`pasu run --events` refuses a record file it cannot chain.** A file
+  that already holds records and has no `FILE.chain` beside it, such as one
+  written by an earlier version, is no longer appended to: the run fails
+  before its command starts and nothing is changed. Keep the file and pass a
+  new path. A pair that does not verify is refused the same way.
+  ([#158](https://github.com/CharmingGroot/pasu/issues/158))
+
 ### Added
 
 - **`pasu-journal`**, an opt-in SQLite store for `pasu-events` records with a
@@ -139,8 +146,10 @@ All notable changes to pasu are documented here. The format follows
   and the comparison of the two, with vectors computed apart from the code.
   `pasu-analyze verify --events` checks a pair, with `--expect-head`,
   `--anchor` and `--export-anchor` as for a journal; an anchor of one kind of
-  chain is never accepted for the other. No program writes a companion file
-  yet. ([#158](https://github.com/CharmingGroot/pasu/issues/158))
+  chain is never accepted for the other. `pasu run --events` writes the
+  companion file, one entry per record under a lock held for one row, and
+  several runs share one chain.
+  ([#158](https://github.com/CharmingGroot/pasu/issues/158))
 - **Journal anchors.** `pasu-analyze verify --export-anchor` writes one point
   of the hash chain in a versioned text form, and `--anchor` compares a
   journal with an earlier one: it tells a rewrite, a removed or restored tail,

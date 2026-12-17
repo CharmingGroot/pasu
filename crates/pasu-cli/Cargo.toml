@@ -13,6 +13,7 @@ rust-version.workspace = true
 pasu-audit.workspace = true
 pasu-egress.workspace = true
 pasu-events.workspace = true
+pasu-integrity.workspace = true
 pasu-observe.workspace = true
 pasu-rules.workspace = true
 
