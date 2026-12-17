@@ -8,5 +8,11 @@
   "prepared_with": {
     "python": "standard library only",
     "packages": []
+  },
+  "measured_with": {
+    "python": "3.14.4",
+    "mcp": "2.3.0",
+    "system": "Linux 7.0 arm64",
+    "script": "sdk_measure.py"
   }
 }
