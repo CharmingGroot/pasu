@@ -18,6 +18,7 @@ import tempfile
 import time
 from datetime import timedelta
 
+from attribution import crossed
 from opensandbox import Sandbox
 from opensandbox.config import ConnectionConfig
 from opensandbox.models.sandboxes import NetworkPolicy
@@ -29,6 +30,21 @@ IMAGE = "alpine:3.20"
 DESTINATION = "203.0.113.9"
 AFTER_RESUME = "203.0.113.10"
 WITH_SIDECAR = "203.0.113.11"
+# One destination for each sandbox and for no other: a record of it in the
+# wrong guard's journal is a wrong attribution that can be seen.
+MARKERS = {"a": "203.0.113.21", "b": "203.0.113.22"}
+# A value that must be in no result: it is put where Docker keeps it.
+SYNTHETIC_SECRET = "synthetic-secret-119"
+FIELDS = (
+    "{{.Id}}|{{.Created}}|{{.State.Status}}|{{.State.Pid}}|{{.HostConfig.NetworkMode}}|"
+    '{{index .Config.Labels "opensandbox.io/id"}}|'
+    '{{index .Config.Labels "opensandbox.io/egress-sidecar-for"}}'
+)
+
+
+def boot():
+    with open("/proc/sys/kernel/random/boot_id", encoding="ascii") as file:
+        return file.read().strip()
 
 
 def sh(*args):
@@ -37,21 +53,35 @@ def sh(*args):
 
 def identity(sandbox_id, name=None):
     """What the host says of the container an external identifier names.
-    Only the identifier label is read: other labels can hold a credential."""
-    found = sh("sudo", "docker", "inspect", name or f"sandbox-{sandbox_id}")
+    Only the fields below are asked of Docker: other labels and the
+    container's environment can hold a credential."""
+    found = sh("sudo", "docker", "inspect", "--format", FIELDS, name or f"sandbox-{sandbox_id}")
     if found.returncode != 0:
         return None
-    container = json.loads(found.stdout)[0]
+    container, created, state, pid, network, label, sidecar_for = found.stdout.strip().split("|")
+    # What Docker's template prints for a label that is not there.
+    label, sidecar_for = (None if value in ("", "<no value>") else value for value in (label, sidecar_for))
+    named = f"/sys/fs/cgroup/system.slice/docker-{container}.scope"
+    # Where the host says the container's process is, beside the path its
+    # identifier gives. A paused container still has its process.
+    actual = None
+    if pid.isdigit() and int(pid) > 0:
+        try:
+            with open(f"/proc/{pid}/cgroup", encoding="ascii") as file:
+                actual = "/sys/fs/cgroup" + file.read().strip().split("::", 1)[-1]
+        except OSError:
+            actual = None
     return {
         "sandbox": sandbox_id,
-        "label": container["Config"]["Labels"].get("opensandbox.io/id"),
-        "sidecar_for": container["Config"]["Labels"].get("opensandbox.io/egress-sidecar-for"),
-        "shares_network_of_a_container": container["HostConfig"]["NetworkMode"].startswith("container:"),
-        "container": container["Id"],
-        "created": container["Created"],
-        "state": container["State"]["Status"],
-        "cgroup": f"/sys/fs/cgroup/system.slice/docker-{container['Id']}.scope",
-        "boot": open("/proc/sys/kernel/random/boot_id", encoding="ascii").read().strip(),
+        "label": label,
+        "sidecar_for": sidecar_for,
+        "shares_network_of_a_container": network.startswith("container:"),
+        "container": container,
+        "created": created,
+        "state": state,
+        "cgroup": named,
+        "process_is_in_that_cgroup": actual == named,
+        "boot": boot(),
     }
 
 
@@ -68,6 +98,9 @@ class Guard:
         time.sleep(1.5)
 
     def stop(self):
+        # Once: a guard that has ended is sent nothing more.
+        if self.process.poll() is not None:
+            return
         sh("sudo", "kill", "-INT", str(self.process.pid))
         try:
             self.process.wait(timeout=10)
@@ -97,21 +130,44 @@ async def attempt(box, destination):
     return [line.text for line in done.logs.stdout]
 
 
+async def timed(box, destination):
+    """An attempt with the interval, on this process's clock, it ran in."""
+    started = time.monotonic_ns()
+    said = await attempt(box, destination)
+    return {"said": said, "started_ns": started, "ended_ns": time.monotonic_ns()}
+
+
 async def measure():
     root = tempfile.mkdtemp(prefix="osb119-", dir="/tmp")
     result, guards, boxes = {}, [], []
     try:
         # Two sandboxes, one destination.
-        first = await Sandbox.create(IMAGE, timeout=timedelta(minutes=10), connection_config=CONFIG)
+        # Each thing made is listed the moment it exists, so a failure
+        # half way leaves nothing behind.
+        first = await Sandbox.create(
+            IMAGE, timeout=timedelta(minutes=10), connection_config=CONFIG,
+            env={"PROBE_SECRET": SYNTHETIC_SECRET}, metadata={"probe": SYNTHETIC_SECRET},
+        )
+        boxes.append(first)
         second = await Sandbox.create(IMAGE, timeout=timedelta(minutes=10), connection_config=CONFIG)
-        boxes += [first, second]
+        boxes.append(second)
         a, b = identity(first.id), identity(second.id)
-        guard_a, guard_b = Guard(root, "a", a["cgroup"]), Guard(root, "b", b["cgroup"])
-        guards += [guard_a, guard_b]
+        guard_a = Guard(root, "a", a["cgroup"])
+        guards.append(guard_a)
+        guard_b = Guard(root, "b", b["cgroup"])
+        guards.append(guard_b)
+        # First a destination of its own for each sandbox, which shows a
+        # crossed attribution. Then one destination for both at once, which
+        # cannot: the two records are then alike.
+        markers = [await attempt(first, MARKERS["a"]), await attempt(second, MARKERS["b"])]
+        together = await asyncio.gather(timed(first, DESTINATION), timed(second, DESTINATION))
         result["two_sandboxes"] = {
             "table": [a, b],
             "inside_sees_cgroup": (await first.commands.run("cat /proc/self/cgroup")).logs.stdout[0].text,
-            "attempts": [await attempt(first, DESTINATION), await attempt(second, DESTINATION)],
+            "marker_attempts": markers,
+            "attempts": [each["said"] for each in together],
+            "attempts_overlapped": together[0]["started_ns"] < together[1]["ended_ns"]
+            and together[1]["started_ns"] < together[0]["ended_ns"],
         }
         # Pause and resume the first: is it the same container and cgroup?
         await first.pause()
@@ -120,7 +176,10 @@ async def measure():
                 break
             await asyncio.sleep(0.2)
         paused = identity(first.id)
-        first = await Sandbox.resume(sandbox_id=first.id, connection_config=CONFIG)
+        resumed_handle = await Sandbox.resume(sandbox_id=first.id, connection_config=CONFIG)
+        # The handle from before the pause is closed, not left open.
+        await first.close()
+        first = resumed_handle
         boxes[0] = first
         resumed = identity(first.id)
         result["pause_resume"] = {
@@ -156,8 +215,10 @@ async def measure():
         boxes.append(third)
         c = identity(third.id)
         side = identity(third.id, f"sandbox-egress-{third.id}")
-        guard_c, guard_side = Guard(root, "c", c["cgroup"]), Guard(root, "side", side["cgroup"])
-        guards += [guard_c, guard_side]
+        guard_c = Guard(root, "c", c["cgroup"])
+        guards.append(guard_c)
+        guard_side = Guard(root, "side", side["cgroup"])
+        guards.append(guard_side)
         result["sidecar"] = {
             "table": [c, side],
             "attempt": await attempt(third, WITH_SIDECAR),
@@ -169,6 +230,10 @@ async def measure():
             "a": guard_a.drops(), "b": guard_b.drops(),
             "c": guard_c.drops(), "sidecar_of_c": guard_side.drops(),
         }
+        marker = '{"endpoint": {"host": "%s", "port": 80}}'
+        result["markers"] = crossed(
+            result["recorded"], {name: marker % host for name, host in MARKERS.items()}
+        )
         return result
     finally:
         for guard in guards:
