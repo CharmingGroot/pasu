@@ -103,7 +103,11 @@ prints the result.
   `verdict` and `reason`, each once, where `layer` and `subject` are
   non-blank strings, `verdict` is `allow`, `ask` or `deny` and `reason` is a
   string or null. Four fields with those names and any other content are
-  not an audit line. `rejected` are lines that are neither a
+  not an audit line. A line is read as bytes up to its line feed, and the
+  line feed with one carriage return before it is removed, once: the size
+  limit applies to what is left, exactly as in the import. A second carriage
+  return is part of the line. A line too long to be a record is one rejected
+  line, and so is one that is not UTF-8. `rejected` are lines that are neither a
   record nor an audit line: not JSON, an unknown version or a record the
   contract refuses. `skipped` is `legacy` and `rejected` together. A replay
   with a rejected line or an evicted row is not `complete`.

@@ -366,3 +366,98 @@ fn a_request_and_its_answer_join_across_a_page_of_mixed_versions() {
         );
     }
 }
+
+fn replay_bytes(content: &[u8]) -> Value {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("events.jsonl");
+    std::fs::write(&file, content).unwrap();
+    let out = Command::new(BIN)
+        .args([
+            "replay",
+            "--events",
+            file.to_str().unwrap(),
+            "--format",
+            "json",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    serde_json::from_slice(&out.stdout).unwrap()
+}
+
+/// Whether the journal imports `content` as one audit line.
+fn imports(content: &[u8]) -> bool {
+    let dir = tempfile::tempdir().unwrap();
+    let mut journal = Journal::open_for_import(dir.path().join("import.db"), 100).unwrap();
+    journal.import_audit("batch", content).is_ok()
+}
+
+/// The journal import and the replay read the same bytes the same way: the
+/// 64 KiB limit applies to the line without its one line ending, and a line
+/// ending is removed once.
+#[test]
+fn import_and_replay_agree_on_the_same_bytes_at_the_size_limit() {
+    const LIMIT: usize = 64 * 1024;
+    let audit = r#"{"layer":"llm-proxy","subject":"read","verdict":"allow","reason":null}"#;
+    // (line length before the ending, ending, an audit line?)
+    let mut cases = Vec::new();
+    for (ending, at_limit) in [
+        (&b"\n"[..], true),
+        (b"\r\n", true),
+        // The second carriage return is part of the line, which is then one
+        // byte over.
+        (b"\r\r\n", false),
+        // No line feed: nothing is removed.
+        (b"\r", false),
+        (b"", true),
+    ] {
+        cases.push((LIMIT - 1, ending, true));
+        cases.push((LIMIT, ending, at_limit));
+        cases.push((LIMIT + 1, ending, false));
+    }
+    for (length, ending, expected) in cases {
+        let mut content = audit.as_bytes().to_vec();
+        content.resize(length, b' ');
+        content.extend_from_slice(ending);
+        let name = format!("{length} bytes + {ending:?}");
+        assert_eq!(imports(&content), expected, "import: {name}");
+        let report = replay_bytes(&content);
+        let (legacy, rejected) = if expected { (1, 0) } else { (0, 1) };
+        assert_eq!(
+            report["input"],
+            json!({"records":0,"skipped":1,"legacy":legacy,"rejected":rejected,"evicted":0}),
+            "replay: {name}"
+        );
+        assert_eq!(report["complete"], expected, "replay: {name}");
+    }
+}
+
+/// A line too long to be anything is one rejected line, whatever follows it,
+/// and the request beside it may have had its answer there.
+#[test]
+fn an_overlong_line_is_rejected_once_and_the_lines_after_it_are_read() {
+    let audit = r#"{"layer":"llm-proxy","subject":"read","verdict":"allow","reason":null}"#;
+    let mut content = ask().to_string().into_bytes();
+    content.push(b'\n');
+    content.extend(vec![b'x'; 300_000]);
+    content.push(b'\n');
+    content.extend_from_slice(audit.as_bytes());
+    content.extend_from_slice(b"\r\n\r\n   \n");
+    let report = replay_bytes(&content);
+    assert_eq!(
+        report["input"],
+        json!({"records":1,"skipped":2,"legacy":1,"rejected":1,"evicted":0})
+    );
+    assert_eq!(report["complete"], false);
+    assert_eq!(report["approvals"][0]["answer_may_be_unread"], true);
+    // Bytes that are not text are a rejected line, not a failed replay.
+    let report = replay_bytes(&[b'{', 0xff, 0xfe, b'}', b'\n']);
+    assert_eq!(
+        (&report["input"]["rejected"], &report["complete"]),
+        (&json!(1), &json!(false))
+    );
+}
