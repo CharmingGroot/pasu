@@ -125,6 +125,13 @@ All notable changes to pasu are documented here. The format follows
   head kept outside the file. Retention is not reported. A schema 1 file is
   upgraded by a writer and its earlier rows stay outside the chain.
   ([#158](https://github.com/CharmingGroot/pasu/issues/158))
+- **A replay checks the rows it reads.** `pasu_journal::Reader::snapshot`
+  checks the chain and reads every row in one read transaction, and
+  `pasu-analyze replay` reports the finding with `rows`, the number read
+  with it. Before, a record committed between the check and the read was
+  replayed under a check that had not seen it. A journal row that is no
+  record is counted as rejected, and a locked journal fails the replay.
+  ([#158](https://github.com/CharmingGroot/pasu/issues/158))
 - **Journal anchors.** `pasu-analyze verify --export-anchor` writes one point
   of the hash chain in a versioned text form, and `--anchor` compares a
   journal with an earlier one: it tells a rewrite, a removed or restored tail,
