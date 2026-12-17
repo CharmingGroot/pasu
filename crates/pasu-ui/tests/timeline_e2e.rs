@@ -843,3 +843,69 @@ async fn the_source_of_a_record_is_stated_by_the_report_and_never_cut_from_a_key
         .await
         .contains("source not stated ·"));
 }
+
+/// Two records of a run whose keys are the same string. Which membership and
+/// which evidence belongs to which cannot be told from the report, so
+/// neither is given the other's: a candidate is never shown as confirmed.
+#[tokio::test]
+async fn records_that_share_a_key_are_shown_as_undetermined_and_never_as_the_first_one() {
+    let key = "lab/sensor/x";
+    let confirmed = json!({"record": key, "level": "confirmed",
+        "reason": {"rule": "contained", "record": "pasu.run/start"}});
+    let candidate =
+        json!({"record": key, "level": "candidate", "reason": {"rule": "not_fully_bounded"}});
+    let cause = |level: &str, call: &str| {
+        json!({"action": key, "level": level, "calls": [call],
+        "evidence": [format!("app.otlp/{call}")], "reason": {"rule": "claimed_for_run"}, "excluded": []})
+    };
+    let report = |memberships: Vec<Value>, causes: Vec<Value>| {
+        json!({"complete": true, "notes": [], "record_index": {},
+            "incidents": [{"run": "run-1", "complete": true, "references": [], "observed": [],
+                "memberships": memberships, "causes": causes}]})
+    };
+    let orders = [
+        report(
+            vec![confirmed.clone(), candidate.clone()],
+            vec![cause("confirmed", "a"), cause("candidate", "b")],
+        ),
+        report(
+            vec![candidate.clone(), confirmed.clone()],
+            vec![cause("candidate", "b"), cause("confirmed", "a")],
+        ),
+    ];
+    for (n, report) in orders.into_iter().enumerate() {
+        let shown = console(report);
+        let detail = shown.get("/runs/run?id=run-1").await;
+        // Both records are there, and neither has a level.
+        assert_eq!(
+            detail.matches("shares its key with another record").count(),
+            2,
+            "order {n}: {detail}"
+        );
+        assert!(
+            !detail.contains("pill-ok\">confirmed"),
+            "order {n}: {detail}"
+        );
+        assert!(!detail.contains("pill-warn\">candidate"), "order {n}");
+        assert!(
+            !detail.contains("rule contained") && !detail.contains("<details"),
+            "order {n}"
+        );
+        assert_eq!(
+            detail.matches("not determined").count(),
+            4,
+            "order {n}: {detail}"
+        );
+        // The list counts no cause of such a record as confirmed.
+        let list = shown.get("/runs").await;
+        assert!(
+            row(&list, "run-1").contains("0 of 2 confirmed"),
+            "order {n}: {list}"
+        );
+    }
+    // A key that names one record keeps its level.
+    let one = console(report(vec![confirmed], vec![cause("confirmed", "a")]));
+    let detail = one.get("/runs/run?id=run-1").await;
+    assert!(detail.contains("in this run: <span class=\"pill pill-ok\">confirmed</span>"));
+    assert!(row(&one.get("/runs").await, "run-1").contains("1 of 1 confirmed"));
+}

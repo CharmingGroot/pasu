@@ -104,7 +104,12 @@ key is one string in which either part may hold a slash, so no source is cut
 out of a key: a report that states none shows `source not stated`. A record
 that is not in `record_index` is said to be missing, and a quality the report
 does not give is `not recorded`. Two records whose keys are the same string
-have no entry, so neither is shown as the other.
+have no entry, so neither is shown as the other. When a run holds two records
+under one key, each is shown with membership and cause `not determined` and
+without its evidence: the report does not say which is whose, and the first
+one found is not taken. The list counts no cause of such a record as
+confirmed. A report that names records by source and identifier apart is
+followed in [#120](https://github.com/CharmingGroot/pasu/issues/120).
 
 ## Integrity of what is shown
 

@@ -182,6 +182,26 @@ fn text<'a>(value: &'a Value, key: &str) -> &'a str {
     value[key].as_str().unwrap_or_default()
 }
 
+/// The keys of a run that name more than one of its records. A key is one
+/// string, and two records with different sources and identifiers can
+/// spell the same one. For such a key the report cannot say which
+/// membership and which cause belong to which record, so none is taken.
+fn shared_keys(incident: &Value) -> Vec<&str> {
+    let mut shared = Vec::new();
+    for (list, field) in [("memberships", "record"), ("causes", "action")] {
+        let keys: Vec<&str> = items(incident, list)
+            .iter()
+            .filter_map(|entry| entry[field].as_str())
+            .collect();
+        for key in &keys {
+            if keys.iter().filter(|other| *other == key).count() > 1 && !shared.contains(key) {
+                shared.push(*key);
+            }
+        }
+    }
+    shared
+}
+
 /// What the list shows of one run.
 struct Row<'a> {
     run: &'a str,
@@ -208,7 +228,14 @@ fn rows(report: &Value) -> Vec<Row<'_>> {
                 ended: !open.contains(&run),
                 complete: incident["complete"] == true,
                 actions: causes.len(),
-                confirmed: causes.iter().filter(|c| c["level"] == "confirmed").count(),
+                confirmed: {
+                    let shared = shared_keys(incident);
+                    causes
+                        .iter()
+                        .filter(|c| c["level"] == "confirmed")
+                        .filter(|c| !shared.contains(&text(c, "action")))
+                        .count()
+                },
             }
         })
         .collect()
@@ -827,8 +854,24 @@ fn detail_body(report: &Value, chosen: &Chosen) -> String {
             );
         }
     }
+    let shared = shared_keys(incident);
     for cause in items(incident, "causes") {
         let key = text(cause, "action");
+        if shared.contains(&key) {
+            // Shown, so that nothing recorded is hidden, and with no level:
+            // the first membership of the key is not this record's.
+            place(
+                key,
+                format!(
+                    "<span class=chip>record</span> <span class=mono>{}</span><br>in this run: \
+                     not determined · cause: not determined<br><span class=muted>This record \
+                     shares its key with another record of the run, so the report does not \
+                     say which membership and which evidence are its own.</span>",
+                    escape(key)
+                ),
+            );
+            continue;
+        }
         let member = items(incident, "memberships")
             .iter()
             .find(|m| m["record"] == key);
