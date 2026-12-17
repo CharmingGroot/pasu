@@ -259,6 +259,11 @@ fn main() -> anyhow::Result<()> {
                 .any(|source| source == OTLP_SOURCE),
         "{OTLP_SOURCE} is the source of OTLP/JSON input and cannot be a --launcher or a --broker"
     );
+    // Checked before any input is opened: one time is given for every file.
+    let collected = opt
+        .otlp_collected_unix_ns
+        .map(pasu_analyze::otlp_collected)
+        .transpose()?;
     let mut input = Input::default();
     for path in &opt.events {
         input.read_events(path)?;
@@ -267,10 +272,8 @@ fn main() -> anyhow::Result<()> {
         input.read_journal(path)?;
     }
     for path in &opt.otlp_json {
-        let collected = opt
-            .otlp_collected_unix_ns
-            .context("--otlp-json needs --otlp-collected-unix-ns")?;
-        input.read_otlp(path, collected)?;
+        let collected = collected.context("--otlp-json needs --otlp-collected-unix-ns")?;
+        input.read_otlp(path, collected.ns)?;
     }
     let launchers: Vec<&str> = opt.launcher.iter().map(String::as_str).collect();
     let brokers: Vec<&str> = opt.broker.iter().map(String::as_str).collect();

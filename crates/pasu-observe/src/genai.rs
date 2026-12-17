@@ -45,6 +45,12 @@ pub struct ToolRequests {
     /// Tool execution spans that could not be used: no tool name, no valid
     /// identifiers or times, or a value the event contract refuses.
     pub rejected: usize,
+    /// Parts that are not what a trace export holds in their place: an entry
+    /// of `resourceSpans`, of `scopeSpans` or of `spans` that is not an
+    /// object, and a `scopeSpans` or `spans` that is not an array. What such
+    /// a part held was not read. A part left out is not counted: it is the
+    /// way an export says it holds nothing there.
+    pub malformed: usize,
 }
 
 /// Convert one OTLP/JSON trace export (`resourceSpans`) to tool requests.
@@ -53,7 +59,9 @@ pub struct ToolRequests {
 ///
 /// # Errors
 /// When `export` is not JSON or has no `resourceSpans` array. A span that
-/// cannot be used is counted in [`ToolRequests::rejected`] instead.
+/// cannot be used is counted in [`ToolRequests::rejected`] instead, and a
+/// part below `resourceSpans` of the wrong shape in
+/// [`ToolRequests::malformed`].
 pub fn tool_requests(
     export: &str,
     source: &str,
@@ -66,26 +74,50 @@ pub fn tool_requests(
         .ok_or(Malformed)?;
     let mut out = ToolRequests::default();
     for resource in resources {
+        if !resource.is_object() {
+            out.malformed += 1;
+            continue;
+        }
         let run = attribute(resource.pointer("/resource/attributes"), RUN_ATTRIBUTE);
-        let scopes = resource.get("scopeSpans").and_then(|v| v.as_array());
-        for span in scopes
-            .into_iter()
-            .flatten()
-            .filter_map(|scope| scope.get("spans").and_then(|v| v.as_array()))
-            .flatten()
-        {
-            let attributes = span.get("attributes");
-            if attribute(attributes, OPERATION) != Some(EXECUTE_TOOL) {
-                out.other_spans += 1;
+        for scope in list(resource.get("scopeSpans"), &mut out.malformed) {
+            if !scope.is_object() {
+                out.malformed += 1;
                 continue;
             }
-            match tool_request(span, attributes, run, source, collected) {
-                Some(event) => out.events.push(event),
-                None => out.rejected += 1,
+            for span in list(scope.get("spans"), &mut out.malformed) {
+                if !span.is_object() {
+                    out.malformed += 1;
+                    continue;
+                }
+                let attributes = span.get("attributes");
+                if attribute(attributes, OPERATION) != Some(EXECUTE_TOOL) {
+                    out.other_spans += 1;
+                    continue;
+                }
+                match tool_request(span, attributes, run, source, collected) {
+                    Some(event) => out.events.push(event),
+                    None => out.rejected += 1,
+                }
             }
         }
     }
     Ok(out)
+}
+
+/// The entries of a repeated field. Left out, it has none. Present and not
+/// an array, it is counted and has none that can be read.
+fn list<'a>(
+    field: Option<&'a serde_json::Value>,
+    malformed: &mut usize,
+) -> &'a [serde_json::Value] {
+    match field {
+        None => &[],
+        Some(serde_json::Value::Array(entries)) => entries,
+        Some(_) => {
+            *malformed += 1;
+            &[]
+        }
+    }
 }
 
 fn tool_request(

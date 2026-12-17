@@ -171,3 +171,30 @@ fn something_that_is_not_an_export_is_an_error() {
     let body = export(vec![], vec![tool_span("eee19b7ec3c1b174", read_file())]);
     assert_eq!(tool_requests(&body, " ", collected()).unwrap().rejected, 1);
 }
+
+/// A part of the wrong shape is counted, and what is beside it is read.
+#[test]
+fn parts_of_the_wrong_shape_are_counted_and_the_rest_is_read() {
+    let whole = || export(vec![], vec![tool_span("00f067aa0ba902b7", read_file())]);
+    let good: serde_json::Value = serde_json::from_str(&whole()).unwrap();
+    let resource = good["resourceSpans"][0].clone();
+    let span = resource["scopeSpans"][0]["spans"][0].clone();
+    let body = serde_json::json!({"resourceSpans": [
+        7,
+        {"scopeSpans": "none"},
+        {"scopeSpans": [null, {"spans": {"0": span}}, {"spans": [3, span]}]},
+        {},
+        {"scopeSpans": [{}]},
+        resource,
+    ]})
+    .to_string();
+    let out = tool_requests(&body, "app.otlp", collected()).unwrap();
+    assert_eq!(out.malformed, 5);
+    assert_eq!((out.events.len(), out.rejected), (2, 0));
+    assert_eq!(
+        tool_requests(&whole(), "app.otlp", collected())
+            .unwrap()
+            .malformed,
+        0
+    );
+}

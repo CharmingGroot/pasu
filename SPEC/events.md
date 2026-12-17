@@ -150,13 +150,54 @@ network and neither a guard nor a collector runs.
 | Form | One OTLP/JSON object with `resourceSpans`, in UTF-8. A JSONL dump, binary protobuf and a stream are refused |
 | Size | 16 MiB a file and 64 MiB for all files of one replay, checked before parsing. Over either, the replay fails |
 | Source | Always `app.otlp`. The file cannot choose it, and that source cannot be named as a launcher or a broker |
-| Collection time | `--otlp-collected-unix-ns`, required. An export does not record it. A span's time or the present moment is never used in its place |
-| Identity | Trace and span identifier. An exact repeat is dropped and counted. Records that share the identifier and differ are a conflict, and none of them is used |
-| Counts | Tool requests, other spans, rejected tool executions, duplicates and conflicts are reported apart |
+| Collection time | `--otlp-collected-unix-ns`, required. An export does not record it. A span's time or the present moment is never used in its place. One time is given for every file of a replay. A time no record can hold is refused before any input is opened |
+| Identity | Trace and span identifier. An exact repeat among the files is dropped and counted. Records that share the identifier and differ are a conflict, and none of them is used |
+| Counts | Tool requests, other spans, rejected tool executions, malformed parts, duplicates and conflicts are reported apart, for all files and for each file under the path it was given by |
+| Scope of the counts | Only what the files held. A record of source `app.otlp` read from a record file or a journal is in none of them, and an empty export changes no count. A repeat or a conflict between a file and another input is the analysis's to report |
+| Structure | A part left out holds nothing. An entry of `resourceSpans`, `scopeSpans` or `spans` that is not an object, and a `scopeSpans` or `spans` that is not an array, is a malformed part: counted, and never read as an empty one |
+| Completeness | A rejected tool execution or a malformed part was not read. `complete` is false, and the text form prints `INCOMPLETE`. A span of another kind is not a loss |
+| Call identifier | A tool execution without `gen_ai.tool.call.id` is kept as it is. It is linked to no decision by its run, tool name or time |
+| Order | The order the inputs are read in changes no count and no finding, except the order of the per-file rows |
 | Errors | Name the file and the rule. Never a part of its content |
 
 A replay of record files and journals alone prints no `otlp` section and is
 otherwise what it was.
+
+The counts of a replay of two files, the second repeating one tool execution
+of the first and holding one without a start time. Paths and sizes are
+examples:
+
+```json
+{
+  "complete": false,
+  "input": {
+    "records": 1,
+    "otlp": {
+      "source": "app.otlp",
+      "files": 2,
+      "bytes": 1482,
+      "tool_requests": 2,
+      "other_spans": 0,
+      "rejected": 1,
+      "duplicates": 1,
+      "conflicts": 0,
+      "malformed": 0,
+      "inputs": [
+        {"path": "first.json", "bytes": 512, "tool_requests": 1, "other_spans": 0,
+         "rejected": 0, "malformed": 0, "duplicates": 0},
+        {"path": "second.json", "bytes": 970, "tool_requests": 1, "other_spans": 0,
+         "rejected": 1, "malformed": 0, "duplicates": 1}
+      ]
+    }
+  }
+}
+```
+
+A reader of this result keeps four things apart: what was not read
+(`rejected`, `malformed`), what was read twice (`duplicates`), what
+contradicts itself (`conflicts`, and the analysis's notes for a conflict with
+another input), and what a record refers to (`cause` of a record, which is
+absent when the span named no call).
 
 [One real framework](experiments/genai-spans/README.md) was compared with
 these rules. Two instrumentations of it export the tool execution span and

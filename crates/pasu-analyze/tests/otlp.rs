@@ -119,10 +119,14 @@ fn a_file_alone_is_enough_and_replays_to_the_same_bytes() {
     assert_eq!(replay(&args).1, first);
 
     let report: Value = serde_json::from_str(&first).unwrap();
+    let size = std::fs::metadata(&file).unwrap().len();
     assert_eq!(
         report["input"]["otlp"],
-        json!({"source":"app.otlp","files":1,"bytes":std::fs::metadata(&file).unwrap().len(),
-            "tool_requests":1,"other_spans":1,"rejected":0,"duplicates":0,"conflicts":0})
+        json!({"source":"app.otlp","files":1,"bytes":size,
+            "tool_requests":1,"other_spans":1,"rejected":0,"duplicates":0,"conflicts":0,
+            "malformed":0,
+            "inputs":[{"path":file.to_str().unwrap(),"bytes":size,"tool_requests":1,
+                "other_spans":1,"rejected":0,"malformed":0,"duplicates":0}]})
     );
     assert_eq!(report["input"]["records"], 1);
     // No launcher recorded the run the span names: the claim stays a claim.
@@ -456,4 +460,330 @@ fn exports_of_a_real_framework_replay_as_their_record_says() {
         }
         assert_eq!(report["incidents"][0]["causes"], json!([]), "{name}");
     }
+}
+
+/// A record of source `app.otlp` that an earlier collection already wrote to
+/// a record file, as a line.
+fn recorded(id: &str, evidence: &str) -> String {
+    json!({"version":2,"source":"app.otlp","id":id,"evidence":evidence,
+        "occurred":{"clock":"unix","ns":10,"precision_ns":1},
+        "collected":{"clock":"unix","ns":20,"precision_ns":1},
+        "quality":"observed","kind":"tool_request","target":{"tool":"read_file"}})
+    .to_string()
+}
+
+const EMPTY: &str = r#"{"resourceSpans":[]}"#;
+
+/// An export with nothing in it adds nothing to the counts of OTLP input,
+/// whatever the record files hold under the same source name.
+#[test]
+fn an_empty_export_counts_nothing_of_what_record_files_hold() {
+    let dir = tempfile::tempdir().unwrap();
+    let empty = write(dir.path(), "empty.json", EMPTY);
+    let id = format!("{TRACE}:00f067aa0ba902b7");
+    let cases = [
+        ("same.jsonl", [recorded(&id, "a"), recorded(&id, "a")]),
+        ("differ.jsonl", [recorded(&id, "a"), recorded(&id, "b")]),
+    ];
+    for (name, lines) in cases {
+        let events = write(dir.path(), name, &format!("{}\n{}\n", lines[0], lines[1]));
+        let events = events.to_str().unwrap();
+        let (ok, report, stderr) = otlp(&[&empty], &["--events", events]);
+        assert!(ok, "{stderr}");
+        let seen = &report["input"]["otlp"];
+        assert_eq!(
+            (
+                &seen["tool_requests"],
+                &seen["duplicates"],
+                &seen["conflicts"]
+            ),
+            (&json!(0), &json!(0), &json!(0)),
+            "{name}"
+        );
+        // And nothing else of the replay differs from one without the file.
+        let (ok, stdout, stderr) = replay(&["--events", events, "--format", "json"]);
+        assert!(ok, "{stderr}");
+        let mut alone: Value = serde_json::from_str(&stdout).unwrap();
+        let mut mixed = report;
+        mixed["input"].as_object_mut().unwrap().remove("otlp");
+        alone["input"].as_object_mut().unwrap().remove("otlp");
+        assert_eq!(mixed, alone, "{name}");
+    }
+}
+
+/// A span of an export and a line of a record file that share an identifier
+/// and differ: the analysis says so, and the counts of OTLP input do not.
+#[test]
+fn a_conflict_with_a_record_file_is_the_analysis_and_not_the_file_count() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = write(
+        dir.path(),
+        "trace.json",
+        &export(
+            None,
+            vec![tool_span("00f067aa0ba902b7", "read_file", "call_1")],
+        ),
+    );
+    let events = write(
+        dir.path(),
+        "old.jsonl",
+        &format!(
+            "{}\n",
+            recorded(&format!("{TRACE}:00f067aa0ba902b7"), "older")
+        ),
+    );
+    let (ok, report, stderr) = otlp(&[&file], &["--events", events.to_str().unwrap()]);
+    assert!(ok, "{stderr}");
+    let seen = &report["input"]["otlp"];
+    assert_eq!(
+        (
+            &seen["tool_requests"],
+            &seen["duplicates"],
+            &seen["conflicts"]
+        ),
+        (&json!(1), &json!(0), &json!(0))
+    );
+    assert_eq!(report["input"]["records"], 2);
+    assert_eq!(report["complete"], false, "{report}");
+}
+
+/// Parts of an export that are not what a trace export holds there are
+/// counted, and never taken for an export with nothing in it.
+#[test]
+fn a_structure_that_is_not_a_trace_export_is_not_an_empty_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let span = tool_span("00f067aa0ba902b7", "read_file", "call_1");
+    let cases = [
+        (
+            "spans",
+            json!({"resourceSpans":[{"scopeSpans":[{"spans":{"0": span}}]}]}),
+            1,
+        ),
+        (
+            "scopes",
+            json!({"resourceSpans":[{"scopeSpans":"none"}]}),
+            1,
+        ),
+        ("resource", json!({"resourceSpans":[7, "x"]}), 2),
+        ("scope", json!({"resourceSpans":[{"scopeSpans":[null]}]}), 1),
+        (
+            "span",
+            json!({"resourceSpans":[{"scopeSpans":[{"spans":[3, span]}]}]}),
+            1,
+        ),
+    ];
+    for (name, body, malformed) in cases {
+        let file = write(dir.path(), &format!("{name}.json"), &body.to_string());
+        let (ok, report, stderr) = otlp(&[&file], &[]);
+        assert!(ok, "{name}: {stderr}");
+        assert_eq!(report["input"]["otlp"]["malformed"], malformed, "{name}");
+        assert_eq!(report["complete"], false, "{name}");
+        let (ok, text, _) = replay(&[
+            "--otlp-collected-unix-ns",
+            COLLECTED,
+            "--otlp-json",
+            file.to_str().unwrap(),
+        ]);
+        assert!(ok);
+        assert!(
+            text.contains(&format!("{malformed} part(s) MALFORMED")),
+            "{text}"
+        );
+        assert!(text.contains("INCOMPLETE"), "{text}");
+        assert!(!text.contains("synthetic"), "{text}");
+    }
+    // What is left out is nothing, and that is whole.
+    for body in [
+        EMPTY,
+        r#"{"resourceSpans":[{}]}"#,
+        r#"{"resourceSpans":[{"scopeSpans":[{}]}]}"#,
+    ] {
+        let file = write(dir.path(), "nothing.json", body);
+        let (ok, report, stderr) = otlp(&[&file], &[]);
+        assert!(ok, "{stderr}");
+        assert_eq!(report["input"]["otlp"]["malformed"], 0, "{body}");
+        assert_eq!(report["complete"], true, "{body}");
+    }
+}
+
+/// A tool execution that could not be used was not read. The result says
+/// it is not whole, in both forms.
+#[test]
+fn a_rejected_tool_execution_makes_the_result_incomplete() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut no_time = tool_span("00f067aa0ba902b1", "read_file", "call_1");
+    no_time.as_object_mut().unwrap().remove("startTimeUnixNano");
+    let file = write(dir.path(), "trace.json", &export(None, vec![no_time]));
+    let (ok, report, stderr) = otlp(&[&file], &[]);
+    assert!(ok, "{stderr}");
+    assert_eq!(report["input"]["otlp"]["rejected"], 1);
+    assert_eq!(report["complete"], false);
+    let (_, summary, _) = replay(&[
+        "--otlp-collected-unix-ns",
+        COLLECTED,
+        "--otlp-json",
+        file.to_str().unwrap(),
+    ]);
+    assert!(
+        summary.contains("1 REJECTED") && summary.contains("INCOMPLETE"),
+        "{summary}"
+    );
+    // A span of another kind is not a loss.
+    let other = json!({"traceId": TRACE, "spanId": "00f067aa0ba902b3",
+        "startTimeUnixNano": "1", "attributes": [text("gen_ai.operation.name", "chat")]});
+    let file = write(dir.path(), "other.json", &export(None, vec![other]));
+    let (_, report, _) = otlp(&[&file], &[]);
+    assert_eq!(report["complete"], true);
+}
+
+/// A collection time no record can hold is refused as the option it is,
+/// before any input is opened.
+#[test]
+fn a_collection_time_no_record_can_hold_is_refused_before_any_input() {
+    let dir = tempfile::tempdir().unwrap();
+    let missing = dir.path().join("not-there.json");
+    let never = dir.path().join("not-there.jsonl");
+    let (ok, stdout, stderr) = replay(&[
+        "--events",
+        never.to_str().unwrap(),
+        "--otlp-json",
+        missing.to_str().unwrap(),
+        "--otlp-collected-unix-ns",
+        "18446744073709551615",
+    ]);
+    assert!(!ok);
+    assert_eq!(stdout, "");
+    assert!(stderr.contains("--otlp-collected-unix-ns"), "{stderr}");
+    assert!(!stderr.contains("not-there"), "{stderr}");
+}
+
+/// Each file is counted under the path it was given by, apart from the
+/// source name every one of them shares.
+#[test]
+fn each_file_is_counted_under_its_own_path() {
+    let dir = tempfile::tempdir().unwrap();
+    let span = || tool_span("00f067aa0ba902b7", "read_file", "call_1");
+    let mut no_time = tool_span("00f067aa0ba902b1", "read_file", "call_2");
+    no_time.as_object_mut().unwrap().remove("startTimeUnixNano");
+    let first = write(dir.path(), "first.json", &export(None, vec![span()]));
+    let second = write(
+        dir.path(),
+        "second.json",
+        &export(None, vec![span(), no_time]),
+    );
+    let empty = write(dir.path(), "empty.json", EMPTY);
+    let (ok, report, stderr) = otlp(&[&first, &second, &empty], &[]);
+    assert!(ok, "{stderr}");
+    let seen = &report["input"]["otlp"];
+    let rows: Vec<_> = seen["inputs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| {
+            (
+                i["path"].as_str().unwrap().to_string(),
+                i["tool_requests"].as_u64().unwrap(),
+                i["duplicates"].as_u64().unwrap(),
+                i["rejected"].as_u64().unwrap(),
+            )
+        })
+        .collect();
+    let path = |p: &Path| p.to_str().unwrap().to_string();
+    assert_eq!(
+        rows,
+        [
+            (path(&first), 1, 0, 0),
+            (path(&second), 1, 1, 1),
+            (path(&empty), 0, 0, 0)
+        ]
+    );
+    assert_eq!(seen["source"], "app.otlp");
+    assert_eq!(
+        (&seen["files"], &seen["duplicates"]),
+        (&json!(3), &json!(1))
+    );
+    assert_eq!(report["input"]["records"], 1);
+}
+
+/// The order the inputs are read in changes no count and no finding.
+#[test]
+fn the_order_of_the_inputs_changes_nothing() {
+    use pasu_analyze::{report, Input};
+    use pasu_correlation::{analyze, Limits, Trust};
+    let dir = tempfile::tempdir().unwrap();
+    let id = format!("{TRACE}:00f067aa0ba902b7");
+    let events = write(
+        dir.path(),
+        "old.jsonl",
+        &format!(
+            "{}\n{}\nnot a record\n",
+            recorded(&id, "a"),
+            recorded(&id, "a")
+        ),
+    );
+    let journal = dir.path().join("j.db");
+    {
+        let mut j = pasu_journal::Journal::open(&journal, 1_000_000).unwrap();
+        let line = recorded(&format!("{TRACE}:00f067aa0ba902b8"), "j");
+        j.append(&pasu_events::Event::decode(&line).unwrap())
+            .unwrap();
+    }
+    let mut no_time = tool_span("00f067aa0ba902b1", "read_file", "call_2");
+    no_time.as_object_mut().unwrap().remove("startTimeUnixNano");
+    let one = write(
+        dir.path(),
+        "one.json",
+        &export(
+            None,
+            vec![
+                tool_span("00f067aa0ba902b7", "read_file", "call_1"),
+                no_time,
+            ],
+        ),
+    );
+    let two = write(
+        dir.path(),
+        "two.json",
+        &export(
+            None,
+            vec![tool_span("00f067aa0ba902b8", "write_file", "call_3")],
+        ),
+    );
+    let empty = write(dir.path(), "empty.json", EMPTY);
+    let collected: u64 = COLLECTED.parse().unwrap();
+    let read = |order: &[u8]| {
+        let mut input = Input::default();
+        for step in order {
+            match step {
+                b'e' => input.read_events(&events).unwrap(),
+                b'j' => input.read_journal(&journal).unwrap(),
+                b'1' => input.read_otlp(&one, collected).unwrap(),
+                b'2' => input.read_otlp(&two, collected).unwrap(),
+                _ => input.read_otlp(&empty, collected).unwrap(),
+            }
+        }
+        let trust = Trust {
+            launchers: &[],
+            brokers: &[],
+        };
+        let analysis = analyze(&input.records, trust, Limits { records: 10_000 });
+        let mut out = report(&input, &analysis);
+        // The per-file rows follow the order given. Everything else is one.
+        let mut rows = out["input"]["otlp"]["inputs"]
+            .take()
+            .as_array()
+            .unwrap()
+            .clone();
+        rows.sort_by_key(|row| row["path"].as_str().unwrap().to_string());
+        (out, rows)
+    };
+    let first = read(b"ej120");
+    assert_eq!(first.0["input"]["otlp"]["conflicts"], 0);
+    assert_eq!(first.0["input"]["otlp"]["rejected"], 1);
+    assert_eq!(first.0["complete"], false);
+    for order in [&b"021je"[..], b"1e0j2", b"2j1e0"] {
+        assert_eq!(read(order), first, "{}", String::from_utf8_lossy(order));
+    }
+    // And the same input read again is the same result.
+    assert_eq!(read(b"ej120"), first);
 }

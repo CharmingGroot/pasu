@@ -45,6 +45,57 @@ pub struct Otlp {
     /// Tool executions that share a trace and span identifier with a
     /// different one. Both are kept, and the analysis uses neither.
     pub conflicts: u64,
+    /// Parts of the files that are not what a trace export holds there.
+    /// What they held was not read.
+    pub malformed: u64,
+    /// The same counts for each file, in the order read, under the path it
+    /// was given by. Every file's records have the one source name, so the
+    /// path is what tells them apart here. A conflict has no single file.
+    pub inputs: Vec<OtlpInput>,
+    /// The tool executions kept so far, by identifier. Only what OTLP files
+    /// held: a record of the same source name read from a record file or a
+    /// journal is no part of these counts.
+    seen: BTreeMap<String, Vec<Event>>,
+}
+
+/// What one OTLP/JSON file held.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct OtlpInput {
+    pub path: String,
+    pub bytes: u64,
+    pub tool_requests: u64,
+    pub other_spans: u64,
+    pub rejected: u64,
+    pub malformed: u64,
+    /// Tool executions of this file that repeat one read before them, in
+    /// this file or an earlier one.
+    pub duplicates: u64,
+}
+
+impl Otlp {
+    /// Whether every tool execution and every part of the files was read.
+    #[must_use]
+    pub fn whole(&self) -> bool {
+        self.rejected == 0 && self.malformed == 0
+    }
+}
+
+/// The collection time of OTLP/JSON input, as a record holds it.
+///
+/// # Errors
+/// When no record can hold the time: a record's time is an interval of at
+/// least one nanosecond, and this one would end past the last.
+pub fn otlp_collected(unix_ns: u64) -> anyhow::Result<Time> {
+    let time = Time {
+        clock: Clock::Unix,
+        ns: unix_ns,
+        precision_ns: 1,
+    };
+    anyhow::ensure!(
+        unix_ns.checked_add(time.precision_ns).is_some(),
+        "--otlp-collected-unix-ns {unix_ns} is past the last time a record can hold"
+    );
+    Ok(time)
 }
 
 /// What was read, and what was not.
@@ -133,6 +184,8 @@ impl Input {
     /// a trace export. The message names the file and never its content.
     pub fn read_otlp(&mut self, path: &Path, collected_ns: u64) -> anyhow::Result<()> {
         let name = path.display();
+        // Before the file is opened: the time is wrong for every file.
+        let collected = otlp_collected(collected_ns)?;
         let seen = self.otlp.get_or_insert_with(Otlp::default);
         let file =
             std::fs::File::open(path).with_context(|| format!("open OTLP/JSON file {name}"))?;
@@ -157,53 +210,45 @@ impl Input {
         let text = String::from_utf8(bytes)
             .ok()
             .with_context(|| format!("OTLP/JSON file {name} is not UTF-8"))?;
-        let collected = Time {
-            clock: Clock::Unix,
-            ns: collected_ns,
-            precision_ns: 1,
-        };
         let read = pasu_observe::genai::tool_requests(&text, OTLP_SOURCE, collected)
             .ok()
             .with_context(|| {
                 format!("{name} is not one OTLP/JSON trace export object with resourceSpans")
             })?;
-        seen.other_spans += read.other_spans as u64;
-        seen.rejected += read.rejected as u64;
-        seen.tool_requests += read.events.len() as u64;
-        self.records.extend(read.events);
-        self.count_repeats();
-        Ok(())
-    }
-
-    /// Recount, over everything read so far, the OTLP records that repeat an
-    /// identifier. An exact repeat is dropped here. Records that differ are
-    /// all kept, so the analysis reports the conflict and uses none of them.
-    fn count_repeats(&mut self) {
-        let mut groups: BTreeMap<String, Vec<Event>> = BTreeMap::new();
-        let mut kept = Vec::with_capacity(self.records.len());
-        let mut duplicates = 0;
-        for record in std::mem::take(&mut self.records) {
-            if record.source != OTLP_SOURCE {
-                kept.push(record);
+        let mut input = OtlpInput {
+            path: name.to_string(),
+            bytes: size,
+            tool_requests: read.events.len() as u64,
+            other_spans: read.other_spans as u64,
+            rejected: read.rejected as u64,
+            malformed: read.malformed as u64,
+            duplicates: 0,
+        };
+        // An exact repeat of a tool execution an OTLP file already gave is
+        // dropped. Ones that differ are all kept, so the analysis reports
+        // the conflict and uses none of them.
+        for event in read.events {
+            let group = seen.seen.entry(event.id.clone()).or_default();
+            if group.contains(&event) {
+                input.duplicates += 1;
                 continue;
             }
-            let group = groups.entry(record.id.clone()).or_default();
-            if group.contains(&record) {
-                duplicates += 1;
-            } else {
-                group.push(record.clone());
-                kept.push(record);
-            }
+            group.push(event.clone());
+            self.records.push(event);
         }
-        self.records = kept;
-        if let Some(seen) = &mut self.otlp {
-            seen.duplicates += duplicates;
-            seen.conflicts = groups
-                .values()
-                .filter(|group| group.len() > 1)
-                .map(|group| group.len() as u64)
-                .sum();
-        }
+        seen.tool_requests += input.tool_requests;
+        seen.other_spans += input.other_spans;
+        seen.rejected += input.rejected;
+        seen.malformed += input.malformed;
+        seen.duplicates += input.duplicates;
+        seen.conflicts = seen
+            .seen
+            .values()
+            .filter(|group| group.len() > 1)
+            .map(|group| group.len() as u64)
+            .sum();
+        seen.inputs.push(input);
+        Ok(())
     }
 
     /// Add every record of a journal, from the oldest row it still holds.
@@ -242,11 +287,12 @@ impl Input {
 const LINE_LIMIT: usize = pasu_events::MAX_BYTES + 2;
 
 impl Input {
-    /// Whether everything offered was read. False when a line was rejected
-    /// or a journal row was evicted before it was read.
+    /// Whether everything offered was read. False when a line was rejected,
+    /// a journal row was evicted before it was read, or an OTLP/JSON file
+    /// held a tool execution or a part that could not be used.
     #[must_use]
     pub fn whole(&self) -> bool {
-        self.rejected == 0 && self.evicted == 0
+        self.rejected == 0 && self.evicted == 0 && self.otlp.as_ref().is_none_or(Otlp::whole)
     }
 }
 
@@ -557,6 +603,22 @@ pub fn report(input: &Input, analysis: &Analysis) -> Value {
             "rejected": otlp.rejected,
             "duplicates": otlp.duplicates,
             "conflicts": otlp.conflicts,
+            "malformed": otlp.malformed,
+            "inputs": otlp
+                .inputs
+                .iter()
+                .map(|input| {
+                    json!({
+                        "path": input.path,
+                        "bytes": input.bytes,
+                        "tool_requests": input.tool_requests,
+                        "other_spans": input.other_spans,
+                        "rejected": input.rejected,
+                        "malformed": input.malformed,
+                        "duplicates": input.duplicates,
+                    })
+                })
+                .collect::<Vec<_>>(),
         });
     }
     let whole = input.whole();
@@ -608,14 +670,35 @@ pub fn summary(input: &Input, analysis: &Analysis) -> String {
         let _ = writeln!(
             out,
             "OTLP/JSON: {} file(s), {} tool request(s) as source {OTLP_SOURCE}, {} other span(s), \
-             {} rejected, {} duplicate(s) dropped, {} in conflict. These are application claims.",
+             {} REJECTED, {} part(s) MALFORMED, {} duplicate(s) dropped, {} in conflict. \
+             These are application claims.",
             otlp.files,
             otlp.tool_requests,
             otlp.other_spans,
             otlp.rejected,
+            otlp.malformed,
             otlp.duplicates,
             otlp.conflicts
         );
+        for file in &otlp.inputs {
+            let _ = writeln!(
+                out,
+                "  {}: {} tool request(s), {} other span(s), {} rejected, {} malformed, \
+                 {} duplicate(s)",
+                file.path,
+                file.tool_requests,
+                file.other_spans,
+                file.rejected,
+                file.malformed,
+                file.duplicates
+            );
+        }
+        if !otlp.whole() {
+            let _ = writeln!(
+                out,
+                "INCOMPLETE: some OTLP/JSON input was not read. What it held is not in this result."
+            );
+        }
     }
     for (checked, rows) in input.chains.iter().zip(&input.journal_rows) {
         let _ = writeln!(

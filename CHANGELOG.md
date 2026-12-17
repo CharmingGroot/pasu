@@ -171,7 +171,10 @@ All notable changes to pasu are documented here. The format follows
   OTLP/JSON trace export files as application claims of the fixed source
   `app.otlp`, with `--otlp-collected-unix-ns` for the collection time. A file
   over 16 MiB or files over 64 MiB together are refused before parsing.
-  Repeats, conflicts, rejected and unsupported spans are counted apart. Checked
+  Repeats, conflicts, rejected and unsupported spans and malformed parts are
+  counted apart, for all files and for each file by its path, and only over
+  what the files held. A rejected tool execution or a malformed part makes
+  the result incomplete. Checked
   against synthetic exports and against one real agent framework, whose
   instrumentations leave the call identifier off the tool span by default.
   ([#194](https://github.com/CharmingGroot/pasu/issues/194))
