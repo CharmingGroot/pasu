@@ -1471,6 +1471,7 @@ dependencies = [
  "pasu-audit",
  "pasu-egress",
  "pasu-events",
+ "pasu-integrity",
  "pasu-observe",
  "pasu-rules",
  "serde_json",

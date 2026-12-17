@@ -153,7 +153,7 @@ class CompositionTest(unittest.TestCase):
             "pasu-proxy --no-default-features --features journal":
                 (proxy | audit | self.journal, {"storage": True, "network": True}),
             "pasu-cli":
-                (self.linux | {"pasu-cli", "pasu-events", "pasu-observe"},
+                (self.linux | {"pasu-cli", "pasu-events", "pasu-observe", "pasu-integrity"},
                  {"network": True, "kernel": True}),
             "pasu-daemon": (self.linux | {"pasu-daemon"}, {"network": True, "kernel": True}),
             "pasu-pii-kr --no-default-features": ({"pasu-pii-kr"}, {}),

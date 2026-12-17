@@ -16,6 +16,7 @@
 // 예외를 허용하지 않으므로 deny 를 쓰고, 그 한 곳만 명시적으로 열어 둔다.
 #![deny(unsafe_code)]
 
+mod chain;
 mod records;
 
 use pasu_audit::JsonlSink;
@@ -309,8 +310,12 @@ async fn run(args: RunArgs) -> anyhow::Result<i32> {
     #[cfg(feature = "journal")]
     close_journal(journal);
     if let Some(log) = log {
+        // A record file that stopped during the run was reported then. Its
+        // run has no end record, and that is not reported a second time.
+        let reported = log.stopped();
         match log.end(&cgroup) {
             Ok(true) => {}
+            Err(_) if reported => {}
             Ok(false) => eprintln!(
                 "pasu: processes remain in {}, so the run has no end record",
                 cgroup.display()

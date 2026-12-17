@@ -149,6 +149,34 @@ fn pasu_run_recorded(events: &std::path::Path, run_id: Option<&str>, command: &[
     cmd
 }
 
+fn companion(events: &std::path::Path) -> std::path::PathBuf {
+    std::path::PathBuf::from(format!("{}.chain", events.display()))
+}
+
+/// Remove a record file of an earlier test together with its companion.
+fn fresh(events: &std::path::Path) {
+    let _ = std::fs::remove_file(events);
+    let _ = std::fs::remove_file(companion(events));
+}
+
+/// The record file against its companion, as `pasu-analyze verify` reads it.
+fn chain_of(events: &std::path::Path) -> pasu_integrity::Report {
+    let data = std::fs::read(events).expect("read events");
+    let chain = std::fs::read(companion(events)).ok();
+    pasu_integrity::verify(&data, chain.as_deref())
+}
+
+/// Every row of the file is chained, in the order it was written.
+fn assert_chained(events: &std::path::Path) {
+    let rows = std::fs::read_to_string(events)
+        .expect("read events")
+        .lines()
+        .count();
+    let report = chain_of(events);
+    assert_eq!(report.finding, pasu_integrity::Finding::Intact);
+    assert_eq!(report.verified, rows as u64);
+}
+
 fn events_in(path: &std::path::Path) -> Vec<pasu_events::Event> {
     std::fs::read_to_string(path)
         .expect("read events")
@@ -166,7 +194,7 @@ fn concurrent_runs_record_separate_lifetimes() {
         return;
     }
     let events = std::env::temp_dir().join("pasu-run-e2e/events.jsonl");
-    let _ = std::fs::remove_file(&events);
+    fresh(&events);
     let mut first = pasu_run_recorded(&events, Some("run-a"), &["sleep", "1"])
         .spawn()
         .expect("spawn first");
@@ -193,6 +221,119 @@ fn concurrent_runs_record_separate_lifetimes() {
     assert_eq!(a.scope.boot, b.scope.boot);
     // They overlapped: each started before the other ended.
     assert!(a.start_ns < b.end_ns.unwrap() && b.start_ns < a.end_ns.unwrap());
+    // Both wrote to one file and share one chain.
+    assert_chained(&events);
+
+    // A third run later continues the same pair.
+    let generation = chain_of(&events).generation;
+    assert!(
+        pasu_run_recorded(&events, Some("run-c"), &["true"])
+            .status()
+            .expect("third")
+            .success()
+    );
+    assert_chained(&events);
+    assert_eq!(chain_of(&events).generation, generation);
+    let launcher =
+        |events: &[pasu_events::Event]| events.iter().filter(|e| e.source == "pasu.run").count();
+    assert_eq!(launcher(&events_in(&events)), launcher(&written) + 2);
+}
+
+/// A record file that already holds rows and has no companion, as an earlier
+/// version left it, is not appended to: the run stops before the command.
+#[test]
+fn a_record_file_that_cannot_be_chained_fails_closed() {
+    if should_skip() {
+        return;
+    }
+    let dir = std::env::temp_dir().join("pasu-run-e2e");
+    let events = dir.join("unchained.jsonl");
+    fresh(&events);
+    assert!(
+        pasu_run_recorded(&events, Some("run-a"), &["true"])
+            .status()
+            .expect("first")
+            .success()
+    );
+    assert_chained(&events);
+    let marker = dir.join("should-not-exist-chain");
+
+    // 1. The companion is gone.
+    std::fs::remove_file(companion(&events)).expect("remove companion");
+    // 2. A row was added behind the chain.
+    // 3. The last row was cut.
+    type Damage = fn(&std::path::Path);
+    let later: [Damage; 2] = [
+        |events| {
+            use std::io::Write as _;
+            let mut file = std::fs::OpenOptions::new()
+                .append(true)
+                .open(events)
+                .unwrap();
+            file.write_all(b"{}\n").unwrap();
+        },
+        |events| {
+            let data = std::fs::read(events).unwrap();
+            std::fs::write(events, &data[..data.len() - 3]).unwrap();
+        },
+    ];
+    let refuse = |events: &std::path::Path| {
+        let _ = std::fs::remove_file(&marker);
+        let before = (
+            std::fs::read(events).ok(),
+            std::fs::read(companion(events)).ok(),
+        );
+        let out = pasu_run_recorded(events, Some("run-b"), &["touch", marker.to_str().unwrap()])
+            .output()
+            .expect("spawn");
+        assert!(!out.status.success());
+        assert!(!marker.exists(), "the command must not start");
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(stderr.contains("pass a new path to --events"), "{stderr}");
+        let after = (
+            std::fs::read(events).ok(),
+            std::fs::read(companion(events)).ok(),
+        );
+        assert_eq!(after, before, "a refused pair was changed");
+    };
+    refuse(&events);
+    for damage in later {
+        fresh(&events);
+        assert!(
+            pasu_run_recorded(&events, Some("run-a"), &["true"])
+                .status()
+                .expect("rewrite")
+                .success()
+        );
+        damage(&events);
+        refuse(&events);
+    }
+    // Only the header is left: the record file of an empty pair was removed.
+    // With no row to contradict it, it would verify against a new file.
+    let orphan = dir.join("orphan.jsonl");
+    fresh(&orphan);
+    assert!(
+        pasu_run_recorded(&orphan, Some("run-a"), &["true"])
+            .status()
+            .expect("orphan")
+            .success()
+    );
+    let header = pasu_integrity::header(&chain_of(&orphan).generation.expect("generation"));
+    std::fs::remove_file(&orphan).expect("remove the record file");
+    std::fs::write(companion(&orphan), &header).expect("leave the header");
+    refuse(&orphan);
+    assert!(!orphan.exists(), "a record file was made for a refused run");
+
+    // A new path records again.
+    let rotated = dir.join("rotated.jsonl");
+    fresh(&rotated);
+    assert!(
+        pasu_run_recorded(&rotated, Some("run-b"), &["true"])
+            .status()
+            .expect("rotated")
+            .success()
+    );
+    assert_chained(&rotated);
 }
 
 /// A command that leaves a process behind has not finished acting, so its run
@@ -204,7 +345,7 @@ fn a_run_with_a_process_left_behind_has_no_end_record() {
         return;
     }
     let events = std::env::temp_dir().join("pasu-run-e2e/events-open.jsonl");
-    let _ = std::fs::remove_file(&events);
+    fresh(&events);
     let status = pasu_run_recorded(&events, None, &["bash", "-c", "sleep 3 & disown"])
         .status()
         .expect("spawn");
@@ -247,7 +388,7 @@ fn kernel_records_of_concurrent_runs_are_never_mixed() {
         return;
     }
     let events = std::env::temp_dir().join("pasu-run-e2e/events-kernel.jsonl");
-    let _ = std::fs::remove_file(&events);
+    fresh(&events);
     // A closed loopback port: the attempt is observed without any network.
     let script = "sleep 0.3; (exec 3<>/dev/tcp/127.0.0.1/9) 2>/dev/null; /usr/bin/true";
     let mut first = pasu_run_recorded(&events, Some("run-a"), &["bash", "-c", script])
@@ -331,7 +472,8 @@ fn kernel_records_of_concurrent_runs_are_never_mixed() {
         e.scope
             .as_ref()
             .is_none_or(|scope| runs.iter().any(|r| &r.scope == scope))
-    }));
+    })); // Launcher and kernel records of both runs are one chain.
+    assert_chained(&events);
 }
 
 /// The guarded command inherits the run identifier, so the spans an agent
@@ -344,7 +486,7 @@ fn the_command_inherits_the_run_as_a_resource_attribute() {
     let dir = std::env::temp_dir().join("pasu-run-e2e");
     let events = dir.join("events-otel.jsonl");
     let seen = dir.join("otel-env");
-    let _ = std::fs::remove_file(&events);
+    fresh(&events);
     let _ = std::fs::remove_file(&seen);
     let script = format!(
         "printf %s \"$OTEL_RESOURCE_ATTRIBUTES\" > {}",
@@ -362,7 +504,7 @@ fn the_command_inherits_the_run_as_a_resource_attribute() {
 
     // An identifier the attribute format cannot carry: the launcher keeps it
     // in its own records, and the command inherits no claim of another run.
-    let _ = std::fs::remove_file(&events);
+    fresh(&events);
     let status = pasu_run_recorded(&events, Some("new run"), &["bash", "-c", &script])
         .env(
             "OTEL_RESOURCE_ATTRIBUTES",
@@ -469,7 +611,7 @@ fn opens_under_a_watched_path_are_recorded_and_others_are_not() {
     std::fs::create_dir_all(secret.parent().unwrap()).expect("create dir");
     std::fs::write(&secret, "synthetic").expect("write");
     std::fs::write(&other, "synthetic").expect("write");
-    let _ = std::fs::remove_file(&events);
+    fresh(&events);
     let prefix = format!("{}/", secret.parent().unwrap().display());
     // The shell opens the redirect target itself, so the attempt on a missing
     // file reaches the kernel whatever `cat` does.
@@ -550,4 +692,109 @@ fn an_unusable_watch_path_fails_closed() {
         .expect("spawn pasu run");
     assert!(!status.success());
     assert!(!marker.exists(), "the command must not start");
+}
+
+/// The record file is emptied while a run writes to it. The run stops
+/// writing, says so once, and everything else goes on as it would have: the
+/// command runs to its end and its exit status is the run's.
+#[test]
+fn a_record_file_shortened_during_a_run_stops_the_records_and_nothing_else() {
+    if should_skip() {
+        return;
+    }
+    let dir = std::env::temp_dir().join("pasu-run-e2e");
+    let events = dir.join("shortened.jsonl");
+    fresh(&events);
+    let marker = dir.join("ran-to-the-end");
+    let _ = std::fs::remove_file(&marker);
+    let script = format!(
+        ": > {events}; /bin/true; /bin/true; /bin/true; touch {marker}; exit 7",
+        events = events.display(),
+        marker = marker.display()
+    );
+    let out = pasu_run_recorded(&events, Some("run-a"), &["sh", "-c", &script])
+        .output()
+        .expect("spawn");
+    assert_eq!(out.status.code(), Some(7), "the command's exit status");
+    assert!(marker.exists(), "the command did not run to its end");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    let reports = stderr
+        .lines()
+        .filter(|line| line.contains("shorter than"))
+        .count();
+    assert_eq!(reports, 1, "{stderr}");
+    assert_eq!(
+        stderr.matches("no longer written to").count(),
+        0,
+        "{stderr}"
+    );
+    // Nothing was appended after the file was emptied, to either file.
+    assert_eq!(std::fs::read(&events).expect("events"), b"");
+    let report = chain_of(&events);
+    assert!(matches!(
+        report.finding,
+        pasu_integrity::Finding::CompanionAhead { seq: 1 }
+    ));
+}
+
+/// Four runs start at once on a path that does not exist, and one of them is
+/// killed while it runs. The others finish, and what all four wrote is one
+/// pair that a reader can account for.
+#[test]
+fn four_runs_that_start_together_share_one_pair_when_one_is_killed() {
+    if should_skip() {
+        return;
+    }
+    let events = std::env::temp_dir().join("pasu-run-e2e/four.jsonl");
+    fresh(&events);
+    let ids = ["run-a", "run-b", "run-c", "run-d"];
+    let mut runs: Vec<_> = ids
+        .iter()
+        .map(|id| {
+            pasu_run_recorded(&events, Some(id), &["sleep", "1"])
+                .spawn()
+                .expect("spawn")
+        })
+        .collect();
+    std::thread::sleep(std::time::Duration::from_millis(400));
+    let mut killed = runs.pop().expect("four runs");
+    killed.kill().expect("kill one run");
+    let _ = killed.wait();
+    for mut run in runs {
+        assert!(run.wait().expect("wait").success());
+    }
+
+    // Every run that was not killed started and ended in the one file.
+    let written = events_in(&events);
+    for id in &ids[..3] {
+        let of = |kind| {
+            written
+                .iter()
+                .filter(|e| e.kind == kind && e.claimed_run.as_deref() == Some(*id))
+                .count()
+        };
+        assert_eq!(
+            (
+                of(pasu_events::Kind::RunStart),
+                of(pasu_events::Kind::RunEnd)
+            ),
+            (1, 1),
+            "{id}"
+        );
+    }
+    // The killed run either finished a row or left it without its entry.
+    // No row is altered, and nothing chained is missing.
+    let report = chain_of(&events);
+    let rows = std::fs::read_to_string(&events)
+        .expect("read")
+        .lines()
+        .count() as u64;
+    match report.finding {
+        pasu_integrity::Finding::Intact => assert_eq!(report.verified, rows),
+        pasu_integrity::Finding::DataAhead { partial, .. } => {
+            assert!(!partial, "a row was torn");
+            assert_eq!(report.verified + 1, rows);
+        }
+        other => panic!("the pair does not verify: {other:?}"),
+    }
 }

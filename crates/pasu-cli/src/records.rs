@@ -8,14 +8,13 @@
 //! The records are trustworthy only because this process wrote them. Keep the
 //! file where the guarded command cannot write: it runs as the same user.
 
-use std::fs::File;
-use std::io::Write as _;
 use std::net::{Ipv4Addr, Ipv6Addr};
-use std::os::unix::fs::{MetadataExt as _, OpenOptionsExt as _};
+use std::os::unix::fs::MetadataExt as _;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use crate::chain::ChainedFile;
 use anyhow::Context as _;
 use pasu_egress::guard::{OBS_CONNECT, OBS_EXEC, OBS_OPEN, ObsEvent, Observations};
 use pasu_events::{Clock, Event, Process, Target, Time};
@@ -31,7 +30,7 @@ const UNIX_PRECISION_NS: u64 = 1_000;
 
 /// An open record file for one run.
 pub struct RunLog {
-    file: File,
+    file: ChainedFile,
     observer: Observer,
     kernel: Observer,
     lifetimes: Lifetimes,
@@ -56,6 +55,12 @@ impl SharedLog {
         self.0.lock().ok().map(|log| log.run().to_string())
     }
 
+    /// Whether the record file stopped being written to, which was reported
+    /// when it happened.
+    pub fn stopped(&self) -> bool {
+        self.0.lock().is_ok_and(|log| log.file.stopped())
+    }
+
     /// See [`RunLog::end`].
     pub fn end(&self, cgroup_dir: &Path) -> anyhow::Result<bool> {
         let mut log = self
@@ -71,7 +76,9 @@ impl Observations for SharedLog {
         let Ok(mut log) = self.0.lock() else {
             return;
         };
-        if let Err(e) = log.observed(event) {
+        // A pair that stopped is reported when it stops, not once per record.
+        let stopped = log.file.stopped();
+        if let (Err(e), false) = (log.observed(event), stopped) {
             eprintln!("pasu: a kernel record was not written: {e:#}");
         }
     }
@@ -80,7 +87,8 @@ impl Observations for SharedLog {
         let Ok(mut log) = self.0.lock() else {
             return;
         };
-        if let Err(e) = log.lost(count) {
+        let stopped = log.file.stopped();
+        if let (Err(e), false) = (log.lost(count), stopped) {
             eprintln!("pasu: {count} lost kernel record(s) were not reported: {e:#}");
         }
     }
@@ -150,12 +158,9 @@ impl RunLog {
         let cgroup = std::fs::metadata(cgroup_dir)
             .with_context(|| format!("stat cgroup {}", cgroup_dir.display()))?
             .ino();
-        let file = std::fs::OpenOptions::new()
-            .append(true)
-            .create(true)
-            .mode(0o600)
-            .open(path)
-            .with_context(|| format!("open events file {}", path.display()))?;
+        // Refused here, before the command exists, when the file and its
+        // companion do not verify: see `chain`.
+        let file = ChainedFile::open(path)?;
         let generation = boot_ns()?;
         let mut lifetimes = Lifetimes::default();
         lifetimes
@@ -232,10 +237,7 @@ impl RunLog {
             .map_err(|e| anyhow::anyhow!("run record: {e}"))?;
         let mut line = serde_json::to_string(event).context("encode run record")?;
         line.push('\n');
-        self.file
-            .write_all(line.as_bytes())
-            .context("write run record")?;
-        self.file.sync_data().context("flush run record")
+        self.file.append(line.as_bytes())
     }
 }
 

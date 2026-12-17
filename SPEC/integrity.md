@@ -6,9 +6,8 @@ companion file. The format lives in the internal package
 [pasu-integrity](../crates/pasu-integrity/AGENTS.md). The journal's chain is
 [another one](journal.md) and the two never verify each other.
 
-`pasu-analyze verify --events` checks a pair. **The writer is not connected
-yet:** `pasu run --events` writes no companion file until it is, so a file it
-writes today is reported as `unchained`.
+`pasu run --events` writes a pair and `pasu-analyze verify --events` checks
+one.
 
 ## Pair
 
@@ -75,6 +74,60 @@ Every finding but `unchained` and a header that does not parse also gives the
 last row whose link matches, the offset through which rows are verified and
 the link there. `data_ahead` and `companion_ahead` are different states and
 are never merged into one.
+
+## Writing a pair
+
+`pasu run --events FILE` appends its records to `FILE` and one entry per
+record to `FILE.chain`. Several runs may write to one file, at once or one
+after another.
+
+- What a run does at its start depends on the two files alone:
+
+  | Record file | Companion | The run |
+  | --- | --- | --- |
+  | Missing | Missing | Creates both: a new generation, a companion with only its header |
+  | Empty | Missing | The same |
+  | Empty | Header only | Continues the pair. Nobody wrote to it yet |
+  | Rows | Verifies | Continues the pair |
+  | Rows | Missing | Refused |
+  | Missing | Present, also when it is only a header | Refused. Nothing is created |
+  | Any | Does not verify | Refused |
+
+  Both files are created for their owner alone. Runs that start together on
+  a new path share the pair one of them makes. A run that found no record
+  file and then finds a companion looks for the record file once more,
+  without creating it: another run may have made the pair in between, and
+  that pair is then verified and joined. A record file that cannot be opened
+  for another reason than being absent is an error of its own.
+- **A record file with rows and no companion is not appended to.** The run is
+  refused before its command starts, and neither file is created or changed.
+  The same holds for a companion without its record file and for any pair
+  that does not verify: a row with no entry, a row that was not finished, a
+  changed row, a cut or malformed companion. Nothing is repaired, and a
+  refused run removes no file, whoever made it. A companion with no record
+  file is refused before a record file is made: its header alone would
+  verify against a new, empty one.
+- To go on recording, keep the old files as they are and give `--events` a
+  new path. `pasu-analyze verify --events` says how far the old rows verify.
+  A file written before companions existed stays readable and is reported
+  as `unchained`. Start a new path only once every run writing to the old
+  one has ended.
+- A lock on the record file is held for creating the pair and for one row at
+  a time, never for a whole run. Under it a writer first reads what other
+  runs appended since its own last row and checks that it continues the
+  chain, then appends. It does not read the whole file again. A file that
+  is shorter than the writer's own last row lost bytes the writer had
+  confirmed: the run stops before it appends, whether the record file, the
+  companion or both were shortened, and also when what is left verifies on
+  its own.
+- The row is written and synced before its entry. A writer that stops
+  between the two leaves a row without an entry: `data_ahead`, with the last
+  chained row and the surplus told apart. An entry never precedes its row.
+- When the first record cannot be written the command is not started. When
+  the pair stops matching or a write fails during a run, that run writes no
+  more to either file and says so once on standard error. Such a run has no
+  end record. The guard's verdicts and the command's exit status are
+  unaffected, and the command runs to its end.
 
 ## Checking a pair
 
