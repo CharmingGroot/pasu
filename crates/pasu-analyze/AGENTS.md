@@ -2,7 +2,7 @@
 
 Read [the workspace rules](../../AGENTS.md) and
 [the evidence levels](../../SPEC/observation.md#evidence-levels). This program
-wires `pasu-journal`, `pasu-observe` and `pasu-correlation`. No guard package depends on it,
+wires `pasu-journal`, `pasu-observe`, `pasu-integrity` and `pasu-correlation`. No guard package depends on it,
 and it depends on no guard package.
 
 Inputs are read-only. Never open a journal for writing, never move a consumer

@@ -137,8 +137,10 @@ All notable changes to pasu are documented here. The format follows
 - **`pasu-integrity`, unpublished.** The hash chain format for run record
   files: a link per row over its exact bytes, a fixed-width companion file
   and the comparison of the two, with vectors computed apart from the code.
-  No program writes or reads a companion file yet.
-  ([#158](https://github.com/CharmingGroot/pasu/issues/158))
+  `pasu-analyze verify --events` checks a pair, with `--expect-head`,
+  `--anchor` and `--export-anchor` as for a journal; an anchor of one kind of
+  chain is never accepted for the other. No program writes a companion file
+  yet. ([#158](https://github.com/CharmingGroot/pasu/issues/158))
 - **Journal anchors.** `pasu-analyze verify --export-anchor` writes one point
   of the hash chain in a versioned text form, and `--anchor` compares a
   journal with an earlier one: it tells a rewrite, a removed or restored tail,

@@ -462,6 +462,7 @@ dependencies = [
  "clap",
  "pasu-correlation",
  "pasu-events",
+ "pasu-integrity",
  "pasu-journal",
  "pasu-observe",
  "serde_json",
@@ -499,6 +500,13 @@ version = "0.3.0"
 dependencies = [
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "pasu-integrity"
+version = "0.3.0"
+dependencies = [
+ "sha2",
 ]
 
 [[package]]

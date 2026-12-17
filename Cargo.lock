@@ -1434,6 +1434,7 @@ dependencies = [
  "clap",
  "pasu-correlation",
  "pasu-events",
+ "pasu-integrity",
  "pasu-journal",
  "pasu-observe",
  "serde_json",
