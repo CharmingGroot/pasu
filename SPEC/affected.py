@@ -119,22 +119,52 @@ UNSET = object()
 
 def workflow_jobs(text):
     """The jobs a workflow file defines, with one name per matrix group in
-    the form the job table uses, or None when the text is not understood."""
-    parts = text.split("\njobs:\n", 1)
-    if len(parts) != 2:
+    the form the job table uses, or None when the text is not understood.
+
+    This is not a YAML parser. It accepts the one plain form the workflow is
+    written in and refuses everything else: a job it did not recognize would
+    be a job left out of the comparison with the table, silently.
+    """
+    lines = text.split("\n")
+    if lines.count("jobs:") != 1:
         return None
-    found = set()
-    for block in re.split(r"\n(?=  [A-Za-z][\w-]*:\n)", "\n" + parts[1]):
-        head = re.match(r"\n?  ([A-Za-z][\w-]*):\n", block)
-        if not head:
+    blocks, name = {}, None
+    for line in lines[lines.index("jobs:") + 1:]:
+        if line.strip() == "" or line.lstrip().startswith("#"):
             continue
-        groups = re.search(r"\n      matrix:\n        group: \[([^\]\n]+)\]", block)
-        if "matrix:" in block and not groups:
+        indent = len(line) - len(line.lstrip(" "))
+        if indent == 0:
+            # A later top-level key ends the jobs. Anything else is unknown.
+            if not re.fullmatch(r"[A-Za-z_][\w-]*:.*", line):
+                return None
+            break
+        if indent == 2:
+            # A job starts here. Quoted names, trailing comments, flow
+            # mappings and anchors are valid YAML and are not read.
+            head = re.fullmatch(r"  ([A-Za-z_][\w-]*):", line)
+            if not head or head.group(1) in blocks:
+                return None
+            name = head.group(1)
+            blocks[name] = []
+        elif indent < 4 or name is None or line[indent] == "\t":
+            # A job's content is indented by four. One or three spaces is
+            # neither a job nor content this reader can place.
+            return None
+        else:
+            blocks[name].append(line)
+    found = set()
+    for name, body in blocks.items():
+        block = "\n".join(body)
+        groups = re.search(r"^      matrix:\n        group: \[([^\]\n#]+)\]$", block, re.M)
+        if re.search(r"^\s*matrix:", block, re.M) and not groups:
             return None
         if groups:
-            found.update(f"{head.group(1)}:{g.strip()}" for g in groups.group(1).split(","))
+            names = [g.strip() for g in groups.group(1).split(",")]
+            if not all(re.fullmatch(r"[A-Za-z_][\w-]*", g) for g in names):
+                return None
+            found.update(f"{name}:{g}" for g in names)
         else:
-            found.add(head.group(1))
+            found.add(name)
     return found or None
 
 

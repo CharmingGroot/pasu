@@ -303,6 +303,60 @@ class WorkflowJobs(unittest.TestCase):
         matrix = "jobs:\n  a:\n    strategy:\n      matrix:\n        os: [x, y]\n"
         self.assertIsNone(affected.workflow_jobs("name: ci\n" + matrix))
 
+    def test_a_job_written_in_another_form_is_never_silently_left_out(self):
+        """A job the reader does not recognize would drop out of the
+        comparison with the table. Each form either names the job, which no
+        table lists, or makes the workflow unreadable. Both run everything."""
+        text = affected.WORKFLOW.read_text(encoding="utf-8")
+        body = "\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo ok\n"
+        headers = [
+            "  sentinel:",
+            "  sentinel: # optional",
+            '  "sentinel":',
+            "  'sentinel':",
+            "  sentinel : ",
+            "  sentinel: {runs-on: ubuntu-latest}",
+            "  sentinel: &anchor",
+            "  ? sentinel",
+            "  sentinel.v2:",
+            "   sentinel:",
+            " sentinel:",
+        ]
+        for header in headers:
+            with self.subTest(header=header):
+                jobs = affected.workflow_jobs(text + "\n" + header + body)
+                self.assertTrue(jobs is None or "sentinel" in jobs, jobs)
+                found = run(["crates/pasu-proxy/src/main.rs"], workflow=jobs)
+                self.assertTrue(found.full, header)
+        # The same job twice, and a second jobs section.
+        self.assertIsNone(affected.workflow_jobs(text + "\n  check:" + body))
+        self.assertIsNone(affected.workflow_jobs(text + "\njobs:\n  other:" + body))
+        self.assertIsNone(affected.workflow_jobs(text.replace("\njobs:\n", "\njobs: # all\n")))
+
+    def test_a_matrix_in_another_form_is_not_understood(self):
+        text = affected.WORKFLOW.read_text(encoding="utf-8")
+        line = "        group: [plain, pii-kr, audit, proxy]"
+        self.assertIn(line, text)
+        for other in (
+            "        group: [plain, pii-kr, audit, proxy] # four",
+            '        group: ["plain", "pii-kr", "audit", "proxy"]',
+            "        group:\n          - plain\n          - proxy",
+            "        os: [plain, pii-kr]",
+            "        include:\n          - group: plain",
+        ):
+            with self.subTest(other=other):
+                self.assertIsNone(affected.workflow_jobs(text.replace(line, other)))
+
+    def test_comments_and_blank_lines_between_jobs_change_nothing(self):
+        text = affected.WORKFLOW.read_text(encoding="utf-8")
+        jobs = affected.workflow_jobs(text)
+        padded = text.replace("\n  ebpf:\n", "\n\n  # the kernel stack\n\n  ebpf:\n")
+        self.assertNotEqual(padded, text)
+        self.assertEqual(affected.workflow_jobs(padded), jobs)
+        self.assertEqual(affected.workflow_jobs(text + "\nenv:\n  A: b\n"), jobs)
+        # With the workflow as it is, a source change still narrows.
+        self.assertFalse(run(["crates/pasu-correlation/src/lib.rs"], workflow=jobs).full)
+
     def test_the_real_change_paths_of_a_document_only_pull_request_narrow(self):
         jobs = affected.workflow_jobs(affected.WORKFLOW.read_text(encoding="utf-8"))
         found = run(["docs/operations.md"], workflow=jobs)
