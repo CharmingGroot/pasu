@@ -279,17 +279,33 @@ impl ChainedFile {
     /// [`ChainedFile::append`] with a point after the pair was checked and
     /// before the row is written, for tests that change a file there.
     fn append_between(&mut self, row: &[u8], checked: &mut dyn FnMut()) -> anyhow::Result<()> {
+        self.append_at(row, checked, &mut || {})
+    }
+
+    /// The same with a second point, after the row was written and checked
+    /// and before its entry is written.
+    fn append_at(
+        &mut self,
+        row: &[u8],
+        checked: &mut dyn FnMut(),
+        written: &mut dyn FnMut(),
+    ) -> anyhow::Result<()> {
         if let Some(why) = &self.stopped {
             anyhow::bail!("the run record file is no longer written to: {why}");
         }
-        let result = self.append_locked(row, checked);
+        let result = self.append_locked(row, checked, written);
         if let Err(error) = &result {
             self.stopped = Some(format!("{error:#}"));
         }
         result
     }
 
-    fn append_locked(&mut self, row: &[u8], checked: &mut dyn FnMut()) -> anyhow::Result<()> {
+    fn append_locked(
+        &mut self,
+        row: &[u8],
+        checked: &mut dyn FnMut(),
+        written: &mut dyn FnMut(),
+    ) -> anyhow::Result<()> {
         let _lock = Locked::acquire(&self.data)?;
         // What other runs appended since this writer's last row.
         // Checked before anything is appended: a file that lost bytes this
@@ -325,6 +341,7 @@ impl ChainedFile {
         ends_at(&self.data, at.end + row.len() as u64, "the events file")?;
         ends_at(&self.companion, entries_end, "the companion file")?;
         let entry = entry.encode();
+        written();
         (&self.companion)
             .write_all(&entry)
             .and_then(|()| self.companion.sync_data())
@@ -334,6 +351,10 @@ impl ChainedFile {
             entries_end + entry.len() as u64,
             "the companion file",
         )?;
+        // The record file once more, after the entry is durable and before
+        // this position is taken: it may have changed while the entry was
+        // written, and this may be the last row this run writes.
+        ends_at(&self.data, at.end + row.len() as u64, "the events file")?;
         self.at = next;
         Ok(())
     }
@@ -860,8 +881,8 @@ mod tests {
     /// The file is shortened by something that takes no lock, after this
     /// writer checked it and before it writes. No lock keeps that out, so a
     /// row can still land in the shortened file. The writer finds it out at
-    /// that same append, writes no entry for the row, and stops. What is
-    /// left never verifies as intact.
+    /// that same append, writes no entry for the row, and stops. Here what
+    /// is left does not verify.
     #[test]
     fn a_file_shortened_between_the_check_and_the_write_stops_the_writer_at_that_append() {
         type Damage = fn(&Path);
@@ -932,6 +953,41 @@ mod tests {
                 "{name}"
             );
         }
+    }
+
+    /// The record file is emptied after its row was written and checked,
+    /// right before the entry is written. The entry is then on its way like
+    /// the row was in the case above, and may be written. The writer finds
+    /// the record file changed at this same append, does not take the new
+    /// position, and stops: this may be the last row it ever writes.
+    #[test]
+    fn a_record_file_shortened_before_the_entry_is_written_stops_the_writer_at_that_append() {
+        let dir = Dir::new("before-entry");
+        let events = dir.events();
+        let mut file = ChainedFile::open(&events).unwrap();
+        file.append(&row("1")).unwrap();
+        let error = file
+            .append_at(&row("2"), &mut || {}, &mut || {
+                OpenOptions::new()
+                    .write(true)
+                    .open(&events)
+                    .unwrap()
+                    .set_len(0)
+                    .unwrap();
+            })
+            .expect_err("the append passed");
+        let error = format!("{error:#}");
+        assert!(
+            error.contains("changed while this run was writing"),
+            "{error}"
+        );
+        assert!(file.stopped());
+        assert_ne!(checked(&events).finding, Finding::Intact);
+        let data = std::fs::read(&events).unwrap();
+        let meta = std::fs::read(companion_path(&events)).unwrap();
+        assert!(file.append(&row("3")).is_err());
+        assert_eq!(std::fs::read(&events).unwrap(), data);
+        assert_eq!(std::fs::read(companion_path(&events)).unwrap(), meta);
     }
 
     /// The point between the check and the write changes nothing when

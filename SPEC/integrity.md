@@ -128,13 +128,24 @@ after another.
   | --- | --- |
   | Before the writer checked it | Appends nothing to either file and stops |
   | Between the check and the write of a row | Has written that one row. It looks at where the file ends after the write, writes no entry for the row, and stops |
-  | Between the row and its entry | Writes no entry, or finds the companion changed after writing it, and stops |
+  | Between the row and its entry | Writes no entry when the companion changed. When the record file changed, the entry that was on its way may be written: the writer looks at the record file again after the entry and stops |
+  | After the last look of an append | Not seen by that append. The next append of this run finds it, if there is one. Otherwise only `verify` does |
 
-  In each case the run says so once, writes nothing more, and the command
-  runs on with its own exit status. What is left never verifies as intact.
-  A row that follows an uncoordinated change is not removed: nothing is
-  repaired. A change that keeps every length and alters bytes the writer had
-  confirmed is found by `verify`, and not by the writer.
+  In the first three cases the run says so once, writes nothing more, and
+  the command runs on with its own exit status. One row or one entry that
+  was on its way may be left, and is not removed: nothing is repaired.
+
+  What this does not give:
+
+  - The two files are not changed as one. A change between two looks is
+    found at the next look, not before.
+  - A change after a run's last append is not found by that run.
+  - A change that keeps every length and alters bytes the writer had
+    confirmed is found by `verify`, and not by the writer.
+  - `verify` without an anchor from outside compares the two files with
+    each other. Both files cut back together to an earlier state that
+    matched still match. Only an anchor exported earlier shows that rows
+    are missing.
 - The row is written and synced before its entry. A writer that stops
   between the two leaves a row without an entry: `data_ahead`, with the last
   chained row and the surplus told apart. An entry never precedes its row.
