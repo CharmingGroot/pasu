@@ -13,7 +13,7 @@ use std::path::Path;
 use anyhow::Context as _;
 use pasu_correlation::{
     Analysis, Approval, Cause, CauseLevel, Disagreement, Edge, Incident, Key, Level, Membership,
-    Note, Outcome, Reason,
+    Note, Outcome, Reason, Unlinked, Unreferenced,
 };
 use pasu_events::{Clock, Event, Time};
 use pasu_journal::{Anchoring, Chain, Finding, Reader, Record};
@@ -593,6 +593,26 @@ fn approval(a: &Approval, whole: bool) -> Value {
     })
 }
 
+/// A tool request that names no call: what it is and when, and never what
+/// the application sent with it.
+fn unlinked(request: &Unlinked) -> Value {
+    let mut out = json!({
+        "record": request.record.to_string(),
+        "source": request.record.source,
+        "evidence": request.evidence,
+        "tool": request.tool,
+        "occurred": request.occurred,
+        "quality": request.quality,
+        "reason": match request.why {
+            Unreferenced::MissingCallId => "missing_call_id",
+        },
+    });
+    if let Some(run) = &request.claimed_run {
+        out["claimed_run"] = run.as_str().into();
+    }
+    out
+}
+
 /// The analysis as one JSON document. The same records give the same bytes.
 #[must_use]
 pub fn report(input: &Input, analysis: &Analysis) -> Value {
@@ -637,7 +657,7 @@ pub fn report(input: &Input, analysis: &Analysis) -> Value {
         });
     }
     let whole = input.whole();
-    json!({
+    let mut out = json!({
         "rules": analysis.rules,
         "complete": analysis.complete() && input.whole(),
         "input": read,
@@ -663,7 +683,26 @@ pub fn report(input: &Input, analysis: &Analysis) -> Value {
             .iter()
             .map(|a| approval(a, whole))
             .collect::<Vec<_>>(),
-    })
+    });
+    // Each present only when it has an entry, so a result without one is
+    // the bytes it was. A reader takes a missing list for an empty one.
+    if !analysis.unlinked.is_empty() {
+        out["unlinked_tool_requests"] = analysis.unlinked.iter().map(unlinked).collect();
+    }
+    if !analysis.gaps.is_empty() {
+        out["gaps"] = analysis
+            .gaps
+            .iter()
+            .map(|gap| {
+                json!({
+                    "record": gap.record.to_string(),
+                    "evidence": gap.evidence,
+                    "occurred": gap.occurred,
+                })
+            })
+            .collect();
+    }
+    out
 }
 
 /// One line per run and per relation, for reading in a terminal.
@@ -765,6 +804,13 @@ pub fn summary(input: &Input, analysis: &Analysis) -> String {
             a.source,
             a.request,
             outcome(a.outcome)
+        );
+    }
+    for request in &analysis.unlinked {
+        let _ = writeln!(
+            out,
+            "tool request {} names no call: linked to no decision and no action",
+            request.record
         );
     }
     if !analysis.unattributed.is_empty() {

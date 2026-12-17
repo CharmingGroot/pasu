@@ -167,6 +167,12 @@ All notable changes to pasu are documented here. The format follows
   and is read again on every answer, so removing an entry takes effect
   without a restart. Decision records carry the approver's identifier.
   ([#159](https://github.com/CharmingGroot/pasu/issues/159))
+- **A replay lists tool requests that name no call.** `unlinked_tool_requests`
+  holds each one once, with its time and the reason `missing_call_id`, linked
+  to no decision. `gaps` holds each collection gap with the interval its
+  record gives. Both are left out when empty. `pasu_correlation::Analysis`
+  gains `unlinked` and `gaps`.
+  ([#149](https://github.com/CharmingGroot/pasu/issues/149))
 - **`pasu-analyze replay --otlp-json`.** Reads tool executions from local
   OTLP/JSON trace export files as application claims of the fixed source
   `app.otlp`, with `--otlp-collected-unix-ns` for the collection time. A file

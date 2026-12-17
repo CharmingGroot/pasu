@@ -36,7 +36,9 @@
         }
       },
       "markers": [],
-      "approvals": []
+      "approvals": [],
+      "unlinked": [],
+      "gaps": []
     },
     {
       "name": "dedicated-workers",
@@ -63,7 +65,9 @@
         }
       },
       "markers": [],
-      "approvals": []
+      "approvals": [],
+      "unlinked": [],
+      "gaps": []
     },
     {
       "name": "shared-worker",
@@ -84,7 +88,9 @@
         }
       },
       "markers": [],
-      "approvals": []
+      "approvals": [],
+      "unlinked": [],
+      "gaps": []
     },
     {
       "name": "approval-without-a-run",
@@ -97,7 +103,9 @@
           "outcome": "allowed",
           "approver": "approver-1"
         }
-      ]
+      ],
+      "unlinked": [],
+      "gaps": []
     },
     {
       "name": "span-without-a-call-id",
@@ -110,9 +118,20 @@
       },
       "markers": [],
       "approvals": [],
-      "not_in_the_report": [
-        "app.otlp/5b8efff798038103d269b633813fc60c:00f067aa0ba902b7"
-      ]
+      "unlinked": [
+        {
+          "record": "app.otlp/5b8efff798038103d269b633813fc60c:00f067aa0ba902b7",
+          "tool": "read_file",
+          "occurred": {
+            "clock": "unix",
+            "ns": 1800000000000000005,
+            "precision_ns": 1
+          },
+          "claimed_run": "run-1",
+          "reason": "missing_call_id"
+        }
+      ],
+      "gaps": []
     },
     {
       "name": "run-without-an-end-record",
@@ -134,7 +153,9 @@
       "markers": [
         "open_run"
       ],
-      "approvals": []
+      "approvals": [],
+      "unlinked": [],
+      "gaps": []
     },
     {
       "name": "collection-gap",
@@ -156,7 +177,19 @@
       "markers": [
         "gap"
       ],
-      "approvals": []
+      "approvals": [],
+      "unlinked": [],
+      "gaps": [
+        {
+          "record": "pasu.ebpf/boot-1:gap:3000:9",
+          "evidence": "lost:4",
+          "occurred": {
+            "clock": "boot",
+            "ns": 3000,
+            "precision_ns": 1000
+          }
+        }
+      ]
     }
   ]
 }
