@@ -10,6 +10,7 @@ from dataclasses import dataclass, field
 import fnmatch
 import json
 from pathlib import Path
+import re
 import subprocess
 import sys
 
@@ -17,6 +18,10 @@ SPEC = Path(__file__).resolve().parent
 ROOT = SPEC.parent
 EDGES = ("normal", "optional", "build", "dev")
 PULL_REQUEST = "pull_request"
+"""The job that prints the selection. It is in the workflow and not in the
+table, which plans the others."""
+REPORT_JOB = "affected"
+WORKFLOW = ROOT / ".github" / "workflows" / "ci.yml"
 
 
 @dataclass
@@ -112,7 +117,94 @@ def table_problems(table, graph):
 UNSET = object()
 
 
-def select(paths, base, head, table, event=PULL_REQUEST, graph_errors=(), tip=UNSET):
+MATRIX = "      matrix:"
+GROUP = re.compile(r"        group: \[([^\]\n#]+)\]")
+
+
+def matrix_groups(body):
+    """The groups of a job's matrix: an empty list when the job has none,
+    None when it has one this reader does not understand.
+
+    `body` holds the job's lines without blank lines and comments. The one
+    form accepted is a matrix under `strategy` whose whole content is a
+    single `group: [a, b]` line. Anything else in it, such as another axis,
+    `include`, `exclude` or a second `group`, changes which jobs run in ways
+    that are not worked out here.
+    """
+    mentions = [i for i, line in enumerate(body) if re.match(r"\s*matrix\b", line)]
+    if not mentions:
+        return []
+    if len(mentions) != 1 or body[mentions[0]] != MATRIX:
+        return None
+    start = mentions[0] + 1
+    inside = []
+    for line in body[start:]:
+        if len(line) - len(line.lstrip(" ")) <= len(MATRIX) - len(MATRIX.lstrip(" ")):
+            break
+        inside.append(line)
+    if len(inside) != 1:
+        return None
+    match = GROUP.fullmatch(inside[0])
+    if not match:
+        return None
+    names = [group.strip() for group in match.group(1).split(",")]
+    if len(set(names)) != len(names):
+        return None
+    if not all(re.fullmatch(r"[A-Za-z_][\w-]*", group) for group in names):
+        return None
+    return names
+
+
+def workflow_jobs(text):
+    """The jobs a workflow file defines, with one name per matrix group in
+    the form the job table uses, or None when the text is not understood.
+
+    This is not a YAML parser. It accepts the one plain form the workflow is
+    written in and refuses everything else: a job it did not recognize would
+    be a job left out of the comparison with the table, silently.
+    """
+    lines = text.split("\n")
+    if lines.count("jobs:") != 1:
+        return None
+    blocks, name = {}, None
+    for line in lines[lines.index("jobs:") + 1:]:
+        if line.strip() == "" or line.lstrip().startswith("#"):
+            continue
+        indent = len(line) - len(line.lstrip(" "))
+        if indent == 0:
+            # A later top-level key ends the jobs. Anything else is unknown.
+            if not re.fullmatch(r"[A-Za-z_][\w-]*:.*", line):
+                return None
+            break
+        if indent == 2:
+            # A job starts here. Quoted names, trailing comments, flow
+            # mappings and anchors are valid YAML and are not read.
+            head = re.fullmatch(r"  ([A-Za-z_][\w-]*):", line)
+            if not head or head.group(1) in blocks:
+                return None
+            name = head.group(1)
+            blocks[name] = []
+        elif indent < 4 or name is None or line[indent] == "\t":
+            # A job's content is indented by four. One or three spaces is
+            # neither a job nor content this reader can place.
+            return None
+        else:
+            blocks[name].append(line)
+    found = set()
+    for name, body in blocks.items():
+        groups = matrix_groups(body)
+        if groups is None:
+            return None
+        if groups:
+            found.update(f"{name}:{group}" for group in groups)
+        else:
+            found.add(name)
+    return found or None
+
+
+def select(
+    paths, base, head, table, event=PULL_REQUEST, graph_errors=(), tip=UNSET, workflow=UNSET
+):
     """Decide the jobs for one change.
 
     `paths` holds every path the change touches, with both the old and the
@@ -122,6 +214,10 @@ def select(paths, base, head, table, event=PULL_REQUEST, graph_errors=(), tip=UN
     `tip` is the graph at the tip of the target branch, which the change is
     combined with when it is tested and merged. Left out, it is taken to be
     `base`.
+    `workflow` is the set of jobs the workflow file defines, as
+    `workflow_jobs` returns it. A table that does not list exactly those
+    jobs cannot say which of them to leave out. Left out, the table is taken
+    to match.
     """
     if tip is UNSET:
         tip = base
@@ -139,6 +235,14 @@ def select(paths, base, head, table, event=PULL_REQUEST, graph_errors=(), tip=UN
     reasons.extend(f"graph differs from the manifests: {error}" for error in graph_errors)
     if head is not None:
         reasons.extend(f"job table: {problem}" for problem in table_problems(table, head))
+    if workflow is not UNSET:
+        # The reporting job itself is not one the table plans.
+        listed = set(jobs) | {REPORT_JOB}
+        if workflow is None:
+            reasons.append("job table: the workflow could not be read")
+        elif workflow != listed:
+            differ = ", ".join(sorted(workflow ^ listed))
+            reasons.append(f"job table: it and the workflow differ in {differ}")
 
     changed, inputs = set(), {}
     for path in sorted(set(paths or ())):
@@ -191,9 +295,14 @@ def select(paths, base, head, table, event=PULL_REQUEST, graph_errors=(), tip=UN
 def parse_name_status(raw):
     """Paths from `git diff -z --name-status -M`, or None when the output is
     not in that form. A move or a copy yields both of its paths."""
+    if raw == "":
+        return []
+    # Every field ends with a NUL. Output that does not was cut short, and
+    # what the missing part named is not known.
+    if not raw.endswith("\0"):
+        return None
     fields = raw.split("\0")
-    if fields and fields[-1] == "":
-        fields.pop()
+    fields.pop()
     paths, index = [], 0
     while index < len(fields):
         status = fields[index]
@@ -283,8 +392,19 @@ def main(argv):
             errors = check_dependencies.check(check_dependencies.metadata())
         except (OSError, subprocess.CalledProcessError, json.JSONDecodeError) as error:
             errors = [f"cargo metadata failed: {error}"]
+    try:
+        workflow = workflow_jobs(WORKFLOW.read_text(encoding="utf-8"))
+    except OSError:
+        workflow = None
     selection = select(
-        paths, base, head, table, event=args.event, graph_errors=errors, tip=tip
+        paths,
+        base,
+        head,
+        table,
+        event=args.event,
+        graph_errors=errors,
+        tip=tip,
+        workflow=workflow,
     )
     if args.json:
         print(json.dumps(selection.__dict__, indent=2, sort_keys=True))

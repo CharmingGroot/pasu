@@ -9,7 +9,6 @@
     "CLAUDE.md",
     "CODE_OF_CONDUCT.md",
     "CONTRIBUTING.md",
-    "LICENSE",
     "README.en.md",
     "README.md",
     "SECURITY.md",
@@ -20,12 +19,18 @@
     ".github/**",
     "Cargo.lock",
     "Cargo.toml",
+    "LICENSE",
     "SPEC/*.py",
     "SPEC/ci-jobs.json",
+    "SPEC/controls/**",
     "SPEC/dependencies.json",
+    "SPEC/examples/**",
+    "SPEC/experiments/**",
+    "SPEC/vectors/**",
     "crates/*/Cargo.toml",
     "crates/*/build.rs",
     "deny.toml",
+    "deploy/rules.yaml",
     "packaging/**",
     "rust-toolchain",
     "rust-toolchain.toml"
@@ -68,7 +73,7 @@
     "envoy-e2e": {
       "crates": ["pasu-proxy"],
       "features": "defaults",
-      "inputs": ["deploy/rules.yaml", "tests/e2e/envoy/**"],
+      "inputs": ["tests/e2e/envoy/**"],
       "produces": "none"
     },
     "msrv": {

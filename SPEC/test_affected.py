@@ -86,7 +86,7 @@ class Narrowed(unittest.TestCase):
         found = run(["tests/e2e/envoy/run.sh"])
         self.assertFalse(found.full)
         self.assertEqual(sorted(found.jobs), ["envoy-e2e", "supply-chain"])
-        found = run(["SPEC/controls/inputs/shared-worker.json", "SPEC/events.md"])
+        found = run(["SPEC/events.md", "SPEC/journal.md"])
         self.assertEqual(sorted(found.jobs), ["check", "supply-chain"])
 
     def test_a_move_counts_at_both_ends(self):
@@ -107,6 +107,17 @@ class Narrowed(unittest.TestCase):
         found = run(["crates/pasu-correlation/src/lib.rs"], head=head)
         self.assertIn("pasu-analyze", found.affected)
 
+
+    def test_an_edge_only_the_common_ancestor_has_is_followed(self):
+        # Both the change and the target branch dropped the edge since. A
+        # file of the crate still changed against a tree that had it.
+        without = copy.deepcopy(GRAPH)
+        without["pasu-analyze"]["normal"].remove("pasu-correlation")
+        found = run(["crates/pasu-correlation/src/lib.rs"], base=GRAPH, head=without, tip=without)
+        self.assertIn("pasu-analyze", found.affected)
+        # The same change with the ancestor's graph taken away loses it.
+        lost = run(["crates/pasu-correlation/src/lib.rs"], base=without, head=without, tip=without)
+        self.assertNotIn("pasu-analyze", lost.affected)
 
     def test_an_edge_the_target_branch_gained_is_followed(self):
         # Since the common ancestor the target branch made pasu-ui use
@@ -133,6 +144,17 @@ class Full(unittest.TestCase):
         for path in ("Cargo.toml", "Cargo.lock", "deny.toml", ".github/workflows/ci.yml",
                      "SPEC/dependencies.json", "SPEC/affected.py", "SPEC/ci-jobs.json",
                      "packaging/check-crate.sh", "rust-toolchain.toml",
+                     # Every package ships the licence, and the package check
+                     # compares each copy with this one.
+                     "LICENSE",
+                     # The proxy's tests and its package read these rules
+                     # through a link, and so does the Envoy job.
+                     "deploy/rules.yaml",
+                     # Fixtures several crates' tests read.
+                     "SPEC/controls/scorer.rs", "SPEC/controls/inputs/shared-worker.json",
+                     "SPEC/examples/replay-shared-worker.json",
+                     "SPEC/experiments/genai-spans/fixtures/contrib-v2.json",
+                     "SPEC/vectors/run-jsonl-chain.json",
                      "crates/pasu-ui/Cargo.toml", "crates/pasu-egress/build.rs"):
             with self.subTest(path=path):
                 self.assert_full(run([path]), "shared file changed")
@@ -186,6 +208,26 @@ class Full(unittest.TestCase):
             job["crates"] = [c for c in job["crates"] if c != "pasu-analyze"]
         self.assert_full(run(["docs/a.md"], table=table), "pasu-analyze is reached by no job")
 
+    def test_a_table_that_lacks_a_job_of_the_workflow_runs_everything(self):
+        jobs = set(TABLE["jobs"]) | {affected.REPORT_JOB}
+        narrowed = run(["crates/pasu-proxy/src/main.rs"], workflow=jobs)
+        self.assertFalse(narrowed.full)
+        for missing in ("envoy-e2e", "package:proxy", "check"):
+            with self.subTest(missing=missing):
+                table = copy.deepcopy(TABLE)
+                del table["jobs"][missing]
+                found = run(["crates/pasu-proxy/src/main.rs"], table=table, workflow=jobs)
+                self.assertTrue(found.full)
+                self.assertTrue(
+                    any("workflow differ" in r and missing in r for r in found.reasons),
+                    found.reasons,
+                )
+        # A job the workflow gained and the table does not know.
+        self.assert_full(
+            run(["docs/a.md"], workflow=jobs | {"new-job"}), "workflow differ in new-job"
+        )
+        self.assert_full(run(["docs/a.md"], workflow=None), "workflow could not be read")
+
     def test_a_table_that_names_a_stranger_or_nothing_runs_everything(self):
         table = copy.deepcopy(TABLE)
         table["jobs"]["check"]["crates"].append("pasu-gone")
@@ -235,7 +277,8 @@ class Parsing(unittest.TestCase):
         self.assertEqual(affected.parse_name_status(""), [])
 
     def test_output_in_another_form_is_refused(self):
-        for raw in ("M\0", "R100\0only-one\0", "crates/x.rs\0", "M\0\0", "?\0x\0"):
+        cut = ("M\0README.md", "M\0a.rs\0D\0b.r", "R100\0old.rs\0new.rs", "M")
+        for raw in ("M\0", "R100\0only-one\0", "crates/x.rs\0", "M\0\0", "?\0x\0") + cut:
             with self.subTest(raw=raw):
                 self.assertIsNone(affected.parse_name_status(raw))
 
@@ -245,6 +288,131 @@ class Parsing(unittest.TestCase):
         self.assertTrue(affected.matches("docs/a/b.md", ["docs/**"]))
         self.assertFalse(affected.matches("docs2/a.md", ["docs/**"]))
         self.assertFalse(affected.matches("crates/a/src/Cargo.toml", ["crates/*/Cargo.toml"]))
+
+
+class WorkflowJobs(unittest.TestCase):
+    def test_jobs_and_matrix_groups_are_read_from_the_workflow(self):
+        text = affected.WORKFLOW.read_text(encoding="utf-8")
+        self.assertEqual(
+            affected.workflow_jobs(text), set(TABLE["jobs"]) | {affected.REPORT_JOB}
+        )
+
+    def test_a_workflow_that_is_not_understood_gives_nothing(self):
+        self.assertIsNone(affected.workflow_jobs("name: ci\n"))
+        self.assertIsNone(affected.workflow_jobs("name: ci\njobs:\n"))
+        matrix = "jobs:\n  a:\n    strategy:\n      matrix:\n        os: [x, y]\n"
+        self.assertIsNone(affected.workflow_jobs("name: ci\n" + matrix))
+
+    def test_a_job_written_in_another_form_is_never_silently_left_out(self):
+        """A job the reader does not recognize would drop out of the
+        comparison with the table. Each form either names the job, which no
+        table lists, or makes the workflow unreadable. Both run everything."""
+        text = affected.WORKFLOW.read_text(encoding="utf-8")
+        body = "\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo ok\n"
+        headers = [
+            "  sentinel:",
+            "  sentinel: # optional",
+            '  "sentinel":',
+            "  'sentinel':",
+            "  sentinel : ",
+            "  sentinel: {runs-on: ubuntu-latest}",
+            "  sentinel: &anchor",
+            "  ? sentinel",
+            "  sentinel.v2:",
+            "   sentinel:",
+            " sentinel:",
+        ]
+        for header in headers:
+            with self.subTest(header=header):
+                jobs = affected.workflow_jobs(text + "\n" + header + body)
+                self.assertTrue(jobs is None or "sentinel" in jobs, jobs)
+                found = run(["crates/pasu-proxy/src/main.rs"], workflow=jobs)
+                self.assertTrue(found.full, header)
+        # The same job twice, and a second jobs section.
+        self.assertIsNone(affected.workflow_jobs(text + "\n  check:" + body))
+        self.assertIsNone(affected.workflow_jobs(text + "\njobs:\n  other:" + body))
+        self.assertIsNone(affected.workflow_jobs(text.replace("\njobs:\n", "\njobs: # all\n")))
+
+    def test_a_matrix_in_another_form_is_not_understood(self):
+        text = affected.WORKFLOW.read_text(encoding="utf-8")
+        line = "        group: [plain, pii-kr, audit, proxy]"
+        self.assertIn(line, text)
+        for other in (
+            "        group: [plain, pii-kr, audit, proxy] # four",
+            '        group: ["plain", "pii-kr", "audit", "proxy"]',
+            "        group:\n          - plain\n          - proxy",
+            "        os: [plain, pii-kr]",
+            "        include:\n          - group: plain",
+        ):
+            with self.subTest(other=other):
+                self.assertIsNone(affected.workflow_jobs(text.replace(line, other)))
+
+    def test_a_matrix_with_anything_beside_its_group_is_not_understood(self):
+        """The group line stays as it is and something is added to the
+        matrix. Reading the one line and ignoring the rest would keep the
+        old jobs and miss whatever the addition creates."""
+        text = affected.WORKFLOW.read_text(encoding="utf-8")
+        group = "        group: [plain, pii-kr, audit, proxy]"
+        self.assertEqual(text.count(group), 1)
+        additions = (
+            "        include:\n          - group: sentinel",
+            "        exclude:\n          - group: plain",
+            "        os: [linux, macos]",
+            "        group: [sentinel]",
+            "        group: [plain, pii-kr, audit, proxy]",
+            "        include: [{group: sentinel}]",
+            "          - sentinel",
+        )
+        for extra in additions:
+            for changed in (group + "\n" + extra, extra + "\n" + group):
+                with self.subTest(extra=extra, first=changed.splitlines()[0]):
+                    jobs = affected.workflow_jobs(text.replace(group, changed))
+                    self.assertIsNone(jobs)
+                    found = run(["crates/pasu-proxy/src/main.rs"], workflow=jobs)
+                    self.assertTrue(found.full)
+        # One group named twice would be one job counted once.
+        for changed in ("        group: [plain, plain, audit, proxy]", "        group: [plain, ]"):
+            self.assertIsNone(affected.workflow_jobs(text.replace(group, changed)), changed)
+        # A second matrix, and one that is not where a strategy puts it.
+        strategy = "    strategy:\n      fail-fast: false\n      matrix:\n" + group
+        self.assertIn(strategy, text)
+        for changed in (
+            strategy + "\n      matrix:\n        group: [sentinel]",
+            strategy.replace("      matrix:", "       matrix:"),
+            strategy.replace("      matrix:\n", "      matrix: # groups\n"),
+            strategy.replace("      matrix:\n" + group, "      matrix: {group: [plain]}"),
+            strategy.replace("      matrix:\n" + group, "      matrix:"),
+        ):
+            with self.subTest(changed=changed):
+                self.assertIsNone(affected.workflow_jobs(text.replace(strategy, changed)))
+
+    def test_comments_and_blank_lines_inside_a_matrix_change_nothing(self):
+        text = affected.WORKFLOW.read_text(encoding="utf-8")
+        group = "        group: [plain, pii-kr, audit, proxy]"
+        jobs = affected.workflow_jobs(text)
+        for changed in (
+            "        # one job per group\n" + group,
+            group + "\n\n        # end of the groups",
+            "\n" + group + "\n",
+        ):
+            with self.subTest(changed=changed):
+                self.assertEqual(affected.workflow_jobs(text.replace(group, changed)), jobs)
+        self.assertFalse(run(["crates/pasu-correlation/src/lib.rs"], workflow=jobs).full)
+
+    def test_comments_and_blank_lines_between_jobs_change_nothing(self):
+        text = affected.WORKFLOW.read_text(encoding="utf-8")
+        jobs = affected.workflow_jobs(text)
+        padded = text.replace("\n  ebpf:\n", "\n\n  # the kernel stack\n\n  ebpf:\n")
+        self.assertNotEqual(padded, text)
+        self.assertEqual(affected.workflow_jobs(padded), jobs)
+        self.assertEqual(affected.workflow_jobs(text + "\nenv:\n  A: b\n"), jobs)
+        # With the workflow as it is, a source change still narrows.
+        self.assertFalse(run(["crates/pasu-correlation/src/lib.rs"], workflow=jobs).full)
+
+    def test_the_real_change_paths_of_a_document_only_pull_request_narrow(self):
+        jobs = affected.workflow_jobs(affected.WORKFLOW.read_text(encoding="utf-8"))
+        found = run(["docs/operations.md"], workflow=jobs)
+        self.assertFalse(found.full, found.reasons)
 
 
 class Workflow(unittest.TestCase):
