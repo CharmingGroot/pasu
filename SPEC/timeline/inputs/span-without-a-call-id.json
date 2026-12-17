@@ -1,0 +1,103 @@
+{
+  "description": "An application exported a tool execution that names its run and no call. The guard decided a call of the same tool at the same time.",
+  "records": [
+    {
+      "version": 2,
+      "source": "pasu.run",
+      "id": "boot-1:4101:1000:start",
+      "evidence": "pasu.run:boot-1:4101:1000:start",
+      "occurred": {
+        "clock": "boot",
+        "ns": 1000,
+        "precision_ns": 1
+      },
+      "collected": {
+        "clock": "unix",
+        "ns": 1800000060000000000,
+        "precision_ns": 1
+      },
+      "quality": "observed",
+      "kind": "run_start",
+      "scope": {
+        "host": "host-1",
+        "boot": "boot-1",
+        "cgroup": 4101,
+        "generation": 1000
+      },
+      "claimed_run": "run-1"
+    },
+    {
+      "version": 2,
+      "source": "app.otlp",
+      "id": "5b8efff798038103d269b633813fc60c:00f067aa0ba902b7",
+      "evidence": "otel:5b8efff798038103d269b633813fc60c/00f067aa0ba902b7",
+      "occurred": {
+        "clock": "unix",
+        "ns": 1800000000000000005,
+        "precision_ns": 1
+      },
+      "collected": {
+        "clock": "unix",
+        "ns": 1800000060000000000,
+        "precision_ns": 1
+      },
+      "quality": "observed",
+      "kind": "tool_request",
+      "claimed_run": "run-1",
+      "target": {
+        "tool": "read_file"
+      }
+    },
+    {
+      "version": 2,
+      "source": "pasu-proxy",
+      "id": "allow-1",
+      "evidence": "pasu-proxy:allow-1",
+      "occurred": {
+        "clock": "unix",
+        "ns": 1800000000000000007,
+        "precision_ns": 1
+      },
+      "collected": {
+        "clock": "unix",
+        "ns": 1800000060000000000,
+        "precision_ns": 1
+      },
+      "quality": "observed",
+      "kind": "decision",
+      "verdict": "allow",
+      "target": {
+        "tool": "read_file"
+      },
+      "cause": {
+        "source": "gen_ai.tool.call",
+        "id": "call_a"
+      }
+    },
+    {
+      "version": 2,
+      "source": "pasu.run",
+      "id": "boot-1:4101:1000:end",
+      "evidence": "pasu.run:boot-1:4101:1000:end",
+      "occurred": {
+        "clock": "boot",
+        "ns": 9000,
+        "precision_ns": 1
+      },
+      "collected": {
+        "clock": "unix",
+        "ns": 1800000060000000000,
+        "precision_ns": 1
+      },
+      "quality": "observed",
+      "kind": "run_end",
+      "scope": {
+        "host": "host-1",
+        "boot": "boot-1",
+        "cgroup": 4101,
+        "generation": 1000
+      },
+      "claimed_run": "run-1"
+    }
+  ]
+}
