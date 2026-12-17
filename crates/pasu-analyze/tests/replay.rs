@@ -257,7 +257,9 @@ fn approvals_are_reported_with_response_approver_and_outcome_apart() {
             "ask":"pasu-proxy/d-1","answer":"pasu-proxy/d-2",
             "outcome":"allowed","response_kind":"approved",
             "actor_identified":true,"actor_id":"alice","refusal":null,
-            "target":{"tool":"transfer_funds"},"call":"call_1"
+            "target":{"tool":"transfer_funds"},"target_from":"pasu-proxy/d-1",
+            "call":"call_1","call_from":"pasu-proxy/d-1",
+            "answer_may_be_unread":false
         })
     );
     // An approval that named nobody: approved, unidentified and denied.
@@ -273,9 +275,9 @@ fn approvals_are_reported_with_response_approver_and_outcome_apart() {
     let (ok, text, _) = replay(&["--events", events.to_str().unwrap()]);
     assert!(ok);
     assert!(text.contains(
-        "approval pasu-proxy/r-1  outcome: allowed  response: approved  approver: alice"
+        "approval pasu-proxy/r-1  recorded outcome: allowed  response: approved  approver: alice"
     ));
     assert!(text.contains(
-        "approval pasu-proxy/r-3  outcome: unanswered  response: none recorded  approver: nobody identified"
+        "approval pasu-proxy/r-3  recorded outcome: unanswered  response: none recorded  approver: nobody identified\n"
     ));
 }

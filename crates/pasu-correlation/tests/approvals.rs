@@ -1,7 +1,7 @@
 //! Requests for approval are joined to their answers by the guard's request
 //! key, whatever else the records share.
 
-use pasu_correlation::{analyze, Analysis, Limits, Note, Outcome, Trust};
+use pasu_correlation::{analyze, Analysis, Disagreement, Key, Limits, Note, Outcome, Trust};
 use pasu_events::{Event, ResponseKind};
 use serde_json::{json, Value};
 
@@ -22,6 +22,30 @@ fn decision(id: &str, ns: u64, verdict: &str, call: &str, approval: Value) -> Ev
 
 fn ask(id: &str, ns: u64, call: &str, request: &str) -> Event {
     decision(id, ns, "ask", call, json!({"request_id":request}))
+}
+
+fn key(id: &str) -> Key {
+    Key {
+        source: "pasu-proxy".into(),
+        id: id.into(),
+    }
+}
+
+/// `record` as JSON with `change` applied, decoded again.
+fn changed(record: &Event, change: impl FnOnce(&mut Value)) -> Event {
+    let mut value = serde_json::to_value(record).unwrap();
+    change(&mut value);
+    Event::decode(&value.to_string()).unwrap()
+}
+
+fn approved(id: &str, request: &str) -> Event {
+    decision(
+        id,
+        20,
+        "allow",
+        "call_1",
+        json!({"request_id":request,"response_kind":"approved","actor_id":"alice"}),
+    )
 }
 
 fn run(records: &[Event]) -> Analysis {
@@ -156,7 +180,9 @@ fn a_key_answered_twice_is_reported_and_neither_answer_is_used() {
         found.notes,
         [Note::ApprovalConflict {
             source: "pasu-proxy".into(),
-            request: "r-1".into()
+            request: "r-1".into(),
+            why: Disagreement::Repeated,
+            records: ["d-1", "d-2", "d-3"].map(key).to_vec(),
         }]
     );
     assert!(!found.complete());
@@ -214,4 +240,173 @@ fn the_result_does_not_depend_on_order_duplicates_or_older_versions() {
     assert_eq!(run(&reversed), expected);
     reversed.extend(records.iter().cloned());
     assert_eq!(run(&reversed), expected);
+}
+
+/// The key joins a request and an answer. It does not make an answer about
+/// another tool or another call the answer to that request.
+#[test]
+fn an_answer_about_another_target_or_call_is_a_conflict_and_approves_nothing() {
+    let request = ask("d-1", 10, "call_1", "r-1");
+    let cases = [
+        (
+            changed(&approved("d-2", "r-1"), |v| {
+                v["target"] = json!({"tool":"delete_account"})
+            }),
+            Disagreement::Target,
+        ),
+        (
+            changed(&approved("d-2", "r-1"), |v| {
+                v["target"] = json!({"endpoint":{"host":"transfer_funds","port":443}});
+            }),
+            Disagreement::Target,
+        ),
+        (
+            changed(&approved("d-2", "r-1"), |v| {
+                v["cause"]["id"] = json!("call_2")
+            }),
+            Disagreement::Call,
+        ),
+        (
+            // The same identifier under another namespace is another reference.
+            changed(&approved("d-2", "r-1"), |v| {
+                v["cause"]["source"] = json!("other.call")
+            }),
+            Disagreement::Call,
+        ),
+    ];
+    for (answer, why) in cases {
+        for records in [
+            [request.clone(), answer.clone()],
+            [answer.clone(), request.clone()],
+        ] {
+            let found = run(&records);
+            assert_eq!(found.approvals, [], "{why:?}");
+            assert_eq!(
+                found.notes,
+                [Note::ApprovalConflict {
+                    source: "pasu-proxy".into(),
+                    request: "r-1".into(),
+                    why,
+                    records: vec![key("d-1"), key("d-2")],
+                }]
+            );
+            assert!(!found.complete());
+        }
+    }
+    // Another request beside it is unaffected.
+    let found = run(&[
+        request.clone(),
+        changed(&approved("d-2", "r-1"), |v| {
+            v["cause"]["id"] = json!("call_2")
+        }),
+        ask("d-3", 30, "call_3", "r-2"),
+        changed(&approved("d-4", "r-2"), |v| {
+            v["cause"]["id"] = json!("call_3")
+        }),
+    ]);
+    assert_eq!(found.approvals.len(), 1);
+    assert_eq!(found.approvals[0].request, "r-2");
+}
+
+#[test]
+fn a_value_only_one_record_has_is_kept_with_the_record_it_came_from() {
+    let strip = |record: &Event, fields: &[&str]| {
+        changed(record, |v| {
+            for field in fields {
+                v.as_object_mut().unwrap().remove(*field);
+            }
+        })
+    };
+    let request = ask("d-1", 10, "call_1", "r-1");
+    let answer = approved("d-2", "r-1");
+
+    // Both have both: read from the request.
+    let found = run(&[request.clone(), answer.clone()]);
+    let only = &found.approvals[0];
+    assert_eq!(
+        (only.target_from.clone(), only.call_from.clone()),
+        (Some(key("d-1")), Some(key("d-1")))
+    );
+
+    // The answer has neither: nothing is lost, and nothing conflicts.
+    let found = run(&[request.clone(), strip(&answer, &["target", "cause"])]);
+    let only = &found.approvals[0];
+    assert!(found.notes.is_empty());
+    assert_eq!(only.outcome, Outcome::Allowed);
+    assert_eq!(only.call.as_deref(), Some("call_1"));
+    assert!(only.target.is_some());
+    assert_eq!(
+        (only.target_from.clone(), only.call_from.clone()),
+        (Some(key("d-1")), Some(key("d-1")))
+    );
+
+    // The request has neither: the answer's are used and say where from.
+    let found = run(&[strip(&request, &["target", "cause"]), answer.clone()]);
+    let only = &found.approvals[0];
+    assert!(found.notes.is_empty());
+    assert_eq!(only.call.as_deref(), Some("call_1"));
+    assert_eq!(
+        (only.target_from.clone(), only.call_from.clone()),
+        (Some(key("d-2")), Some(key("d-2")))
+    );
+
+    // Neither has either.
+    let found = run(&[
+        strip(&request, &["target", "cause"]),
+        strip(&answer, &["target", "cause"]),
+    ]);
+    let only = &found.approvals[0];
+    assert_eq!((only.target.clone(), only.call.clone()), (None, None));
+    assert_eq!(
+        (only.target_from.clone(), only.call_from.clone()),
+        (None, None)
+    );
+}
+
+/// The same record sent twice is one record, also when it is the answer.
+#[test]
+fn a_record_sent_again_unchanged_is_not_a_second_answer() {
+    let (request, answer) = (ask("d-1", 10, "call_1", "r-1"), approved("d-2", "r-1"));
+    let once = run(&[request.clone(), answer.clone()]);
+    let twice = run(&[request.clone(), answer.clone(), answer, request]);
+    assert_eq!(once, twice);
+    assert_eq!(once.approvals.len(), 1);
+    assert!(once.notes.is_empty());
+}
+
+/// An allow recorded with no approver is what the guard decided, and is not
+/// an identified approval.
+#[test]
+fn an_allow_that_names_nobody_is_reported_as_unidentified() {
+    let found = run(&[
+        ask("d-1", 10, "call_1", "r-1"),
+        decision(
+            "d-2",
+            20,
+            "allow",
+            "call_1",
+            json!({"request_id":"r-1","response_kind":"approved"}),
+        ),
+    ]);
+    let only = &found.approvals[0];
+    assert_eq!(only.outcome, Outcome::Allowed);
+    assert_eq!((only.actor.clone(), only.refusal), (None, None));
+}
+
+/// A decision stored without its approval says so in its quality. The
+/// analysis repeats that and is not complete.
+#[test]
+fn a_decision_stored_in_part_limits_the_result() {
+    let partial = changed(&decision("d-2", 20, "allow", "call_1", Value::Null), |v| {
+        v["quality"] = json!("partial");
+    });
+    let found = run(&[ask("d-1", 10, "call_1", "r-1"), partial]);
+    assert_eq!(found.notes, [Note::PartialDecision(key("d-2"))]);
+    assert!(!found.complete());
+    // The request it may have answered stays unanswered: nothing joins them.
+    assert_eq!(found.approvals[0].outcome, Outcome::Unanswered);
+    // A decision the rules made alone, stored whole, is no such note.
+    assert!(run(&[decision("d-3", 30, "deny", "call_2", Value::Null)])
+        .notes
+        .is_empty());
 }

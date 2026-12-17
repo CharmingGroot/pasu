@@ -50,6 +50,13 @@ is an explicit workspace selection. Its wire version is independent of SemVer.
   | `allow` | `response_kind` `approved`, no `refusal` |
   | `deny` | A `response_kind`. `refusal` is present exactly when it is `approved` |
 
+  `refusal` `actor_unidentified` and an `actor_id` never appear together:
+  one of the two would be false. A guard has never written that pair. A
+  reader refuses it like any other invalid record and does not repair it: in
+  a record file the line is counted as rejected and the replay is incomplete,
+  and in a journal the replay stops with an error that names the journal.
+  Stored rows are not rewritten.
+
   The request key is not the provider's call identifier, which stays in
   `cause`, and not a credential. Two requests may share a call identifier and
   never share a key from one source. `actor_id` names a credential, not a
@@ -65,6 +72,38 @@ is an explicit workspace selection. Its wire version is independent of SemVer.
   each kind establishes and which relations a reader may confirm.
 - The replay example recognizes four-field audit decisions without assigning
   a run or inventing time. A failed replay has no path to change a verdict.
+
+## Reading approvals back
+
+`pasu-correlation` joins the `ask` and its answer, and `pasu-analyze replay`
+prints the result.
+
+- The join key is the record source and `approval.request_id`, and nothing
+  else. A target, a call identifier and time never join two records.
+- Once joined, the two records are compared. A `target` both carry must be
+  equal, and so must a `cause`, source and identifier together. If either
+  differs the request is reported as `approval_conflict` with the reason and
+  every record of the key, and is not listed as an approval. A value only
+  one of them carries is kept, with the record it was read from: absence is
+  not disagreement.
+- A key with more than one request or more than one answer is the same
+  conflict with the reason `repeated`. The same record read twice is one
+  record.
+- Three things are separate fields: `outcome`, what the guard recorded;
+  `response_kind`, how the request ended; and `actor_identified` with
+  `refusal`, whether an approval behind it named anyone. An `allowed`
+  outcome with nobody identified was recorded by a guard that did not require
+  an approver. It is never presented as an identified approval.
+- A request with no answer is `unanswered` and no reason is given for it.
+  `answer_may_be_unread` is true on it when some input was not read: the
+  answer may be among that input.
+- Input is counted three ways. `records` were read. `legacy` are four-field
+  audit lines, which lose nothing. `rejected` are lines that are neither a
+  record nor an audit line: not JSON, an unknown version or a record the
+  contract refuses. `skipped` is `legacy` and `rejected` together. A replay
+  with a rejected line or an evicted row is not `complete`.
+- A decision whose `quality` is not `observed` and that carries no approval
+  is reported as `partial_decision`, and the replay is not `complete`.
 
 ## OpenTelemetry GenAI spans
 

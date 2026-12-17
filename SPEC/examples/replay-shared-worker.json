@@ -74,7 +74,9 @@
   ],
   "input": {
     "evicted": 0,
+    "legacy": 0,
     "records": 8,
+    "rejected": 0,
     "skipped": 0
   },
   "integrity": [],

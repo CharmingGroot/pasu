@@ -324,6 +324,12 @@ fn an_approval_must_agree_with_its_verdict() {
             "deny",
             json!({"request_id":"r-1","response_kind":"denied","refusal":"actor_unidentified"}),
         ),
+        // Refused for naming nobody, and a name: one of the two is false.
+        (
+            "deny",
+            json!({"request_id":"r-1","response_kind":"approved","actor_id":"alice",
+                "refusal":"actor_unidentified"}),
+        ),
         // Field rules.
         ("ask", json!({"request_id":" "})),
         ("ask", json!({})),

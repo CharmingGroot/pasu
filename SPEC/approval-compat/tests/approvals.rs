@@ -405,7 +405,10 @@ async fn records_of_every_version_replay_together_and_keep_their_bytes() {
     let mut input = Input::default();
     input.read_events(&events).unwrap();
     input.read_journal(&stack.journal_path()).unwrap();
-    assert_eq!((input.records.len(), input.skipped), (4, 1));
+    assert_eq!(
+        (input.records.len(), input.legacy, input.rejected),
+        (4, 1, 0)
+    );
     let versions: Vec<u16> = input.records.iter().map(|r| r.version).collect();
     assert_eq!(versions, [1, 2, 3, 3]);
 

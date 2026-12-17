@@ -157,7 +157,13 @@ All notable changes to pasu are documented here. The format follows
   version 2 and the four-field JSONL line is unchanged. `pasu_audit::Tee`
   passes the approval context on. `pasu-analyze replay` lists every request
   with its response, approver and outcome as separate fields, joined by
-  request key only, and reports a key with two answers.
+  request key only, and reports a key with two answers. A request and an
+  answer that name different targets or call references are reported as a
+  conflict and not listed as an approval. Replay counts four-field audit
+  lines (`legacy`) apart from lines it could not read (`rejected`), is not
+  `complete` when any were rejected, and marks a request with no answer
+  whose answer may be among them. `pasu-events` refuses a record that says
+  nobody was identified and names an approver.
   ([#159](https://github.com/CharmingGroot/pasu/issues/159))
 
 ## [0.3.0] - 2026-12-16
