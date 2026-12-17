@@ -35,6 +35,25 @@ struct AuditLine {
     reason: serde_json::Value,
 }
 
+/// The verdict of a four-field audit line, or None when `line` is not one.
+///
+/// A line is one when it is a JSON object of at most [`MAX_BYTES`] with
+/// exactly the fields `layer`, `subject`, `verdict` and `reason`, each
+/// once: `layer` and `subject` non-blank strings, `verdict` one of `allow`,
+/// `ask` and `deny`, and `reason` a string or null. `line` has no line
+/// ending. Import and replay both read audit lines through this.
+#[must_use]
+pub fn audit_verdict(line: &[u8]) -> Option<Verdict> {
+    if line.len() > MAX_BYTES {
+        return None;
+    }
+    let raw: AuditLine = serde_json::from_slice(line).ok()?;
+    let valid = !raw.layer.trim().is_empty()
+        && !raw.subject.trim().is_empty()
+        && (raw.reason.is_string() || raw.reason.is_null());
+    valid.then_some(raw.verdict)
+}
+
 fn valid_batch(batch: &str) -> bool {
     (1..=64).contains(&batch.len())
         && batch
@@ -97,21 +116,11 @@ impl Journal {
                     buf.pop();
                 }
             }
-            if buf.len() > MAX_BYTES {
-                return Err(Error::InvalidLine(line));
-            }
-            let raw: AuditLine =
-                serde_json::from_slice(&buf).map_err(|_| Error::InvalidLine(line))?;
-            if raw.layer.trim().is_empty()
-                || raw.subject.trim().is_empty()
-                || !(raw.reason.is_string() || raw.reason.is_null())
-            {
-                return Err(Error::InvalidLine(line));
-            }
+            let verdict = audit_verdict(&buf).ok_or(Error::InvalidLine(line))?;
             let record = LegacyDecision {
                 batch: batch.into(),
                 line,
-                verdict: raw.verdict,
+                verdict,
                 digest: format!("{:x}", Sha256::digest(&buf)),
             };
             let body = serde_json::to_string(&record).map_err(|_| Error::Encoding)?;

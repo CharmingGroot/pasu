@@ -98,7 +98,16 @@ prints the result.
   `answer_may_be_unread` is true on it when some input was not read: the
   answer may be among that input.
 - Input is counted three ways. `records` were read. `legacy` are four-field
-  audit lines, which lose nothing. `rejected` are lines that are neither a
+  audit lines, which lose nothing. An audit line is what the journal imports
+  as one: an object of at most 64 KiB with exactly `layer`, `subject`,
+  `verdict` and `reason`, each once, where `layer` and `subject` are
+  non-blank strings, `verdict` is `allow`, `ask` or `deny` and `reason` is a
+  string or null. Four fields with those names and any other content are
+  not an audit line. A line is read as bytes up to its line feed, and the
+  line feed with one carriage return before it is removed, once: the size
+  limit applies to what is left, exactly as in the import. A second carriage
+  return is part of the line. A line too long to be a record is one rejected
+  line, and so is one that is not UTF-8. `rejected` are lines that are neither a
   record nor an audit line: not JSON, an unknown version or a record the
   contract refuses. `skipped` is `legacy` and `rejected` together. A replay
   with a rejected line or an evicted row is not `complete`.

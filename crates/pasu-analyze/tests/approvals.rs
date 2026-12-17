@@ -176,6 +176,62 @@ fn four_field_audit_lines_are_not_rejected_input() {
         text.contains("1 audit line(s) without time or run, 0 line(s) REJECTED"),
         "{text}"
     );
+    // Four fields with those names are not enough: each has a type and
+    // the verdict a set of values. The same contract as the journal import.
+    for other in [
+        r#"{"layer":"llm-proxy","subject":"read","verdict":"unknown","reason":null}"#,
+        r#"{"layer":null,"subject":[],"verdict":{},"reason":5}"#,
+        r#"{"layer":"llm-proxy","subject":"read","verdict":"allow","reason":5}"#,
+        r#"{"layer":"llm-proxy","subject":"read","verdict":"allow","reason":{}}"#,
+        r#"{"layer":7,"subject":"read","verdict":"allow","reason":null}"#,
+        r#"{"layer":"llm-proxy","subject":["read"],"verdict":"allow","reason":null}"#,
+        r#"{"layer":" ","subject":"read","verdict":"allow","reason":null}"#,
+        r#"{"layer":"llm-proxy","subject":"","verdict":"allow","reason":null}"#,
+        r#"{"layer":"llm-proxy","subject":"read","verdict":"Allow","reason":null}"#,
+        r#"{"layer":"llm-proxy","subject":"read","verdict":"allow","reason":null,"verdict":"deny"}"#,
+        r#"{"layer":"a","layer":"b","subject":"read","verdict":"allow","reason":null}"#,
+        r#"{"layer":"llm-proxy","subject":"read","verdict":"allow"}"#,
+    ] {
+        let (report, text) = replay_lines(&[ask().to_string(), other.to_string()]);
+        assert_eq!(
+            report["input"],
+            json!({"records":1,"skipped":1,"legacy":0,"rejected":1,"evicted":0}),
+            "{other}"
+        );
+        assert_eq!(report["complete"], false, "{other}");
+        // The request beside it may have been answered by what was not read.
+        assert_eq!(
+            report["approvals"][0]["answer_may_be_unread"], true,
+            "{other}"
+        );
+        assert!(text.contains("1 line(s) REJECTED"), "{text}");
+    }
+    // Every verdict and both kinds of reason are audit lines.
+    for (verdict, reason) in [("allow", "null"), ("ask", "\"why\""), ("deny", "\"\"")] {
+        let line = format!(
+            r#"{{"layer":"llm-proxy","subject":"read","verdict":"{verdict}","reason":{reason}}}"#
+        );
+        let (report, _) = replay_lines(&[ask().to_string(), line]);
+        assert_eq!(
+            (&report["input"]["legacy"], &report["input"]["rejected"]),
+            (&json!(1), &json!(0))
+        );
+        assert_eq!(report["complete"], true);
+        assert_eq!(report["approvals"][0]["answer_may_be_unread"], false);
+    }
+    // The size limit of a record applies to an audit line too.
+    let long = format!(
+        r#"{{"layer":"llm-proxy","subject":"read","verdict":"allow","reason":"{}"}}"#,
+        "x".repeat(64 * 1024)
+    );
+    let (report, _) = replay_lines(&[ask().to_string(), long]);
+    assert_eq!(
+        (&report["input"]["legacy"], &report["input"]["rejected"]),
+        (&json!(0), &json!(1))
+    );
+    // A line ending left by another system is not part of the line.
+    let (report, _) = replay_lines(&[format!("{audit}\r"), ask().to_string()]);
+    assert_eq!(report["input"]["legacy"], 1);
     // Five fields, or three, is not that line.
     for other in [
         r#"{"layer":"a","subject":"b","verdict":"allow","reason":null,"extra":1}"#,
@@ -309,4 +365,99 @@ fn a_request_and_its_answer_join_across_a_page_of_mixed_versions() {
             "the journal file changed"
         );
     }
+}
+
+fn replay_bytes(content: &[u8]) -> Value {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("events.jsonl");
+    std::fs::write(&file, content).unwrap();
+    let out = Command::new(BIN)
+        .args([
+            "replay",
+            "--events",
+            file.to_str().unwrap(),
+            "--format",
+            "json",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    serde_json::from_slice(&out.stdout).unwrap()
+}
+
+/// Whether the journal imports `content` as one audit line.
+fn imports(content: &[u8]) -> bool {
+    let dir = tempfile::tempdir().unwrap();
+    let mut journal = Journal::open_for_import(dir.path().join("import.db"), 100).unwrap();
+    journal.import_audit("batch", content).is_ok()
+}
+
+/// The journal import and the replay read the same bytes the same way: the
+/// 64 KiB limit applies to the line without its one line ending, and a line
+/// ending is removed once.
+#[test]
+fn import_and_replay_agree_on_the_same_bytes_at_the_size_limit() {
+    const LIMIT: usize = 64 * 1024;
+    let audit = r#"{"layer":"llm-proxy","subject":"read","verdict":"allow","reason":null}"#;
+    // (line length before the ending, ending, an audit line?)
+    let mut cases = Vec::new();
+    for (ending, at_limit) in [
+        (&b"\n"[..], true),
+        (b"\r\n", true),
+        // The second carriage return is part of the line, which is then one
+        // byte over.
+        (b"\r\r\n", false),
+        // No line feed: nothing is removed.
+        (b"\r", false),
+        (b"", true),
+    ] {
+        cases.push((LIMIT - 1, ending, true));
+        cases.push((LIMIT, ending, at_limit));
+        cases.push((LIMIT + 1, ending, false));
+    }
+    for (length, ending, expected) in cases {
+        let mut content = audit.as_bytes().to_vec();
+        content.resize(length, b' ');
+        content.extend_from_slice(ending);
+        let name = format!("{length} bytes + {ending:?}");
+        assert_eq!(imports(&content), expected, "import: {name}");
+        let report = replay_bytes(&content);
+        let (legacy, rejected) = if expected { (1, 0) } else { (0, 1) };
+        assert_eq!(
+            report["input"],
+            json!({"records":0,"skipped":1,"legacy":legacy,"rejected":rejected,"evicted":0}),
+            "replay: {name}"
+        );
+        assert_eq!(report["complete"], expected, "replay: {name}");
+    }
+}
+
+/// A line too long to be anything is one rejected line, whatever follows it,
+/// and the request beside it may have had its answer there.
+#[test]
+fn an_overlong_line_is_rejected_once_and_the_lines_after_it_are_read() {
+    let audit = r#"{"layer":"llm-proxy","subject":"read","verdict":"allow","reason":null}"#;
+    let mut content = ask().to_string().into_bytes();
+    content.push(b'\n');
+    content.extend(vec![b'x'; 300_000]);
+    content.push(b'\n');
+    content.extend_from_slice(audit.as_bytes());
+    content.extend_from_slice(b"\r\n\r\n   \n");
+    let report = replay_bytes(&content);
+    assert_eq!(
+        report["input"],
+        json!({"records":1,"skipped":2,"legacy":1,"rejected":1,"evicted":0})
+    );
+    assert_eq!(report["complete"], false);
+    assert_eq!(report["approvals"][0]["answer_may_be_unread"], true);
+    // Bytes that are not text are a rejected line, not a failed replay.
+    let report = replay_bytes(&[b'{', 0xff, 0xfe, b'}', b'\n']);
+    assert_eq!(
+        (&report["input"]["rejected"], &report["complete"]),
+        (&json!(1), &json!(false))
+    );
 }

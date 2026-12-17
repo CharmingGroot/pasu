@@ -77,18 +77,48 @@ impl Input {
     pub fn read_events(&mut self, path: &Path) -> anyhow::Result<()> {
         let file = std::fs::File::open(path)
             .with_context(|| format!("open events file {}", path.display()))?;
-        for line in std::io::BufReader::new(file).lines() {
-            let line = line.with_context(|| format!("read {}", path.display()))?;
-            if line.trim().is_empty() {
+        let mut input = std::io::BufReader::new(file);
+        let mut line = Vec::new();
+        loop {
+            line.clear();
+            // One line and at most two bytes of ending more than a record
+            // may hold. What is longer is not kept in memory.
+            let read = (&mut input)
+                .take(LINE_LIMIT as u64 + 1)
+                .read_until(b'\n', &mut line)
+                .with_context(|| format!("read {}", path.display()))?;
+            if read == 0 {
+                return Ok(());
+            }
+            if line.last() != Some(&b'\n') && line.len() > LINE_LIMIT {
+                // Too long to be a line of anything: skip to its end.
+                let rest = input
+                    .skip_until(b'\n')
+                    .with_context(|| format!("read {}", path.display()))?;
+                let _ = rest;
+                self.rejected += 1;
                 continue;
             }
-            match Event::decode(&line) {
-                Ok(event) => self.records.push(event),
-                Err(_) if audit_line(&line) => self.legacy += 1,
-                Err(_) => self.rejected += 1,
+            // The line ending is removed once, as the journal import does:
+            // a line feed and the carriage return before it, if any.
+            if line.last() == Some(&b'\n') {
+                line.pop();
+                if line.last() == Some(&b'\r') {
+                    line.pop();
+                }
+            }
+            if line.iter().all(u8::is_ascii_whitespace) {
+                continue;
+            }
+            let record = std::str::from_utf8(&line)
+                .ok()
+                .and_then(|text| Event::decode(text).ok());
+            match record {
+                Some(event) => self.records.push(event),
+                None if pasu_journal::audit_verdict(&line).is_some() => self.legacy += 1,
+                None => self.rejected += 1,
             }
         }
-        Ok(())
     }
 
     /// Add the tool executions of one OTLP/JSON trace export.
@@ -207,13 +237,9 @@ impl Input {
     }
 }
 
-/// Whether `line` is the four-field line a guard writes for each decision.
-fn audit_line(line: &str) -> bool {
-    const FIELDS: [&str; 4] = ["layer", "subject", "verdict", "reason"];
-    serde_json::from_str::<serde_json::Map<String, Value>>(line).is_ok_and(|object| {
-        object.len() == FIELDS.len() && FIELDS.iter().all(|field| object.contains_key(*field))
-    })
-}
+/// The longest line read whole: a record of the size limit and the two
+/// bytes of a line ending.
+const LINE_LIMIT: usize = pasu_events::MAX_BYTES + 2;
 
 impl Input {
     /// Whether everything offered was read. False when a line was rejected
