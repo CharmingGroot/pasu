@@ -15,6 +15,7 @@ pub mod access;
 pub mod approvers;
 pub mod dashboard;
 pub mod shutdown;
+pub mod timeline;
 
 pub use access::{Access, AccessError};
 pub use approvers::{Actor, Approvers, ApproversError};
@@ -408,9 +409,10 @@ impl AuditSink for AuditFeed {
 
 /// Which nav tabs to render. The `egress` tab is only shown when the egress
 /// dashboard is actually mounted, so it never links to a 404.
-#[derive(Clone, Copy)]
-struct Nav {
-    egress: bool,
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Nav {
+    pub(crate) egress: bool,
+    pub(crate) runs: bool,
 }
 
 /// The approval + audit routes (no egress dashboard).
@@ -443,15 +445,35 @@ pub fn router_with_dashboard(
     egress: Option<dashboard::EgressUi>,
     access: Access,
 ) -> Router {
-    let egress_on = egress.is_some();
-    let base = routes(approvals, feed);
-    let combined = match egress {
-        Some(ui) => base.merge(dashboard::router(ui)),
-        None => base,
+    router_with_views(approvals, feed, egress, None, access)
+}
+
+/// Router with the optional views: the egress dashboard (`/egress`) and the
+/// read-only run timeline (`/runs`). Every route requires `access`.
+pub fn router_with_views(
+    approvals: AppState,
+    feed: AuditFeed,
+    egress: Option<dashboard::EgressUi>,
+    timeline: Option<timeline::Timeline>,
+    access: Access,
+) -> Router {
+    let nav = Nav {
+        egress: egress.is_some(),
+        runs: timeline.is_some(),
     };
-    combined.layer(Extension(Nav { egress: egress_on })).layer(
-        axum::middleware::from_fn_with_state(access, access::require),
-    )
+    let mut combined = routes(approvals, feed);
+    if let Some(ui) = egress {
+        combined = combined.merge(dashboard::router(ui));
+    }
+    if let Some(timeline) = timeline {
+        combined = combined.merge(timeline::router(timeline));
+    }
+    combined
+        .layer(Extension(nav))
+        .layer(axum::middleware::from_fn_with_state(
+            access,
+            access::require,
+        ))
 }
 
 /// Serve the UI on `addr` until the process exits.
@@ -472,12 +494,25 @@ pub async fn serve_all(
     egress: Option<dashboard::EgressUi>,
     access: Access,
 ) -> std::io::Result<()> {
+    serve_views(addr, approvals, feed, egress, None, access).await
+}
+
+/// Serve the UI with its optional views: the egress dashboard and the
+/// read-only run timeline.
+pub async fn serve_views(
+    addr: std::net::SocketAddr,
+    approvals: AppState,
+    feed: AuditFeed,
+    egress: Option<dashboard::EgressUi>,
+    timeline: Option<timeline::Timeline>,
+    access: Access,
+) -> std::io::Result<()> {
     let listener = tokio::net::TcpListener::bind(addr).await?;
     // 종료 신호를 받으면 처리 중인 요청을 마친 뒤 닫는다. 승인 대기 중인
     // 요청이 응답 없이 끊기면 호출자 쪽에서 fail-closed 로 처리된다.
     axum::serve(
         listener,
-        router_with_dashboard(approvals, feed, egress, access),
+        router_with_views(approvals, feed, egress, timeline, access),
     )
     .with_graceful_shutdown(shutdown::signal())
     .await
@@ -514,7 +549,7 @@ async fn audit_index(
          <p class=sub>Decisions in this session, newest first.</p>{inner}</div>",
         recent.len()
     );
-    Html(page("/audit", &body, nav.egress))
+    Html(page("/audit", &body, nav))
 }
 
 fn session_cookie(headers: &HeaderMap) -> Option<&str> {
@@ -591,7 +626,7 @@ async fn index(
         "{who}<div class=card><h2>Pending approvals <span class=count>{n}</span></h2>\
          <p class=sub>Requests expire automatically. An unanswered request is denied.</p>{inner}</div>"
     );
-    let html = page("/", &body, nav.egress);
+    let html = page("/", &body, nav);
     // Poll only the idle queue. Never replace a form while someone is
     // reviewing it or typing a token into it.
     if pending.is_empty() && (actor.is_some() || !configured) {
@@ -691,10 +726,11 @@ pub(crate) fn escape(s: &str) -> String {
 const LOGO: &str = include_str!("mark.svg");
 const STYLE: &str = include_str!("console.css");
 
-pub(crate) fn page(active: &str, body: &str, egress: bool) -> String {
+pub(crate) fn page(active: &str, body: &str, nav: Nav) -> String {
     let title = match active {
         "/audit" => "Audit",
         "/egress" => "Egress",
+        "/runs" => "Runs",
         _ => "Approvals",
     };
     let tab = |href: &str, label: &str| {
@@ -705,8 +741,13 @@ pub(crate) fn page(active: &str, body: &str, egress: bool) -> String {
         };
         format!(r#"<a{current} href="{href}">{label}</a>"#)
     };
-    let egress_tab = if egress {
+    let egress_tab = if nav.egress {
         tab("/egress", "Egress")
+    } else {
+        String::new()
+    };
+    let runs_tab = if nav.runs {
+        tab("/runs", "Runs")
     } else {
         String::new()
     };
@@ -716,7 +757,7 @@ pub(crate) fn page(active: &str, body: &str, egress: bool) -> String {
         <title>{title} · pasu</title><style>{STYLE}</style></head>
         <body><header><div class=bar>
         <div class=brand><span aria-hidden=true>{LOGO}</span>pasu</div>
-        <nav aria-label="Workspace">{}{}{egress_tab}</nav>
+        <nav aria-label="Workspace">{}{}{runs_tab}{egress_tab}</nav>
         <a class=refresh href="{active}"><svg aria-hidden=true viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M14 7a6 6 0 1 0-.7 4M14 2v5H9"/></svg>Refresh</a>
         </div></header><main><div class=heading><h1>{title}</h1></div>{body}</main></body></html>"#,
         tab("/", "Approvals"),
@@ -975,16 +1016,31 @@ mod tests {
     #[test]
     fn page_hides_egress_tab_unless_dashboard_is_mounted() {
         // No dashboard → no dead /egress link.
-        assert!(!page("/", "body", false).contains("/egress"));
+        assert!(!page("/", "body", Nav::default()).contains("/egress"));
         // Dashboard mounted → the egress tab is rendered.
-        assert!(page("/", "body", true).contains("href=\"/egress\""));
+        assert!(page(
+            "/",
+            "body",
+            Nav {
+                egress: true,
+                runs: false
+            }
+        )
+        .contains("href=\"/egress\""));
         // The always-present tabs stay regardless.
-        assert!(page("/", "body", false).contains("href=\"/audit\""));
+        assert!(page("/", "body", Nav::default()).contains("href=\"/audit\""));
     }
 
     #[test]
     fn console_names_current_route_and_keeps_focus_during_review() {
-        let html = page("/audit", "body", true);
+        let html = page(
+            "/audit",
+            "body",
+            Nav {
+                egress: true,
+                runs: false,
+            },
+        );
         assert_eq!(html.matches("aria-current=").count(), 1);
         assert!(html.contains("<title>Audit · pasu</title>"));
         assert!(!html.contains("http-equiv=refresh"));
@@ -997,12 +1053,7 @@ mod tests {
             let cookie = format!("{SESSION_COOKIE}={session}");
             headers.insert(header::COOKIE, HeaderValue::from_str(&cookie).unwrap());
         }
-        let Html(html) = index(
-            State(state.clone()),
-            Extension(Nav { egress: false }),
-            headers,
-        )
-        .await;
+        let Html(html) = index(State(state.clone()), Extension(Nav::default()), headers).await;
         html
     }
 
@@ -1010,8 +1061,7 @@ mod tests {
     async fn only_the_idle_queue_refreshes_automatically() {
         let html = approvals_page(&AppState::default(), None).await;
         assert!(html.contains("http-equiv=refresh"));
-        let Html(html) =
-            audit_index(State(AuditFeed::new(3)), Extension(Nav { egress: false })).await;
+        let Html(html) = audit_index(State(AuditFeed::new(3)), Extension(Nav::default())).await;
         assert!(html.contains("No decisions recorded"));
         assert!(!html.contains("http-equiv=refresh"));
     }
@@ -1062,7 +1112,7 @@ mod tests {
         let feed = AuditFeed::new(3);
         feed.record(&rec("first"));
         feed.record(&rec("<second>"));
-        let Html(html) = audit_index(State(feed), Extension(Nav { egress: false })).await;
+        let Html(html) = audit_index(State(feed), Extension(Nav::default())).await;
         assert!(html.contains("Recent decisions"));
         assert!(html.find("&lt;second&gt;").unwrap() < html.find(">first:443<").unwrap());
         assert!(html.contains("scope=col"));

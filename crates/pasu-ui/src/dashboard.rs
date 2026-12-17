@@ -138,9 +138,14 @@ async fn deny(State(ui): State<EgressUi>, Form(f): Form<IpForm>) -> Redirect {
     Redirect::to("/egress")
 }
 
-async fn dashboard(State(ui): State<EgressUi>) -> Html<String> {
-    // The egress dashboard is, by definition, mounted here — always show its tab.
-    let egress_tab = true;
+async fn dashboard(
+    State(ui): State<EgressUi>,
+    nav: Option<axum::Extension<crate::Nav>>,
+) -> Html<String> {
+    // The egress dashboard is, by definition, mounted here — always show its
+    // tab, also when this router is used without the console's own layer.
+    let mut egress_tab = nav.map(|axum::Extension(nav)| nav).unwrap_or_default();
+    egress_tab.egress = true;
     let status_html = match ui.admin.status().await {
         Ok(s) => render_status(&s),
         Err(e) => format!(
@@ -354,7 +359,7 @@ mod tests {
     #[tokio::test]
     async fn unavailable_socket_has_no_edit_form() {
         let ui = EgressUi::new(EgressAdmin::new("/dev/null/missing.sock"), None);
-        let Html(html) = dashboard(State(ui)).await;
+        let Html(html) = dashboard(State(ui), None).await;
         assert!(html.contains("guard not reachable"));
         assert!(!html.contains("action=/egress/allow"));
     }

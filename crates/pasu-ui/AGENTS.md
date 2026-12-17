@@ -13,6 +13,15 @@ before an answer is applied, and leave the request waiting when the check
 fails. Never put a token, a digest or a session value in a URL, a page, a log
 or an error. Keep the admin socket protocol separate from kernel code.
 
+## Run timeline
+
+`/runs` reads one analysis report and nothing else. Keep it read-only: no
+form that posts and no route that writes. Take every state and every time
+from the report, never from the text of an identifier, and show a state as a
+word. A missing list is an empty one, and a missing check is `not verified`.
+Keep the list's filter, order, page and chosen row in the address so the way
+back restores them. Do not add a dependency on an analysis package.
+
 ## Verification
 
 Run `cargo test -p pasu-ui` and exercise `ui_demo` with synthetic data on loopback. Check timeout, unknown approval IDs, an unregistered and a revoked approver, a second answer, malformed values, long rows and the optional egress tab. Test mobile and desktop layouts.

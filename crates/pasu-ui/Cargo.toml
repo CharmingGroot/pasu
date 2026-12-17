@@ -10,6 +10,7 @@ include = [
     "/src/mark.svg",
     "/tests/**/*.rs",
     "/examples/**/*.rs",
+    "/examples/timeline-report.json",
     "/README.md",
     "/LICENSE",
 ]

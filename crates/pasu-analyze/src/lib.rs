@@ -593,6 +593,42 @@ fn approval(a: &Approval, whole: bool) -> Value {
     })
 }
 
+/// What each record is and when it occurred, by its key, so that a reader of
+/// the report orders and labels what the report names without opening the
+/// input again. A key that two differing records share, and a record the
+/// contract refuses, has no entry: no one time is its own.
+fn record_index(records: &[Event]) -> Value {
+    let mut unique: BTreeMap<String, Option<&Event>> = BTreeMap::new();
+    for event in records {
+        let key = Key::of(event).to_string();
+        match unique.get(&key) {
+            None => {
+                unique.insert(key, Some(event));
+            }
+            Some(Some(seen)) if *seen == event => {}
+            Some(_) => {
+                unique.insert(key, None);
+            }
+        }
+    }
+    unique
+        .into_iter()
+        .filter_map(|(key, event)| Some((key, event.filter(|e| e.validate().is_ok())?)))
+        .map(|(key, event)| {
+            let entry = json!({
+                "kind": event.kind,
+                "occurred": event.occurred,
+                "quality": event.quality,
+                "evidence": event.evidence,
+                "verdict": event.verdict,
+                "target": event.target,
+            });
+            (key, entry)
+        })
+        .collect::<serde_json::Map<String, Value>>()
+        .into()
+}
+
 /// A tool request that names no call: what it is and when, and never what
 /// the application sent with it.
 fn unlinked(request: &Unlinked) -> Value {
@@ -684,6 +720,7 @@ pub fn report(input: &Input, analysis: &Analysis) -> Value {
             .map(|a| approval(a, whole))
             .collect::<Vec<_>>(),
     });
+    out["record_index"] = record_index(&input.records);
     // Each present only when it has an entry, so a result without one is
     // the bytes it was. A reader takes a missing list for an empty one.
     if !analysis.unlinked.is_empty() {

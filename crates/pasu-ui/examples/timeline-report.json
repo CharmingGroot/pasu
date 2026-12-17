@@ -1,0 +1,1319 @@
+{
+  "approvals": [
+    {
+      "actor_id": "approver-1",
+      "actor_identified": true,
+      "answer": "pasu-proxy/3:answer-1",
+      "answer_may_be_unread": false,
+      "ask": "pasu-proxy/3:ask-1",
+      "call": "call_3a",
+      "call_from": "pasu-proxy/3:ask-1",
+      "outcome": "allowed",
+      "refusal": null,
+      "request_id": "request-3-1",
+      "response_kind": "approved",
+      "source": "pasu-proxy",
+      "target": {
+        "tool": "read_file"
+      },
+      "target_from": "pasu-proxy/3:ask-1"
+    }
+  ],
+  "complete": false,
+  "gaps": [
+    {
+      "evidence": "lost:4",
+      "occurred": {
+        "clock": "boot",
+        "ns": 6003000,
+        "precision_ns": 1000
+      },
+      "record": "pasu.ebpf/boot-6:gap:3000:9"
+    }
+  ],
+  "incidents": [
+    {
+      "causes": [
+        {
+          "action": "pasu.ebpf/boot-6:connect:3500:700",
+          "calls": [
+            "collection-gap-1/call_6a"
+          ],
+          "evidence": [
+            "app.otlp/trace-collection-gap-1:call_6a"
+          ],
+          "excluded": [
+            {
+              "call": "dedicated-workers-1/call_1a",
+              "why": "other_run"
+            },
+            {
+              "call": "dedicated-workers-1/call_1b",
+              "why": "other_run"
+            },
+            {
+              "call": "run-without-an-end-record-1/call_5a",
+              "why": "other_run"
+            },
+            {
+              "call": "shared-worker-1/call_2a",
+              "why": "other_run"
+            },
+            {
+              "call": "shared-worker-1/call_2b",
+              "why": "other_run"
+            },
+            {
+              "call": "two-concurrent-runs-1/call_0a",
+              "why": "other_run"
+            },
+            {
+              "call": "two-concurrent-runs-2/call_0b",
+              "why": "other_run"
+            }
+          ],
+          "level": "candidate",
+          "reason": {
+            "rule": "claimed_for_run"
+          }
+        }
+      ],
+      "complete": false,
+      "memberships": [
+        {
+          "level": "candidate",
+          "reason": {
+            "record": "pasu.ebpf/boot-6:gap:3000:9",
+            "rule": "gap"
+          },
+          "record": "pasu.ebpf/boot-6:connect:3500:700"
+        },
+        {
+          "level": "confirmed",
+          "reason": {
+            "rule": "contained"
+          },
+          "record": "pasu.ebpf/boot-6:exec:1200:700"
+        }
+      ],
+      "observed": [
+        {
+          "host": "203.0.113.9",
+          "kind": "connected",
+          "port": 443,
+          "process": {
+            "pid": 700,
+            "start_ns": 1200
+          },
+          "record": "pasu.ebpf/boot-6:connect:3500:700"
+        }
+      ],
+      "references": [
+        {
+          "call": "collection-gap-1/call_6a",
+          "decisions": [
+            "pasu-proxy/6:1-0"
+          ],
+          "requests": [
+            "app.otlp/trace-collection-gap-1:call_6a"
+          ]
+        }
+      ],
+      "run": "collection-gap-1"
+    },
+    {
+      "causes": [
+        {
+          "action": "pasu.ebpf/boot-1:connect:3500:710",
+          "calls": [
+            "dedicated-workers-1/call_1a"
+          ],
+          "evidence": [
+            "pasu.broker/boot-1:4201:3000:start"
+          ],
+          "excluded": [],
+          "level": "confirmed",
+          "reason": {
+            "record": "pasu.broker/boot-1:4201:3000:start",
+            "rule": "worker"
+          }
+        },
+        {
+          "action": "pasu.ebpf/boot-1:connect:3500:720",
+          "calls": [
+            "dedicated-workers-1/call_1b"
+          ],
+          "evidence": [
+            "pasu.broker/boot-1:4202:3000:start"
+          ],
+          "excluded": [],
+          "level": "confirmed",
+          "reason": {
+            "record": "pasu.broker/boot-1:4202:3000:start",
+            "rule": "worker"
+          }
+        }
+      ],
+      "complete": true,
+      "memberships": [
+        {
+          "level": "confirmed",
+          "reason": {
+            "record": "pasu.broker/boot-1:4201:3000:start",
+            "rule": "worker"
+          },
+          "record": "pasu.ebpf/boot-1:connect:3500:710"
+        },
+        {
+          "level": "confirmed",
+          "reason": {
+            "record": "pasu.broker/boot-1:4202:3000:start",
+            "rule": "worker"
+          },
+          "record": "pasu.ebpf/boot-1:connect:3500:720"
+        },
+        {
+          "level": "confirmed",
+          "reason": {
+            "record": "pasu.broker/boot-1:4201:3000:start",
+            "rule": "worker"
+          },
+          "record": "pasu.ebpf/boot-1:exec:3100:710"
+        },
+        {
+          "level": "confirmed",
+          "reason": {
+            "record": "pasu.broker/boot-1:4202:3000:start",
+            "rule": "worker"
+          },
+          "record": "pasu.ebpf/boot-1:exec:3100:720"
+        }
+      ],
+      "observed": [
+        {
+          "host": "203.0.113.9",
+          "kind": "connected",
+          "port": 443,
+          "process": {
+            "pid": 710,
+            "start_ns": 3100
+          },
+          "record": "pasu.ebpf/boot-1:connect:3500:710"
+        },
+        {
+          "host": "203.0.113.9",
+          "kind": "connected",
+          "port": 443,
+          "process": {
+            "pid": 720,
+            "start_ns": 3100
+          },
+          "record": "pasu.ebpf/boot-1:connect:3500:720"
+        }
+      ],
+      "references": [
+        {
+          "call": "dedicated-workers-1/call_1a",
+          "decisions": [
+            "pasu-proxy/1:1-0"
+          ],
+          "requests": [
+            "app.otlp/trace-dedicated-workers-1:call_1a"
+          ]
+        },
+        {
+          "call": "dedicated-workers-1/call_1b",
+          "decisions": [
+            "pasu-proxy/1:1-1"
+          ],
+          "requests": [
+            "app.otlp/trace-dedicated-workers-1:call_1b"
+          ]
+        }
+      ],
+      "run": "dedicated-workers-1"
+    },
+    {
+      "causes": [
+        {
+          "action": "pasu.ebpf/boot-5:connect:3500:700",
+          "calls": [
+            "run-without-an-end-record-1/call_5a"
+          ],
+          "evidence": [
+            "app.otlp/trace-run-without-an-end-record-1:call_5a"
+          ],
+          "excluded": [
+            {
+              "call": "collection-gap-1/call_6a",
+              "why": "other_run"
+            },
+            {
+              "call": "dedicated-workers-1/call_1a",
+              "why": "other_run"
+            },
+            {
+              "call": "dedicated-workers-1/call_1b",
+              "why": "other_run"
+            },
+            {
+              "call": "shared-worker-1/call_2a",
+              "why": "other_run"
+            },
+            {
+              "call": "shared-worker-1/call_2b",
+              "why": "other_run"
+            },
+            {
+              "call": "two-concurrent-runs-1/call_0a",
+              "why": "other_run"
+            },
+            {
+              "call": "two-concurrent-runs-2/call_0b",
+              "why": "other_run"
+            }
+          ],
+          "level": "candidate",
+          "reason": {
+            "rule": "claimed_for_run"
+          }
+        }
+      ],
+      "complete": false,
+      "memberships": [
+        {
+          "level": "candidate",
+          "reason": {
+            "rule": "not_fully_bounded"
+          },
+          "record": "pasu.ebpf/boot-5:connect:3500:700"
+        },
+        {
+          "level": "candidate",
+          "reason": {
+            "rule": "not_fully_bounded"
+          },
+          "record": "pasu.ebpf/boot-5:exec:1200:700"
+        }
+      ],
+      "observed": [
+        {
+          "host": "203.0.113.9",
+          "kind": "connected",
+          "port": 443,
+          "process": {
+            "pid": 700,
+            "start_ns": 1200
+          },
+          "record": "pasu.ebpf/boot-5:connect:3500:700"
+        }
+      ],
+      "references": [
+        {
+          "call": "run-without-an-end-record-1/call_5a",
+          "decisions": [
+            "pasu-proxy/5:1-0"
+          ],
+          "requests": [
+            "app.otlp/trace-run-without-an-end-record-1:call_5a"
+          ]
+        }
+      ],
+      "run": "run-without-an-end-record-1"
+    },
+    {
+      "causes": [
+        {
+          "action": "pasu.ebpf/boot-2:open:3500:700",
+          "calls": [
+            "shared-worker-1/call_2a",
+            "shared-worker-1/call_2b"
+          ],
+          "evidence": [
+            "app.otlp/trace-shared-worker-1:call_2a",
+            "app.otlp/trace-shared-worker-1:call_2b"
+          ],
+          "excluded": [
+            {
+              "call": "collection-gap-1/call_6a",
+              "why": "other_run"
+            },
+            {
+              "call": "dedicated-workers-1/call_1a",
+              "why": "other_run"
+            },
+            {
+              "call": "dedicated-workers-1/call_1b",
+              "why": "other_run"
+            },
+            {
+              "call": "run-without-an-end-record-1/call_5a",
+              "why": "other_run"
+            },
+            {
+              "call": "two-concurrent-runs-1/call_0a",
+              "why": "other_run"
+            },
+            {
+              "call": "two-concurrent-runs-2/call_0b",
+              "why": "other_run"
+            }
+          ],
+          "level": "candidate",
+          "reason": {
+            "rule": "claimed_for_run"
+          }
+        }
+      ],
+      "complete": true,
+      "memberships": [
+        {
+          "level": "confirmed",
+          "reason": {
+            "rule": "contained"
+          },
+          "record": "pasu.ebpf/boot-2:exec:1200:700"
+        },
+        {
+          "level": "candidate",
+          "reason": {
+            "rule": "not_fully_bounded"
+          },
+          "record": "pasu.ebpf/boot-2:open:3500:700"
+        }
+      ],
+      "observed": [
+        {
+          "kind": "opened",
+          "path": "/srv/records/secret.txt",
+          "process": {
+            "pid": 700,
+            "start_ns": 1200
+          },
+          "record": "pasu.ebpf/boot-2:open:3500:700"
+        }
+      ],
+      "references": [
+        {
+          "call": "shared-worker-1/call_2a",
+          "decisions": [
+            "pasu-proxy/2:1-0"
+          ],
+          "requests": [
+            "app.otlp/trace-shared-worker-1:call_2a"
+          ]
+        },
+        {
+          "call": "shared-worker-1/call_2b",
+          "decisions": [
+            "pasu-proxy/2:1-1"
+          ],
+          "requests": [
+            "app.otlp/trace-shared-worker-1:call_2b"
+          ]
+        }
+      ],
+      "run": "shared-worker-1"
+    },
+    {
+      "causes": [],
+      "complete": true,
+      "memberships": [],
+      "observed": [],
+      "references": [],
+      "run": "span-without-a-call-id-1"
+    },
+    {
+      "causes": [
+        {
+          "action": "pasu.ebpf/boot-0:connect:3500:700",
+          "calls": [
+            "two-concurrent-runs-1/call_0a"
+          ],
+          "evidence": [
+            "app.otlp/trace-two-concurrent-runs-1:call_0a"
+          ],
+          "excluded": [
+            {
+              "call": "collection-gap-1/call_6a",
+              "why": "other_run"
+            },
+            {
+              "call": "dedicated-workers-1/call_1a",
+              "why": "other_run"
+            },
+            {
+              "call": "dedicated-workers-1/call_1b",
+              "why": "other_run"
+            },
+            {
+              "call": "run-without-an-end-record-1/call_5a",
+              "why": "other_run"
+            },
+            {
+              "call": "shared-worker-1/call_2a",
+              "why": "other_run"
+            },
+            {
+              "call": "shared-worker-1/call_2b",
+              "why": "other_run"
+            },
+            {
+              "call": "two-concurrent-runs-2/call_0b",
+              "why": "other_run"
+            }
+          ],
+          "level": "candidate",
+          "reason": {
+            "rule": "claimed_for_run"
+          }
+        }
+      ],
+      "complete": true,
+      "memberships": [
+        {
+          "level": "confirmed",
+          "reason": {
+            "rule": "contained"
+          },
+          "record": "pasu.ebpf/boot-0:connect:3500:700"
+        },
+        {
+          "level": "confirmed",
+          "reason": {
+            "rule": "contained"
+          },
+          "record": "pasu.ebpf/boot-0:exec:1200:700"
+        }
+      ],
+      "observed": [
+        {
+          "host": "203.0.113.9",
+          "kind": "connected",
+          "port": 443,
+          "process": {
+            "pid": 700,
+            "start_ns": 1200
+          },
+          "record": "pasu.ebpf/boot-0:connect:3500:700"
+        }
+      ],
+      "references": [
+        {
+          "call": "two-concurrent-runs-1/call_0a",
+          "decisions": [],
+          "requests": [
+            "app.otlp/trace-two-concurrent-runs-1:call_0a"
+          ]
+        }
+      ],
+      "run": "two-concurrent-runs-1"
+    },
+    {
+      "causes": [
+        {
+          "action": "pasu.ebpf/boot-0:connect:3500:800",
+          "calls": [
+            "two-concurrent-runs-2/call_0b"
+          ],
+          "evidence": [
+            "app.otlp/trace-two-concurrent-runs-2:call_0b"
+          ],
+          "excluded": [
+            {
+              "call": "collection-gap-1/call_6a",
+              "why": "other_run"
+            },
+            {
+              "call": "dedicated-workers-1/call_1a",
+              "why": "other_run"
+            },
+            {
+              "call": "dedicated-workers-1/call_1b",
+              "why": "other_run"
+            },
+            {
+              "call": "run-without-an-end-record-1/call_5a",
+              "why": "other_run"
+            },
+            {
+              "call": "shared-worker-1/call_2a",
+              "why": "other_run"
+            },
+            {
+              "call": "shared-worker-1/call_2b",
+              "why": "other_run"
+            },
+            {
+              "call": "two-concurrent-runs-1/call_0a",
+              "why": "other_run"
+            }
+          ],
+          "level": "candidate",
+          "reason": {
+            "rule": "claimed_for_run"
+          }
+        }
+      ],
+      "complete": true,
+      "memberships": [
+        {
+          "level": "confirmed",
+          "reason": {
+            "rule": "contained"
+          },
+          "record": "pasu.ebpf/boot-0:connect:3500:800"
+        },
+        {
+          "level": "confirmed",
+          "reason": {
+            "rule": "contained"
+          },
+          "record": "pasu.ebpf/boot-0:exec:2200:800"
+        }
+      ],
+      "observed": [
+        {
+          "host": "203.0.113.9",
+          "kind": "connected",
+          "port": 443,
+          "process": {
+            "pid": 800,
+            "start_ns": 2200
+          },
+          "record": "pasu.ebpf/boot-0:connect:3500:800"
+        }
+      ],
+      "references": [
+        {
+          "call": "two-concurrent-runs-2/call_0b",
+          "decisions": [],
+          "requests": [
+            "app.otlp/trace-two-concurrent-runs-2:call_0b"
+          ]
+        }
+      ],
+      "run": "two-concurrent-runs-2"
+    }
+  ],
+  "input": {
+    "evicted": 0,
+    "legacy": 0,
+    "records": 50,
+    "rejected": 0,
+    "skipped": 0
+  },
+  "integrity": [],
+  "notes": [
+    {
+      "kind": "gap",
+      "record": "pasu.ebpf/boot-6:gap:3000:9"
+    },
+    {
+      "kind": "open_run",
+      "run": "run-without-an-end-record-1"
+    }
+  ],
+  "record_index": {
+    "app.otlp/5b8efff798038104d269b633813fc60c:00f067aa0ba902b7": {
+      "evidence": "otel:5b8efff798038104d269b633813fc60c/00f067aa0ba902b7",
+      "kind": "tool_request",
+      "occurred": {
+        "clock": "unix",
+        "ns": 1800000000000000005,
+        "precision_ns": 1
+      },
+      "quality": "observed",
+      "target": {
+        "tool": "read_file"
+      },
+      "verdict": null
+    },
+    "app.otlp/trace-collection-gap-1:call_6a": {
+      "evidence": "app.otlp:trace-collection-gap-1:call_6a",
+      "kind": "tool_request",
+      "occurred": {
+        "clock": "unix",
+        "ns": 1800000002000000000,
+        "precision_ns": 3000000000
+      },
+      "quality": "observed",
+      "target": {
+        "tool": "read_file"
+      },
+      "verdict": null
+    },
+    "app.otlp/trace-dedicated-workers-1:call_1a": {
+      "evidence": "app.otlp:trace-dedicated-workers-1:call_1a",
+      "kind": "tool_request",
+      "occurred": {
+        "clock": "unix",
+        "ns": 1800000002000000000,
+        "precision_ns": 3000000000
+      },
+      "quality": "observed",
+      "target": {
+        "tool": "read_file"
+      },
+      "verdict": null
+    },
+    "app.otlp/trace-dedicated-workers-1:call_1b": {
+      "evidence": "app.otlp:trace-dedicated-workers-1:call_1b",
+      "kind": "tool_request",
+      "occurred": {
+        "clock": "unix",
+        "ns": 1800000002000000000,
+        "precision_ns": 3000000000
+      },
+      "quality": "observed",
+      "target": {
+        "tool": "read_file"
+      },
+      "verdict": null
+    },
+    "app.otlp/trace-run-without-an-end-record-1:call_5a": {
+      "evidence": "app.otlp:trace-run-without-an-end-record-1:call_5a",
+      "kind": "tool_request",
+      "occurred": {
+        "clock": "unix",
+        "ns": 1800000002000000000,
+        "precision_ns": 3000000000
+      },
+      "quality": "observed",
+      "target": {
+        "tool": "read_file"
+      },
+      "verdict": null
+    },
+    "app.otlp/trace-shared-worker-1:call_2a": {
+      "evidence": "app.otlp:trace-shared-worker-1:call_2a",
+      "kind": "tool_request",
+      "occurred": {
+        "clock": "unix",
+        "ns": 1800000002000000000,
+        "precision_ns": 3000000000
+      },
+      "quality": "observed",
+      "target": {
+        "tool": "read_file"
+      },
+      "verdict": null
+    },
+    "app.otlp/trace-shared-worker-1:call_2b": {
+      "evidence": "app.otlp:trace-shared-worker-1:call_2b",
+      "kind": "tool_request",
+      "occurred": {
+        "clock": "unix",
+        "ns": 1800000002000000000,
+        "precision_ns": 3000000000
+      },
+      "quality": "observed",
+      "target": {
+        "tool": "read_file"
+      },
+      "verdict": null
+    },
+    "app.otlp/trace-two-concurrent-runs-1:call_0a": {
+      "evidence": "app.otlp:trace-two-concurrent-runs-1:call_0a",
+      "kind": "tool_request",
+      "occurred": {
+        "clock": "unix",
+        "ns": 1800000002000000000,
+        "precision_ns": 3000000000
+      },
+      "quality": "observed",
+      "target": {
+        "tool": "read_file"
+      },
+      "verdict": null
+    },
+    "app.otlp/trace-two-concurrent-runs-2:call_0b": {
+      "evidence": "app.otlp:trace-two-concurrent-runs-2:call_0b",
+      "kind": "tool_request",
+      "occurred": {
+        "clock": "unix",
+        "ns": 1800000002000000000,
+        "precision_ns": 3000000000
+      },
+      "quality": "observed",
+      "target": {
+        "tool": "read_file"
+      },
+      "verdict": null
+    },
+    "pasu-proxy/1:1-0": {
+      "evidence": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+      "kind": "decision",
+      "occurred": {
+        "clock": "unix",
+        "ns": 1800000002000000100,
+        "precision_ns": 1000
+      },
+      "quality": "observed",
+      "target": {
+        "tool": "read_file"
+      },
+      "verdict": "allow"
+    },
+    "pasu-proxy/1:1-1": {
+      "evidence": "sha256:0000000000000000000000000000000000000000000000000000000000000001",
+      "kind": "decision",
+      "occurred": {
+        "clock": "unix",
+        "ns": 1800000002000000100,
+        "precision_ns": 1000
+      },
+      "quality": "observed",
+      "target": {
+        "tool": "read_file"
+      },
+      "verdict": "allow"
+    },
+    "pasu-proxy/2:1-0": {
+      "evidence": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+      "kind": "decision",
+      "occurred": {
+        "clock": "unix",
+        "ns": 1800000002000000100,
+        "precision_ns": 1000
+      },
+      "quality": "observed",
+      "target": {
+        "tool": "read_file"
+      },
+      "verdict": "allow"
+    },
+    "pasu-proxy/2:1-1": {
+      "evidence": "sha256:0000000000000000000000000000000000000000000000000000000000000001",
+      "kind": "decision",
+      "occurred": {
+        "clock": "unix",
+        "ns": 1800000002000000100,
+        "precision_ns": 1000
+      },
+      "quality": "observed",
+      "target": {
+        "tool": "read_file"
+      },
+      "verdict": "allow"
+    },
+    "pasu-proxy/3:answer-1": {
+      "evidence": "pasu-proxy:answer-1",
+      "kind": "decision",
+      "occurred": {
+        "clock": "unix",
+        "ns": 1800000000000000008,
+        "precision_ns": 1
+      },
+      "quality": "observed",
+      "target": {
+        "tool": "read_file"
+      },
+      "verdict": "allow"
+    },
+    "pasu-proxy/3:ask-1": {
+      "evidence": "pasu-proxy:ask-1",
+      "kind": "decision",
+      "occurred": {
+        "clock": "unix",
+        "ns": 1800000000000000005,
+        "precision_ns": 1
+      },
+      "quality": "observed",
+      "target": {
+        "tool": "read_file"
+      },
+      "verdict": "ask"
+    },
+    "pasu-proxy/4:allow-1": {
+      "evidence": "pasu-proxy:allow-1",
+      "kind": "decision",
+      "occurred": {
+        "clock": "unix",
+        "ns": 1800000000000000007,
+        "precision_ns": 1
+      },
+      "quality": "observed",
+      "target": {
+        "tool": "read_file"
+      },
+      "verdict": "allow"
+    },
+    "pasu-proxy/5:1-0": {
+      "evidence": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+      "kind": "decision",
+      "occurred": {
+        "clock": "unix",
+        "ns": 1800000002000000100,
+        "precision_ns": 1000
+      },
+      "quality": "observed",
+      "target": {
+        "tool": "read_file"
+      },
+      "verdict": "allow"
+    },
+    "pasu-proxy/6:1-0": {
+      "evidence": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+      "kind": "decision",
+      "occurred": {
+        "clock": "unix",
+        "ns": 1800000002000000100,
+        "precision_ns": 1000
+      },
+      "quality": "observed",
+      "target": {
+        "tool": "read_file"
+      },
+      "verdict": "allow"
+    },
+    "pasu.broker/boot-1:4201:3000:end": {
+      "evidence": "pasu.broker:boot-1:4201:3000:end",
+      "kind": "run_end",
+      "occurred": {
+        "clock": "boot",
+        "ns": 1004000,
+        "precision_ns": 1
+      },
+      "quality": "observed",
+      "target": null,
+      "verdict": null
+    },
+    "pasu.broker/boot-1:4201:3000:start": {
+      "evidence": "pasu.broker:boot-1:4201:3000:start",
+      "kind": "run_start",
+      "occurred": {
+        "clock": "boot",
+        "ns": 1003000,
+        "precision_ns": 1
+      },
+      "quality": "observed",
+      "target": null,
+      "verdict": null
+    },
+    "pasu.broker/boot-1:4202:3000:end": {
+      "evidence": "pasu.broker:boot-1:4202:3000:end",
+      "kind": "run_end",
+      "occurred": {
+        "clock": "boot",
+        "ns": 1004000,
+        "precision_ns": 1
+      },
+      "quality": "observed",
+      "target": null,
+      "verdict": null
+    },
+    "pasu.broker/boot-1:4202:3000:start": {
+      "evidence": "pasu.broker:boot-1:4202:3000:start",
+      "kind": "run_start",
+      "occurred": {
+        "clock": "boot",
+        "ns": 1003000,
+        "precision_ns": 1
+      },
+      "quality": "observed",
+      "target": null,
+      "verdict": null
+    },
+    "pasu.ebpf/boot-0:connect:3500:700": {
+      "evidence": "pasu.ebpf:boot-0:connect:3500:700",
+      "kind": "connect_attempt",
+      "occurred": {
+        "clock": "boot",
+        "ns": 3500,
+        "precision_ns": 1
+      },
+      "quality": "observed",
+      "target": {
+        "endpoint": {
+          "host": "203.0.113.9",
+          "port": 443
+        }
+      },
+      "verdict": null
+    },
+    "pasu.ebpf/boot-0:connect:3500:800": {
+      "evidence": "pasu.ebpf:boot-0:connect:3500:800",
+      "kind": "connect_attempt",
+      "occurred": {
+        "clock": "boot",
+        "ns": 3500,
+        "precision_ns": 1
+      },
+      "quality": "observed",
+      "target": {
+        "endpoint": {
+          "host": "203.0.113.9",
+          "port": 443
+        }
+      },
+      "verdict": null
+    },
+    "pasu.ebpf/boot-0:exec:1200:700": {
+      "evidence": "pasu.ebpf:boot-0:exec:1200:700",
+      "kind": "process_start",
+      "occurred": {
+        "clock": "boot",
+        "ns": 1200,
+        "precision_ns": 1
+      },
+      "quality": "observed",
+      "target": {
+        "path": "/usr/bin/tool-server"
+      },
+      "verdict": null
+    },
+    "pasu.ebpf/boot-0:exec:2200:800": {
+      "evidence": "pasu.ebpf:boot-0:exec:2200:800",
+      "kind": "process_start",
+      "occurred": {
+        "clock": "boot",
+        "ns": 2200,
+        "precision_ns": 1
+      },
+      "quality": "observed",
+      "target": {
+        "path": "/usr/bin/tool-server"
+      },
+      "verdict": null
+    },
+    "pasu.ebpf/boot-1:connect:3500:710": {
+      "evidence": "pasu.ebpf:boot-1:connect:3500:710",
+      "kind": "connect_attempt",
+      "occurred": {
+        "clock": "boot",
+        "ns": 1003500,
+        "precision_ns": 1
+      },
+      "quality": "observed",
+      "target": {
+        "endpoint": {
+          "host": "203.0.113.9",
+          "port": 443
+        }
+      },
+      "verdict": null
+    },
+    "pasu.ebpf/boot-1:connect:3500:720": {
+      "evidence": "pasu.ebpf:boot-1:connect:3500:720",
+      "kind": "connect_attempt",
+      "occurred": {
+        "clock": "boot",
+        "ns": 1003500,
+        "precision_ns": 1
+      },
+      "quality": "observed",
+      "target": {
+        "endpoint": {
+          "host": "203.0.113.9",
+          "port": 443
+        }
+      },
+      "verdict": null
+    },
+    "pasu.ebpf/boot-1:exec:3100:710": {
+      "evidence": "pasu.ebpf:boot-1:exec:3100:710",
+      "kind": "process_start",
+      "occurred": {
+        "clock": "boot",
+        "ns": 1003100,
+        "precision_ns": 1
+      },
+      "quality": "observed",
+      "target": {
+        "path": "/usr/bin/tool-server"
+      },
+      "verdict": null
+    },
+    "pasu.ebpf/boot-1:exec:3100:720": {
+      "evidence": "pasu.ebpf:boot-1:exec:3100:720",
+      "kind": "process_start",
+      "occurred": {
+        "clock": "boot",
+        "ns": 1003100,
+        "precision_ns": 1
+      },
+      "quality": "observed",
+      "target": {
+        "path": "/usr/bin/tool-server"
+      },
+      "verdict": null
+    },
+    "pasu.ebpf/boot-2:exec:1200:700": {
+      "evidence": "pasu.ebpf:boot-2:exec:1200:700",
+      "kind": "process_start",
+      "occurred": {
+        "clock": "boot",
+        "ns": 2001200,
+        "precision_ns": 1
+      },
+      "quality": "observed",
+      "target": {
+        "path": "/usr/bin/tool-server"
+      },
+      "verdict": null
+    },
+    "pasu.ebpf/boot-2:open:3500:700": {
+      "evidence": "pasu.ebpf:boot-2:open:3500:700",
+      "kind": "file_access",
+      "occurred": {
+        "clock": "boot",
+        "ns": 2003500,
+        "precision_ns": 1
+      },
+      "quality": "partial",
+      "target": {
+        "path": "/srv/records/secret.txt"
+      },
+      "verdict": null
+    },
+    "pasu.ebpf/boot-5:connect:3500:700": {
+      "evidence": "pasu.ebpf:boot-5:connect:3500:700",
+      "kind": "connect_attempt",
+      "occurred": {
+        "clock": "boot",
+        "ns": 5003500,
+        "precision_ns": 1
+      },
+      "quality": "observed",
+      "target": {
+        "endpoint": {
+          "host": "203.0.113.9",
+          "port": 443
+        }
+      },
+      "verdict": null
+    },
+    "pasu.ebpf/boot-5:exec:1200:700": {
+      "evidence": "pasu.ebpf:boot-5:exec:1200:700",
+      "kind": "process_start",
+      "occurred": {
+        "clock": "boot",
+        "ns": 5001200,
+        "precision_ns": 1
+      },
+      "quality": "observed",
+      "target": {
+        "path": "/usr/bin/tool-server"
+      },
+      "verdict": null
+    },
+    "pasu.ebpf/boot-6:connect:3500:700": {
+      "evidence": "pasu.ebpf:boot-6:connect:3500:700",
+      "kind": "connect_attempt",
+      "occurred": {
+        "clock": "boot",
+        "ns": 6003500,
+        "precision_ns": 1
+      },
+      "quality": "observed",
+      "target": {
+        "endpoint": {
+          "host": "203.0.113.9",
+          "port": 443
+        }
+      },
+      "verdict": null
+    },
+    "pasu.ebpf/boot-6:exec:1200:700": {
+      "evidence": "pasu.ebpf:boot-6:exec:1200:700",
+      "kind": "process_start",
+      "occurred": {
+        "clock": "boot",
+        "ns": 6001200,
+        "precision_ns": 1
+      },
+      "quality": "observed",
+      "target": {
+        "path": "/usr/bin/tool-server"
+      },
+      "verdict": null
+    },
+    "pasu.ebpf/boot-6:gap:3000:9": {
+      "evidence": "lost:4",
+      "kind": "gap",
+      "occurred": {
+        "clock": "boot",
+        "ns": 6003000,
+        "precision_ns": 1000
+      },
+      "quality": "unknown",
+      "target": null,
+      "verdict": null
+    },
+    "pasu.run/boot-0:4101:1000:end": {
+      "evidence": "pasu.run:boot-0:4101:1000:end",
+      "kind": "run_end",
+      "occurred": {
+        "clock": "boot",
+        "ns": 9000,
+        "precision_ns": 1
+      },
+      "quality": "observed",
+      "target": null,
+      "verdict": null
+    },
+    "pasu.run/boot-0:4101:1000:start": {
+      "evidence": "pasu.run:boot-0:4101:1000:start",
+      "kind": "run_start",
+      "occurred": {
+        "clock": "boot",
+        "ns": 1000,
+        "precision_ns": 1
+      },
+      "quality": "observed",
+      "target": null,
+      "verdict": null
+    },
+    "pasu.run/boot-0:4102:2000:end": {
+      "evidence": "pasu.run:boot-0:4102:2000:end",
+      "kind": "run_end",
+      "occurred": {
+        "clock": "boot",
+        "ns": 9500,
+        "precision_ns": 1
+      },
+      "quality": "observed",
+      "target": null,
+      "verdict": null
+    },
+    "pasu.run/boot-0:4102:2000:start": {
+      "evidence": "pasu.run:boot-0:4102:2000:start",
+      "kind": "run_start",
+      "occurred": {
+        "clock": "boot",
+        "ns": 2000,
+        "precision_ns": 1
+      },
+      "quality": "observed",
+      "target": null,
+      "verdict": null
+    },
+    "pasu.run/boot-1:4101:1000:end": {
+      "evidence": "pasu.run:boot-1:4101:1000:end",
+      "kind": "run_end",
+      "occurred": {
+        "clock": "boot",
+        "ns": 1009000,
+        "precision_ns": 1
+      },
+      "quality": "observed",
+      "target": null,
+      "verdict": null
+    },
+    "pasu.run/boot-1:4101:1000:start": {
+      "evidence": "pasu.run:boot-1:4101:1000:start",
+      "kind": "run_start",
+      "occurred": {
+        "clock": "boot",
+        "ns": 1001000,
+        "precision_ns": 1
+      },
+      "quality": "observed",
+      "target": null,
+      "verdict": null
+    },
+    "pasu.run/boot-2:4101:1000:end": {
+      "evidence": "pasu.run:boot-2:4101:1000:end",
+      "kind": "run_end",
+      "occurred": {
+        "clock": "boot",
+        "ns": 2009000,
+        "precision_ns": 1
+      },
+      "quality": "observed",
+      "target": null,
+      "verdict": null
+    },
+    "pasu.run/boot-2:4101:1000:start": {
+      "evidence": "pasu.run:boot-2:4101:1000:start",
+      "kind": "run_start",
+      "occurred": {
+        "clock": "boot",
+        "ns": 2001000,
+        "precision_ns": 1
+      },
+      "quality": "observed",
+      "target": null,
+      "verdict": null
+    },
+    "pasu.run/boot-4:4101:1000:end": {
+      "evidence": "pasu.run:boot-4:4101:1000:end",
+      "kind": "run_end",
+      "occurred": {
+        "clock": "boot",
+        "ns": 4009000,
+        "precision_ns": 1
+      },
+      "quality": "observed",
+      "target": null,
+      "verdict": null
+    },
+    "pasu.run/boot-4:4101:1000:start": {
+      "evidence": "pasu.run:boot-4:4101:1000:start",
+      "kind": "run_start",
+      "occurred": {
+        "clock": "boot",
+        "ns": 4001000,
+        "precision_ns": 1
+      },
+      "quality": "observed",
+      "target": null,
+      "verdict": null
+    },
+    "pasu.run/boot-5:4101:1000:start": {
+      "evidence": "pasu.run:boot-5:4101:1000:start",
+      "kind": "run_start",
+      "occurred": {
+        "clock": "boot",
+        "ns": 5001000,
+        "precision_ns": 1
+      },
+      "quality": "observed",
+      "target": null,
+      "verdict": null
+    },
+    "pasu.run/boot-6:4101:1000:end": {
+      "evidence": "pasu.run:boot-6:4101:1000:end",
+      "kind": "run_end",
+      "occurred": {
+        "clock": "boot",
+        "ns": 6009000,
+        "precision_ns": 1
+      },
+      "quality": "observed",
+      "target": null,
+      "verdict": null
+    },
+    "pasu.run/boot-6:4101:1000:start": {
+      "evidence": "pasu.run:boot-6:4101:1000:start",
+      "kind": "run_start",
+      "occurred": {
+        "clock": "boot",
+        "ns": 6001000,
+        "precision_ns": 1
+      },
+      "quality": "observed",
+      "target": null,
+      "verdict": null
+    }
+  },
+  "rules": "pasu-correlation/2",
+  "unattributed": [],
+  "unlinked_tool_requests": [
+    {
+      "claimed_run": "span-without-a-call-id-1",
+      "evidence": "otel:5b8efff798038104d269b633813fc60c/00f067aa0ba902b7",
+      "occurred": {
+        "clock": "unix",
+        "ns": 1800000000000000005,
+        "precision_ns": 1
+      },
+      "quality": "observed",
+      "reason": "missing_call_id",
+      "record": "app.otlp/5b8efff798038104d269b633813fc60c:00f067aa0ba902b7",
+      "source": "app.otlp",
+      "tool": "read_file"
+    }
+  ]
+}

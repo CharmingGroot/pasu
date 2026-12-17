@@ -3,6 +3,7 @@
 //!
 //!   cargo run -p pasu-ui --example ui_demo
 //!   open http://127.0.0.1:8787/egress
+//!   open http://127.0.0.1:8787/runs
 //!
 //! The mock speaks the same newline/JSON admin protocol as pasu-egress (M10),
 //! with an in-memory allowlist you can edit from the dashboard.
@@ -100,7 +101,19 @@ async fn main() -> std::io::Result<()> {
         access.login_url(addr),
         sock.display()
     );
-    pasu_ui::serve_all(addr, approver.state(), feed, Some(egress), access).await
+    // The run timeline, from the report of the synthetic scenes of
+    // SPEC/timeline. Two of its runs overlap in time.
+    let timeline = pasu_ui::timeline::Timeline::from_json(include_str!("timeline-report.json"))
+        .map_err(std::io::Error::other)?;
+    pasu_ui::serve_views(
+        addr,
+        approver.state(),
+        feed,
+        Some(egress),
+        Some(timeline),
+        access,
+    )
+    .await
 }
 
 fn handle(line: &str, allow: &Allow) -> String {
