@@ -40,6 +40,11 @@ tokio = { workspace = true, features = [
     "signal",
 ] }
 
+# O_NONBLOCK, so that opening a report path that is a FIFO does not wait.
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
 [dev-dependencies]
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "sync", "time", "signal"] }
 tower = { version = "0.5", features = ["util"] }
+tempfile = "3"
