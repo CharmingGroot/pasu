@@ -70,7 +70,7 @@ class BrokerRecords(unittest.TestCase):
             with open(records, encoding="utf-8") as log:
                 lines = [json.loads(line) for line in log]
         self.assertEqual(len(lines), 4)
-        self.assertEqual({line["version"] for line in lines}, {1})
+        self.assertEqual({line["version"] for line in lines}, {2})
         self.assertEqual(len({line["session"] for line in lines}), 1)
         by_request = {}
         for line in lines:

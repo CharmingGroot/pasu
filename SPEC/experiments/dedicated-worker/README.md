@@ -20,6 +20,8 @@ default of pasu changes because of it.
 | `sdk_server.py` | A tool server on the official MCP Python SDK, with one tool that holds and reports where it ran |
 | `sdk_measure.py` | Two calls on one stdio session with the SDK's own client, measured |
 | `test_sdk_measure.py` | The measurement as checks. Skipped where the SDK is not installed |
+| `cgroup_measure.py` | Two calls at once with each worker under its own `pasu run`, and the shared control. Privileged Linux |
+| `test_cgroups.py` | The refusals, which run anywhere, and the measurement, which is skipped without privileged Linux |
 
 `server.py` is a stand-in that speaks newline-delimited JSON-RPC with
 `initialize`, `tools/list` and `tools/call`. It is not an MCP implementation.
@@ -77,17 +79,60 @@ it: the value is the caller's claim, like a call identifier an application
 exports. Nothing here raises it to a link with an approval or with a model's
 call, and no model or approval path was run.
 
+## Measured with a cgroup for each worker
+
+With `--launch` the dedicated server starts every worker through a launcher,
+here `pasu run`: a cgroup of its own, an egress filter of its own and records
+of its own, with the broker's request key as the run identifier. The server
+gives the request to the worker only after it has seen, in the cgroup the
+launcher named, the worker and nothing else. Until then the worker has been
+told nothing. A launcher puts its child in the cgroup before it starts the
+worker there, so the cgroup is looked at until it holds the worker alone or
+the time is up.
+
+```sh
+sudo PASU_E2E_KERNEL=1 PASU_BIN=... PASU_ANALYZE_BIN=... PASU_POLICY=... \
+    python SPEC/experiments/dedicated-worker/test_cgroups.py -v
+```
+
+Measured on Linux 7.0 arm64, twenty runs with the same result. The records
+were replayed with `pasu-analyze replay --launcher pasu.run`:
+
+| Question | Dedicated, one `pasu run` per worker | Shared, the server under one `pasu run` |
+| --- | --- | --- |
+| Were both calls open at once? | Yes | Yes |
+| Runs recorded | Two, named by the two request keys | One |
+| The open of marker `a` | In the run of call 1 only | In the server's run |
+| The open of marker `b` | In the run of call 2 only | In the same run |
+| Level of that run membership | `candidate`, rule `not_fully_bounded` | `candidate`, rule `not_fully_bounded` |
+| A call named as the cause | None | None |
+| Placement seen before the request was given | Yes, for both workers, in two cgroups | Not applicable |
+
+So with one worker per call, the two calls' file opens are recorded apart, in
+two runs that do not mix, and each run is tied to one tool request by the
+broker's own key. On the shared path both opens are in one run and nothing
+says which call made which. On neither path is a model's call named: there
+is no model here, and a tool request is not a model's approval.
+
+A worker whose placement cannot be seen is refused and told nothing:
+
+| Launcher | Result |
+| --- | --- |
+| Names no cgroup | Refused |
+| Names a cgroup that holds nothing | Refused |
+| Names a cgroup that holds something else than the worker | Refused |
+
 ## Not shown, and not claimed
 
-- **Kernel observation.** Whether the open of each marker file is observed and
-  attributed to the right worker needs the guard and privileged Linux. The
-  expected result for the shared path is that both answer keys give the same
-  records, so no call may be confirmed.
-- **Cgroup placement.** A worker is started as a plain child process here.
-  The decision calls for two sibling cgroups under a test scope, each with
-  its own guard and observation instance, checked before the worker's first
-  action. Nothing here creates a cgroup.
-- **Egress limits on a worker.** Not attached, not tested.
+- **A confirmed membership.** The open of a marker is a `candidate` member of
+  its run on both paths, by the rule `not_fully_bounded`. What would make it
+  `confirmed` is not examined here.
+- **Egress limits on a worker.** Every worker's launcher attaches its own
+  egress filter. A connection a worker is denied is not exercised: the tool
+  opens a file and connects to nothing.
+- **A worker that leaves its cgroup, a child that stays behind, a worker
+  reused for a second request, and a request cancelled before it runs.**
+- **A broker that fails between the check and the request.**
 - **The real client on the dedicated path.** The SDK's client and server
   are measured above on the shared path. The SDK's client against the
   dedicated `server.py`, with one worker per call, is not run yet.
