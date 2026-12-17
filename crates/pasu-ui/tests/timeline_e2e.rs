@@ -1,0 +1,304 @@
+//! The run timeline, shown from the report of the synthetic scenes in
+//! `SPEC/timeline`. The view is read-only and behind the same access token
+//! as every other page.
+
+use axum::body::Body;
+use axum::http::{header, Method, Request, StatusCode};
+use axum::Router;
+use pasu_ui::timeline::Timeline;
+use pasu_ui::{router, router_with_views, Access, AuditFeed, UiApprover};
+use serde_json::{json, Value};
+use tower::ServiceExt;
+
+const REPORT: &str = include_str!("../examples/timeline-report.json");
+const ADDR: &str = "127.0.0.1:8790";
+
+struct Console {
+    app: Router,
+    token: String,
+}
+
+fn console(report: Value) -> Console {
+    let access = Access::generate().unwrap();
+    let url = access.login_url(ADDR.parse().unwrap());
+    let token = url.split_once("token=").unwrap().1.to_string();
+    let timeline = Timeline::from_report(report).unwrap();
+    let app = router_with_views(
+        UiApprover::new().state(),
+        AuditFeed::new(4),
+        None,
+        Some(timeline),
+        access,
+    );
+    Console { app, token }
+}
+
+fn scenes() -> Console {
+    console(serde_json::from_str(REPORT).unwrap())
+}
+
+impl Console {
+    async fn send(&self, method: Method, path: &str, signed_in: bool) -> (StatusCode, String) {
+        let mut request = Request::builder().method(method).uri(path);
+        if signed_in {
+            request = request.header(header::COOKIE, format!("pasu_ui={}", self.token));
+        }
+        let response = self
+            .app
+            .clone()
+            .oneshot(request.body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        let status = response.status();
+        let body = axum::body::to_bytes(response.into_body(), 1 << 22)
+            .await
+            .unwrap();
+        (status, String::from_utf8(body.to_vec()).unwrap())
+    }
+
+    async fn get(&self, path: &str) -> String {
+        let (status, body) = self.send(Method::GET, path, true).await;
+        assert_eq!(status, StatusCode::OK, "{path}");
+        body
+    }
+}
+
+/// The table row of `run` in a list page.
+fn row<'a>(html: &'a str, run: &str) -> &'a str {
+    html.split("<tr>")
+        .find(|row| row.contains(&format!(">{run}</a>")))
+        .unwrap_or_else(|| panic!("no row for {run}"))
+}
+
+#[tokio::test]
+async fn the_timeline_needs_the_access_token_like_every_page() {
+    let console = scenes();
+    for path in ["/runs", "/runs/run?id=two-concurrent-runs-1"] {
+        let (status, body) = console.send(Method::GET, path, false).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED, "{path}");
+        assert!(!body.contains("two-concurrent-runs"), "{path}");
+    }
+    // A console that was given no report has no such page and no tab to it.
+    let access = Access::generate().unwrap();
+    let url = access.login_url(ADDR.parse().unwrap());
+    let plain = Console {
+        app: router(UiApprover::new().state(), AuditFeed::new(4), access),
+        token: url.split_once("token=").unwrap().1.to_string(),
+    };
+    assert_eq!(
+        plain.send(Method::GET, "/runs", true).await.0,
+        StatusCode::NOT_FOUND
+    );
+    assert!(!plain.get("/audit").await.contains("href=\"/runs\""));
+    assert!(scenes().get("/audit").await.contains("href=\"/runs\""));
+}
+
+#[tokio::test]
+async fn the_timeline_changes_nothing() {
+    let console = scenes();
+    for path in ["/runs", "/runs/run?id=two-concurrent-runs-1"] {
+        for method in [Method::POST, Method::PUT, Method::DELETE] {
+            let (status, _) = console.send(method, path, true).await;
+            assert_eq!(status, StatusCode::METHOD_NOT_ALLOWED, "{path}");
+        }
+        let html = console.get(path).await;
+        // The only form is the filter, and it reads.
+        assert!(!html.to_lowercase().contains("method=post"), "{path}");
+        assert!(!html.contains("/decision"), "{path}");
+    }
+}
+
+#[tokio::test]
+async fn two_concurrent_runs_are_listed_apart_and_never_share_an_action() {
+    let console = scenes();
+    let list = console.get("/runs").await;
+    assert!(row(&list, "two-concurrent-runs-1").contains("end recorded"));
+    assert!(row(&list, "two-concurrent-runs-2").contains("0 of 1 confirmed"));
+    let one = console.get("/runs/run?id=two-concurrent-runs-1").await;
+    let two = console.get("/runs/run?id=two-concurrent-runs-2").await;
+    assert!(one.contains("boot-0:connect:3500:700") && !one.contains("boot-0:connect:3500:800"));
+    assert!(two.contains("boot-0:connect:3500:800") && !two.contains("boot-0:connect:3500:700"));
+    assert!(one.contains("call_0a") && !one.contains("call_0b"));
+    // Membership is confirmed and the cause is a candidate, each as a word.
+    assert!(
+        one.contains("in this run: <span class=\"pill pill-ok\">confirmed</span>"),
+        "{one}"
+    );
+    assert!(
+        one.contains("cause: <span class=\"pill pill-warn\">candidate</span>"),
+        "{one}"
+    );
+}
+
+#[tokio::test]
+async fn a_cause_with_two_calls_shows_both_and_picks_neither() {
+    let console = scenes();
+    let shared = console.get("/runs/run?id=shared-worker-1").await;
+    assert!(shared.contains("one of 2 calls, none picked"), "{shared}");
+    assert!(shared.contains("call_2a") && shared.contains("call_2b"));
+    let dedicated = console.get("/runs/run?id=dedicated-workers-1").await;
+    assert!(!dedicated.contains("none picked"));
+    assert_eq!(
+        dedicated
+            .matches("cause: <span class=\"pill pill-ok\">confirmed</span>")
+            .count(),
+        2
+    );
+    assert!(dedicated.contains("rule worker"));
+}
+
+#[tokio::test]
+async fn a_missing_end_a_gap_and_an_unlinked_request_are_states_of_their_own() {
+    let console = scenes();
+    let list = console.get("/runs").await;
+    let open = row(&list, "run-without-an-end-record-1");
+    assert!(open.contains("no end record") && !open.contains("end recorded"));
+    assert!(open.contains("incomplete"));
+    // A run under a gap has its end record and is incomplete all the same.
+    let gap = row(&list, "collection-gap-1");
+    assert!(gap.contains("end recorded") && gap.contains("incomplete"));
+    assert!(list.contains("collection gap") && list.contains("boot 6003000 ns ±1000"));
+    // The request that names no call: once, beside the runs, linked to none.
+    assert_eq!(list.matches("00f067aa0ba902b7").count(), 1);
+    assert!(list.contains("not linked") && list.contains("claims span-without-a-call-id-1"));
+    let run = console.get("/runs/run?id=span-without-a-call-id-1").await;
+    assert!(!run.contains("00f067aa0ba902b7"));
+    assert!(run.contains("names no request, decision or action"));
+    // The approval is beside the runs too.
+    assert!(list.contains("request-3-1") && list.contains("approver-1"));
+    // The whole report is incomplete, and no page says it was verified.
+    assert!(list.contains("Result of the whole report: <span class=\"pill pill-warn\">incomplete"));
+    assert!(list.contains("Integrity: not verified") && run.contains("Integrity: not verified"));
+    assert!(!list.contains("matches itself"));
+}
+
+#[tokio::test]
+async fn times_of_different_clocks_are_shown_apart_and_in_order() {
+    let console = scenes();
+    let run = console.get("/runs/run?id=dedicated-workers-1").await;
+    let boot = run.find("Clock: boot").unwrap();
+    let unix = run.find("Clock: unix").unwrap();
+    assert!(boot < unix);
+    // Under the boot clock the connects, and under the Unix clock the
+    // requests before the decisions, as their records say.
+    let request = run.find("trace-dedicated-workers-1:call_1a").unwrap();
+    let decision = run.find("pasu-proxy/1:1-0").unwrap();
+    assert!(unix < request && request < decision);
+    assert!(run[boot..unix].contains("boot-1:connect:3500:710"));
+}
+
+#[tokio::test]
+async fn the_way_back_restores_the_filter_the_order_the_page_and_the_row() {
+    let console = scenes();
+    let list = console
+        .get("/runs?q=concurrent&state=complete&sort=run-desc")
+        .await;
+    assert!(list.contains("value=\"concurrent\""));
+    assert!(list.contains("<option value=\"run-desc\" selected>"));
+    assert!(list.contains("<option value=\"complete\" selected>"));
+    let first = list.find(">two-concurrent-runs-2</a>").unwrap();
+    let second = list.find(">two-concurrent-runs-1</a>").unwrap();
+    assert!(first < second);
+    assert!(!list.contains(">shared-worker-1</a>"));
+    // The row's link carries where the list was, and which row was chosen.
+    let link = "/runs/run?id=two-concurrent-runs-1&amp;back=q%3Dconcurrent%26state%3Dcomplete%26sort%3Drun-desc%26at%3Dtwo-concurrent-runs-1";
+    assert!(list.contains(link), "{list}");
+    let detail = console
+        .get("/runs/run?id=two-concurrent-runs-1&back=q%3Dconcurrent%26state%3Dcomplete%26sort%3Drun-desc%26at%3Dtwo-concurrent-runs-1")
+        .await;
+    let back = "href=\"/runs?q=concurrent&amp;state=complete&amp;sort=run-desc&amp;at=two-concurrent-runs-1\"";
+    assert!(detail.contains(&format!("<a autofocus {back}")), "{detail}");
+    // Back on the list, that row and no other takes the keyboard focus.
+    let returned = console
+        .get("/runs?q=concurrent&state=complete&sort=run-desc&at=two-concurrent-runs-1")
+        .await;
+    assert_eq!(returned.matches("autofocus").count(), 1);
+    assert!(row(&returned, "two-concurrent-runs-1").contains("<a autofocus href="));
+    assert_eq!(list.matches("autofocus").count(), 0);
+}
+
+#[tokio::test]
+async fn a_long_list_is_paged_and_the_page_is_kept() {
+    let incidents: Vec<Value> = (0..45)
+        .map(|n| {
+            json!({"run": format!("run-{n:02}"), "complete": true, "causes": [],
+            "memberships": [], "references": [], "observed": []})
+        })
+        .collect();
+    let console = console(json!({"complete": true, "incidents": incidents, "notes": []}));
+    let first = console.get("/runs").await;
+    assert!(first.contains(">run-00</a>") && first.contains(">run-19</a>"));
+    assert!(!first.contains(">run-20</a>"));
+    assert!(first.contains("Page 1 of 3") && first.contains("href=\"/runs?page=1\""));
+    assert!(!first.contains(">Previous<"));
+    let last = console.get("/runs?page=2").await;
+    assert!(last.contains(">run-44</a>") && !last.contains(">Next<"));
+    assert!(last.contains("back=page%3D2%26at%3Drun-44"));
+    // A page past the end is the last page, not an empty one.
+    assert!(console.get("/runs?page=99").await.contains(">run-44</a>"));
+    // A page that is no number is the first page.
+    assert!(console.get("/runs?page=abc").await.contains(">run-00</a>"));
+}
+
+#[tokio::test]
+async fn values_from_the_report_and_the_address_are_text_and_stay_on_this_console() {
+    let hostile = "<script>alert(1)</script>\"onmouseover=\"x";
+    let long = "r".repeat(4000);
+    let console = console(json!({"complete": false, "notes": [],
+        "incidents": [
+            {"run": hostile, "complete": false, "causes": [], "memberships": [], "references": [], "observed": []},
+            {"run": long, "complete": true, "causes": [], "memberships": [], "references": [], "observed": []}],
+        "unlinked_tool_requests": [{"record": hostile, "tool": hostile, "claimed_run": hostile,
+            "occurred": {"clock": hostile, "ns": 1, "precision_ns": 1}}]}));
+    let list = console.get("/runs").await;
+    assert!(!list.contains("<script>alert"), "{list}");
+    // Its quotes are text between tags, and in no attribute value.
+    for (at, _) in list.match_indices("\"onmouseover=") {
+        assert!(
+            list[..at].ends_with("&gt;"),
+            "{}",
+            &list[at.saturating_sub(60)..at + 20]
+        );
+    }
+    assert!(list.contains(&long));
+    let detail = console.get("/runs/run?id=%3Cscript%3Ealert(1)%3C%2Fscript%3E%22onmouseover%3D%22x&back=%22%3E%3Cscript%3E").await;
+    assert!(!detail.contains("<script>"), "{detail}");
+    // Whatever `back` holds, the link starts at this console's list.
+    for back in [
+        "//evil.example",
+        "https%3A%2F%2Fevil.example",
+        "%2F%2Fevil.example",
+    ] {
+        let detail = console.get(&format!("/runs/run?id=x&back={back}")).await;
+        assert!(detail.contains("href=\"/runs?"), "{detail}");
+        assert!(
+            !detail.contains("href=\"//") && !detail.contains("href=\"https:"),
+            "{detail}"
+        );
+    }
+    // A run the report does not hold is said to be missing.
+    assert!(console
+        .get("/runs/run?id=nope")
+        .await
+        .contains("No such run in this report"));
+}
+
+#[tokio::test]
+async fn a_report_with_nothing_and_a_checked_journal_say_what_they_are() {
+    let empty = console(json!({"complete": true, "incidents": [], "notes": []}));
+    let list = empty.get("/runs").await;
+    assert!(list.contains("holds no run") && list.contains("not a record that nothing ran"));
+    let checked = console(json!({"complete": true, "incidents": [], "notes": [],
+        "integrity": [{"verified": true, "finding": {"kind": "intact"}, "rows": 12}]}));
+    let list = checked.get("/runs").await;
+    assert!(list.contains("Integrity: matches itself") && list.contains("12 row(s)"));
+    assert!(list.contains("Not anchored outside the file"));
+    assert!(!list.contains("not verified"));
+    let broken = console(json!({"complete": true, "incidents": [], "notes": [],
+        "integrity": [{"verified": false, "finding": {"kind": "altered", "seq": 3}, "rows": 12}]}));
+    let list = broken.get("/runs").await;
+    assert!(list.contains("Integrity: does not verify") && list.contains("altered"));
+    assert!(!list.contains("matches itself"));
+    // Something that is no report is refused when the console is set up.
+    assert!(Timeline::from_json("{}").is_err() && Timeline::from_json("not json").is_err());
+}

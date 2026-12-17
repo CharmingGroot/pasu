@@ -1,0 +1,584 @@
+//! Run timeline: a read-only view of one analysis report.
+//!
+//! The view reads the JSON document `pasu-analyze replay --format json`
+//! prints, and nothing else. It opens no record file, takes no time from the
+//! text of an identifier, and changes no decision and no policy: it has no
+//! form and no route that writes.
+
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+use axum::extract::{Query, State};
+use axum::response::Html;
+use axum::routing::get;
+use axum::{Extension, Router};
+use serde::Deserialize;
+use serde_json::Value;
+
+use crate::{attribute, escape, page, Nav};
+
+/// Runs on one page of the list.
+pub const PAGE_ROWS: usize = 20;
+/// The longest filter text kept.
+const FILTER_LIMIT: usize = 120;
+
+/// One analysis report, held for display.
+#[derive(Clone)]
+pub struct Timeline {
+    report: Arc<Value>,
+}
+
+impl Timeline {
+    /// Show `report`, the JSON document of a replay.
+    ///
+    /// # Errors
+    /// When `report` is not such a document: it has no list of incidents.
+    pub fn from_report(report: Value) -> Result<Self, &'static str> {
+        if !report["incidents"].is_array() {
+            return Err("not an analysis report: it has no incidents");
+        }
+        Ok(Self {
+            report: Arc::new(report),
+        })
+    }
+
+    /// Read a report from JSON text.
+    ///
+    /// # Errors
+    /// When the text is not JSON or not a report.
+    pub fn from_json(text: &str) -> Result<Self, &'static str> {
+        let report = serde_json::from_str(text).map_err(|_| "not an analysis report: not JSON")?;
+        Self::from_report(report)
+    }
+}
+
+pub(crate) fn router(timeline: Timeline) -> Router {
+    Router::new()
+        .route("/runs", get(list))
+        .route("/runs/run", get(detail))
+        .with_state(timeline)
+}
+
+/// A list the report leaves out is an empty one.
+fn items<'a>(value: &'a Value, key: &str) -> &'a [Value] {
+    value[key].as_array().map_or(&[], Vec::as_slice)
+}
+
+fn text<'a>(value: &'a Value, key: &str) -> &'a str {
+    value[key].as_str().unwrap_or_default()
+}
+
+/// What the list shows of one run.
+struct Row<'a> {
+    run: &'a str,
+    /// False when the launcher recorded no end.
+    ended: bool,
+    complete: bool,
+    actions: usize,
+    confirmed: usize,
+}
+
+fn rows(report: &Value) -> Vec<Row<'_>> {
+    let open: Vec<&str> = items(report, "notes")
+        .iter()
+        .filter(|note| note["kind"] == "open_run")
+        .map(|note| text(note, "run"))
+        .collect();
+    items(report, "incidents")
+        .iter()
+        .map(|incident| {
+            let causes = items(incident, "causes");
+            let run = text(incident, "run");
+            Row {
+                run,
+                ended: !open.contains(&run),
+                complete: incident["complete"] == true,
+                actions: causes.len(),
+                confirmed: causes.iter().filter(|c| c["level"] == "confirmed").count(),
+            }
+        })
+        .collect()
+}
+
+/// Where the list is: what it is narrowed to, how it is ordered, the page,
+/// and the run whose row has the focus. All of it is in the address, so
+/// going back to the list restores it.
+#[derive(Debug, Default, Clone, Deserialize)]
+pub(crate) struct Place {
+    #[serde(default)]
+    q: String,
+    #[serde(default)]
+    state: String,
+    #[serde(default)]
+    sort: String,
+    /// As text: a value that is no number is the first page, not an error.
+    #[serde(default)]
+    page: String,
+    #[serde(default)]
+    at: String,
+}
+
+impl Place {
+    fn clean(mut self) -> Self {
+        self.q = self.q.trim().chars().take(FILTER_LIMIT).collect();
+        if !["", "complete", "incomplete", "open"].contains(&self.state.as_str()) {
+            self.state.clear();
+        }
+        if !["", "run-desc", "actions"].contains(&self.sort.as_str()) {
+            self.sort.clear();
+        }
+        self
+    }
+
+    /// The query of the list at this place, focused on `at`.
+    fn query(&self, page: usize, at: &str) -> String {
+        let mut parts = Vec::new();
+        let mut push = |key: &str, value: &str| {
+            if !value.is_empty() {
+                parts.push(format!("{key}={}", encode(value)));
+            }
+        };
+        push("q", &self.q);
+        push("state", &self.state);
+        push("sort", &self.sort);
+        if page > 0 {
+            push("page", &page.to_string());
+        }
+        push("at", at);
+        parts.join("&")
+    }
+}
+
+/// Percent-encoding of a query value: everything but unreserved characters.
+fn encode(value: &str) -> String {
+    let mut out = String::new();
+    for byte in value.bytes() {
+        if byte.is_ascii_alphanumeric() || b"-._~".contains(&byte) {
+            out.push(char::from(byte));
+        } else {
+            out.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    out
+}
+
+/// A state as a word, with a class for its colour. Never colour alone.
+fn word(class: &str, label: &str) -> String {
+    format!("<span class=\"pill {class}\">{}</span>", escape(label))
+}
+
+fn level(value: &Value) -> String {
+    match value.as_str() {
+        Some("confirmed") => word("pill-ok", "confirmed"),
+        Some("candidate") => word("pill-warn", "candidate"),
+        _ => word("pill-err", "unknown"),
+    }
+}
+
+fn integrity(report: &Value) -> String {
+    let checks = items(report, "integrity");
+    if checks.is_empty() {
+        return "<p class=sub><strong>Integrity: not verified.</strong> This report was replayed \
+                from record lines with no check of the file. Nothing here says the records are \
+                the ones that were written.</p>"
+            .to_string();
+    }
+    let lines: String =
+        checks
+            .iter()
+            .map(|check| {
+                let rows = check["rows"].as_u64().unwrap_or(0);
+                // The check and the rows came from one read of the journal, so
+                // it is a check of exactly what this report shows.
+                if check["verified"] == true {
+                    format!(
+                    "<li><strong>Integrity: matches itself</strong> over the {rows} row(s) this \
+                     report replayed. Not anchored outside the file: a rewrite of the whole \
+                     file cannot be ruled out.</li>"
+                )
+                } else {
+                    format!(
+                    "<li><strong>Integrity: does not verify</strong> ({}) over the {rows} row(s) \
+                     this report replayed.</li>",
+                    escape(check["finding"]["kind"].as_str().unwrap_or("unknown finding"))
+                )
+                }
+            })
+            .collect();
+    format!("<ul class=list>{lines}</ul>")
+}
+
+fn result(report: &Value) -> String {
+    if report["complete"] == true {
+        word("pill-ok", "complete")
+    } else {
+        word("pill-warn", "incomplete")
+    }
+}
+
+async fn list(
+    State(timeline): State<Timeline>,
+    Extension(nav): Extension<Nav>,
+    Query(place): Query<Place>,
+) -> Html<String> {
+    Html(page(
+        "/runs",
+        &list_body(&timeline.report, place.clean()),
+        nav,
+    ))
+}
+
+fn list_body(report: &Value, place: Place) -> String {
+    let all = rows(report);
+    let total = all.len();
+    let needle = place.q.to_lowercase();
+    let mut shown: Vec<Row<'_>> = all
+        .into_iter()
+        .filter(|row| needle.is_empty() || row.run.to_lowercase().contains(&needle))
+        .filter(|row| match place.state.as_str() {
+            "complete" => row.complete,
+            "incomplete" => !row.complete,
+            "open" => !row.ended,
+            _ => true,
+        })
+        .collect();
+    match place.sort.as_str() {
+        "run-desc" => shown.sort_by(|a, b| b.run.cmp(a.run)),
+        "actions" => shown.sort_by(|a, b| b.actions.cmp(&a.actions).then(a.run.cmp(b.run))),
+        _ => shown.sort_by(|a, b| a.run.cmp(b.run)),
+    }
+    let pages = shown.len().div_ceil(PAGE_ROWS).max(1);
+    let current = place.page.parse::<usize>().unwrap_or(0).min(pages - 1);
+    let option = |value: &str, label: &str, chosen: &str| {
+        let selected = if value == chosen { " selected" } else { "" };
+        format!("<option value=\"{value}\"{selected}>{label}</option>")
+    };
+    let filter = format!(
+        "<form class=inline method=get action=\"/runs\" role=search aria-label=\"Filter runs\">\
+         <label class=sr for=q>Run contains</label>\
+         <input id=q name=q value=\"{}\" placeholder=\"Run contains\" maxlength={FILTER_LIMIT}>\
+         <label class=sr for=state>State</label><select id=state name=state>{}{}{}{}</select>\
+         <label class=sr for=sort>Order</label><select id=sort name=sort>{}{}{}</select>\
+         <button class=btn>Apply</button></form>",
+        attribute(&place.q),
+        option("", "Every state", &place.state),
+        option("complete", "Complete", &place.state),
+        option("incomplete", "Incomplete", &place.state),
+        option("open", "No end record", &place.state),
+        option("", "Run, A to Z", &place.sort),
+        option("run-desc", "Run, Z to A", &place.sort),
+        option("actions", "Most actions", &place.sort),
+    );
+    let body: String = shown
+        .iter()
+        .skip(current * PAGE_ROWS)
+        .take(PAGE_ROWS)
+        .map(|row| {
+            let focus = if row.run == place.at {
+                " autofocus"
+            } else {
+                ""
+            };
+            let back = place.query(current, row.run);
+            format!(
+                "<tr><td class=mono><a{focus} href=\"/runs/run?id={}&amp;back={}\">{}</a></td>\
+                 <td>{}</td><td>{}</td><td>{} of {} confirmed</td></tr>",
+                encode(row.run),
+                encode(&back),
+                escape(row.run),
+                if row.ended {
+                    word("pill-ok", "end recorded")
+                } else {
+                    word("pill-warn", "no end record")
+                },
+                if row.complete {
+                    word("pill-ok", "complete")
+                } else {
+                    word("pill-warn", "incomplete")
+                },
+                row.confirmed,
+                row.actions,
+            )
+        })
+        .collect();
+    let table = if shown.is_empty() && total == 0 {
+        "<p class=empty>This report holds no run. No record of a run is not a record that \
+         nothing ran.</p>"
+            .to_string()
+    } else if shown.is_empty() {
+        "<p class=empty>No run matches this filter.</p>".to_string()
+    } else {
+        format!(
+            "<div class=table-wrap tabindex=0><table><thead><tr><th scope=col>Run</th>\
+             <th scope=col>End</th><th scope=col>Result</th><th scope=col>Causes of actions</th>\
+             </tr></thead><tbody>{body}</tbody></table></div>"
+        )
+    };
+    let step = |to: usize, label: &str, on: bool| {
+        if on {
+            format!(
+                "<a class=\"btn btn-sm\" href=\"/runs?{}\">{label}</a>",
+                escape(&place.query(to, ""))
+            )
+        } else {
+            String::new()
+        }
+    };
+    let pager = format!(
+        "<nav class=inline aria-label=\"Pages\">{}<span class=muted>Page {} of {pages}</span>{}</nav>",
+        step(current.saturating_sub(1), "Previous", current > 0),
+        current + 1,
+        step(current + 1, "Next", current + 1 < pages),
+    );
+    let mut out = format!(
+        "<div class=card><h2>Runs <span class=count>{}</span></h2>\
+         <p class=sub>Result of the whole report: {}. A stored analysis, read-only.</p>{}\
+         {filter}{table}{pager}</div>",
+        shown.len(),
+        result(report),
+        integrity(report),
+    );
+    out.push_str(&beside(report));
+    out
+}
+
+/// What stands beside every run: it belongs to none of them.
+fn beside(report: &Value) -> String {
+    let mut out = String::new();
+    let unlinked = items(report, "unlinked_tool_requests");
+    if !unlinked.is_empty() {
+        let rows: String = unlinked
+            .iter()
+            .map(|request| {
+                let claim = request["claimed_run"]
+                    .as_str()
+                    .map(|run| format!("claims {}", escape(run)))
+                    .unwrap_or_else(|| "claims no run".to_string());
+                format!(
+                    "<tr><td>{}</td><td class=mono>{}</td><td>{}</td><td class=muted>{claim}</td>\
+                     <td class=mono>{}</td></tr>",
+                    word("pill-warn", "not linked"),
+                    escape(text(request, "record")),
+                    escape(request["tool"].as_str().unwrap_or("unknown tool")),
+                    when(&request["occurred"]),
+                )
+            })
+            .collect();
+        out.push_str(&format!(
+            "<div class=card><h2>Tool requests linked to nothing <span class=count>{}</span></h2>\
+             <p class=sub>Each names no call. The run it claims, its tool and its time link it to \
+             no decision and no action.</p><div class=table-wrap tabindex=0><table class=stack><thead><tr>\
+             <th scope=col>State</th><th scope=col>Record</th><th scope=col>Tool</th>\
+             <th scope=col>Run</th><th scope=col>Occurred</th></tr></thead><tbody>{rows}</tbody>\
+             </table></div></div>",
+            unlinked.len()
+        ));
+    }
+    let approvals = items(report, "approvals");
+    if !approvals.is_empty() {
+        let rows: String = approvals
+            .iter()
+            .map(|a| {
+                let who = a["actor_id"].as_str().unwrap_or("nobody identified");
+                format!(
+                    "<tr><td class=mono>{}/{}</td><td>{}</td><td>{}</td></tr>",
+                    escape(text(a, "source")),
+                    escape(text(a, "request_id")),
+                    escape(text(a, "outcome")),
+                    escape(who),
+                )
+            })
+            .collect();
+        out.push_str(&format!(
+            "<div class=card><h2>Approvals <span class=count>{}</span></h2>\
+             <p class=sub>A decision names no run, so approvals are listed apart from runs.</p>\
+             <div class=table-wrap tabindex=0><table class=stack><thead><tr><th scope=col>Request</th>\
+             <th scope=col>Recorded outcome</th><th scope=col>Approver</th></tr></thead>\
+             <tbody>{rows}</tbody></table></div></div>",
+            approvals.len()
+        ));
+    }
+    let gaps = items(report, "gaps");
+    if !gaps.is_empty() {
+        let rows: String = gaps
+            .iter()
+            .map(|gap| {
+                format!(
+                    "<li class=row><span>{} <span class=mono>{}</span></span>\
+                     <span class=mono>{}</span></li>",
+                    word("pill-err", "collection gap"),
+                    escape(text(gap, "record")),
+                    when(&gap["occurred"]),
+                )
+            })
+            .collect();
+        out.push_str(&format!(
+            "<div class=card><h2>Collection gaps <span class=count>{}</span></h2>\
+             <p class=sub>Records were lost in these intervals. An interval with a gap is not an \
+             interval in which nothing happened.</p><ul class=list>{rows}</ul></div>",
+            gaps.len()
+        ));
+    }
+    out
+}
+
+/// A time as its record holds it: the clock, the start and the precision.
+fn when(occurred: &Value) -> String {
+    match (occurred["clock"].as_str(), occurred["ns"].as_u64()) {
+        (Some(clock), Some(ns)) => format!(
+            "{} {ns} ns ±{}",
+            escape(clock),
+            occurred["precision_ns"].as_u64().unwrap_or(0)
+        ),
+        _ => "time not recorded".to_string(),
+    }
+}
+
+#[derive(Debug, Default, Deserialize)]
+pub(crate) struct Chosen {
+    #[serde(default)]
+    id: String,
+    #[serde(default)]
+    back: String,
+}
+
+async fn detail(
+    State(timeline): State<Timeline>,
+    Extension(nav): Extension<Nav>,
+    Query(chosen): Query<Chosen>,
+) -> Html<String> {
+    Html(page("/runs", &detail_body(&timeline.report, &chosen), nav))
+}
+
+/// One thing that happened in a run, for ordering by its own clock.
+struct Entry {
+    ns: Option<u64>,
+    html: String,
+}
+
+fn detail_body(report: &Value, chosen: &Chosen) -> String {
+    // The way back is a query of the list and nothing else: it is put after
+    // a fixed path, so no value from the address can lead off this console.
+    let back = format!("/runs?{}", chosen.back);
+    let back_link = format!(
+        "<p class=sub><a autofocus href=\"{}\">Back to the runs</a></p>",
+        attribute(&back)
+    );
+    let Some(incident) = items(report, "incidents")
+        .iter()
+        .find(|incident| incident["run"] == chosen.id.as_str())
+    else {
+        return format!("<div class=card><h2>No such run in this report</h2>{back_link}</div>");
+    };
+    let index = &report["record_index"];
+    let open = items(report, "notes")
+        .iter()
+        .any(|note| note["kind"] == "open_run" && note["run"] == chosen.id.as_str());
+    let mut clocks: BTreeMap<String, Vec<Entry>> = BTreeMap::new();
+    let mut place = |key: &str, html: String| {
+        let occurred = &index[key]["occurred"];
+        let clock = occurred["clock"]
+            .as_str()
+            .unwrap_or("no recorded time")
+            .to_string();
+        let line = format!(
+            "<li class=row><span>{html}</span><span class=\"mono muted\">{}</span></li>",
+            when(occurred)
+        );
+        clocks.entry(clock).or_default().push(Entry {
+            ns: occurred["ns"].as_u64(),
+            html: line,
+        });
+    };
+    for reference in items(incident, "references") {
+        let call = escape(text(reference, "call"));
+        for key in items(reference, "requests") {
+            let key = key.as_str().unwrap_or_default();
+            place(
+                key,
+                format!("<span class=chip>tool request</span> for call {call} <span class=mono>{}</span>", escape(key)),
+            );
+        }
+        for key in items(reference, "decisions") {
+            let key = key.as_str().unwrap_or_default();
+            let verdict = index[key]["verdict"].as_str().unwrap_or("decision");
+            place(
+                key,
+                format!("<span class=chip>decision</span> {} for call {call} <span class=mono>{}</span>", crate::verdict_pill(verdict), escape(key)),
+            );
+        }
+    }
+    for cause in items(incident, "causes") {
+        let key = text(cause, "action");
+        let membership = items(incident, "memberships")
+            .iter()
+            .find(|m| m["record"] == key)
+            .map_or(Value::Null, |m| m["level"].clone());
+        let calls: Vec<String> = items(cause, "calls")
+            .iter()
+            .filter_map(Value::as_str)
+            .map(escape)
+            .collect();
+        let calls = match calls.len() {
+            0 => "no call".to_string(),
+            1 => format!("call {}", calls[0]),
+            n => format!("one of {n} calls, none picked: {}", calls.join(", ")),
+        };
+        let kind = index[key]["kind"].as_str().unwrap_or("action");
+        let evidence: Vec<String> = items(cause, "evidence")
+            .iter()
+            .filter_map(Value::as_str)
+            .map(escape)
+            .collect();
+        place(
+            key,
+            format!(
+                "<span class=chip>{}</span> <span class=mono>{}</span><br>in this run: {} · \
+                 cause: {} {calls}<br><span class=muted>rule {} · evidence {}</span>",
+                escape(kind),
+                escape(key),
+                level(&membership),
+                level(&cause["level"]),
+                escape(cause["reason"]["rule"].as_str().unwrap_or("none")),
+                if evidence.is_empty() {
+                    "none".to_string()
+                } else {
+                    evidence.join(", ")
+                },
+            ),
+        );
+    }
+    let sections: String = if clocks.is_empty() {
+        "<p class=empty>The report names no request, decision or action for this run.</p>"
+            .to_string()
+    } else {
+        clocks
+            .into_iter()
+            .map(|(clock, mut entries)| {
+                entries.sort_by_key(|entry| entry.ns);
+                let lines: String = entries.into_iter().map(|entry| entry.html).collect();
+                format!(
+                    "<h2>Clock: {}</h2><p class=sub>In the order of this clock. Times of \
+                     different clocks are not compared.</p><ul class=list>{lines}</ul>",
+                    escape(&clock)
+                )
+            })
+            .collect()
+    };
+    format!(
+        "<div class=card><h2 class=mono>{}</h2>{back_link}<p class=sub>End: {} · Result: {}</p>\
+         {}</div><div class=card>{sections}</div>",
+        escape(&chosen.id),
+        if open {
+            word("pill-warn", "no end record")
+        } else {
+            word("pill-ok", "end recorded")
+        },
+        if incident["complete"] == true {
+            word("pill-ok", "complete")
+        } else {
+            word("pill-warn", "incomplete")
+        },
+        integrity(report),
+    )
+}

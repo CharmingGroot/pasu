@@ -1,9 +1,8 @@
 # Timeline scenes
 
 Synthetic records and the state a run timeline shows for each, for
-[#149](https://github.com/CharmingGroot/pasu/issues/149). This is the first
-part of that work: what the screen must say, before a screen reads anything.
-No screen exists yet.
+[#149](https://github.com/CharmingGroot/pasu/issues/149). The console's run view (`/runs` of `pasu-ui`)
+shows them, from the report alone.
 
 - `expected.json` lists the scenes. A scene names its records and the state
   each run, action and approval is shown in.
@@ -13,6 +12,10 @@ No screen exists yet.
   with `pasu-analyze` and compares what the report gives with `expected.json`.
   `cargo test --locked -p pasu-correlation --test unlinked` holds the rules
   of the two lists.
+- The same test replays all scenes at once, each under names of its own, and
+  holds that every run keeps the state its scene has alone. That report is
+  `crates/pasu-ui/examples/timeline-report.json`, which the console's demo
+  and `cargo test --locked -p pasu-ui --test timeline_e2e` read.
 
 ## States
 
@@ -62,19 +65,28 @@ again, and it takes no time from the text of an identifier.
   says which run asked.
 - Both lists are left out when they have no entry. A missing list is an
   empty one.
+- **`record_index`** gives, for every record the report read, its kind, its
+  time with clock and precision, its quality and its evidence. The screen
+  orders a run's requests, decisions and actions by it. Times of different
+  clocks are shown in sections of their own and are not compared. A key two
+  differing records share has no entry.
 
 ## Integrity of what is shown
 
 Every scene here is replayed from record lines alone, with no check of the
 file. The screen says so.
 
-| What was checked, over the same rows the screen shows | Shown |
+| What the report holds | Shown |
 | --- | --- |
-| Nothing: a replay of record lines | `not verified` |
-| `verify` found the pair or the chain intact, with no anchor | `matches itself`, up to the last row checked |
-| `verify` compared an anchor and it matches | `anchored` up to the anchor's row, `not anchored` after it |
-| The read was not stable, and `verify` gave `not_compared` | `comparison held`, and no range is shown as anchored |
-| A check of other rows than the screen shows | `not verified` |
+| No check: a replay of record lines | `not verified` |
+| A journal's chain check, read together with the rows replayed, intact | `matches itself` over those rows, and `not anchored outside the file` |
+| The same check, not intact | `does not verify`, with the finding |
+
+The report carries a check only when it was made in the same read as the
+rows it shows, so the check is of exactly those rows. A check made apart,
+such as `verify --events` with an anchor, is not in the report: the screen
+does not show `anchored` or `comparison held` until a report carries the
+range such a check covered.
 
 A screen does not read the whole of a live store again and again to keep
 this current. It shows the check it was given and when that check was made.

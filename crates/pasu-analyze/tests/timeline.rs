@@ -147,7 +147,10 @@ fn every_scene_is_shown_in_the_state_the_table_gives() {
         for request in scene["unlinked"].as_array().unwrap() {
             let key = request["record"].as_str().unwrap();
             assert!(!runs.contains(key), "{name}: {key}");
-            assert_eq!(report.to_string().matches(key).count(), 1, "{name}: {key}");
+            // Once among what is shown. The index of records is apart.
+            let mut shown = report.clone();
+            shown.as_object_mut().unwrap().remove("record_index");
+            assert_eq!(shown.to_string().matches(key).count(), 1, "{name}: {key}");
         }
         // A list with nothing in it is left out of the report.
         for (key, list) in [("unlinked_tool_requests", "unlinked"), ("gaps", "gaps")] {
@@ -273,4 +276,146 @@ fn a_request_without_a_call_is_one_entry_from_a_record_file_and_from_an_export()
     ]);
     assert!(report.get("unlinked_tool_requests").is_none(), "{report}");
     assert!(report["notes"].to_string().contains("conflict"));
+}
+
+/// Every scene's records in one input, each scene under names of its own:
+/// its boot, its runs, its calls and its guard records.
+fn all_scenes(expected: &Value) -> (Vec<String>, Vec<(String, String, Value)>) {
+    let mut lines = Vec::new();
+    let mut runs = Vec::new();
+    for (n, scene) in expected["scenes"].as_array().unwrap().iter().enumerate() {
+        let name = scene["name"].as_str().unwrap();
+        let rename = |text: &str| {
+            text.replace("boot-1", &format!("boot-{n}"))
+                .replace("run-", &format!("{name}-"))
+                .replace("call_", &format!("call_{n}"))
+                .replace("request-", &format!("request-{n}-"))
+                .replace("5b8efff798038103", &format!("5b8efff79803810{n}"))
+        };
+        let records = read(scene["records"].as_str().unwrap());
+        for record in records["records"].as_array().unwrap() {
+            let mut record = record.clone();
+            if record["source"] == "pasu-proxy" {
+                record["id"] = format!("{n}:{}", record["id"].as_str().unwrap()).into();
+            }
+            // Each scene has its own stretch of boot time, so a gap of one
+            // scene lies over no other scene's run.
+            if record["occurred"]["clock"] == "boot" {
+                let ns = record["occurred"]["ns"].as_u64().unwrap();
+                record["occurred"]["ns"] = (ns + n as u64 * 1_000_000).into();
+            }
+            lines.push(rename(&record.to_string()));
+        }
+        for (run, state) in scene["runs"].as_object().unwrap() {
+            let state: Value = serde_json::from_str(&rename(&state.to_string())).unwrap();
+            runs.push((name.to_string(), rename(run), state));
+        }
+    }
+    (lines, runs)
+}
+
+/// The report a screen is shown with: all scenes at once. Each run in it is
+/// in the state its scene has alone, so the scenes do not disturb each
+/// other, and the file the console's demo reads is this report.
+#[test]
+fn all_scenes_in_one_replay_keep_their_states_and_match_the_demo_report() {
+    let expected = read("SPEC/timeline/expected.json");
+    let (lines, runs) = all_scenes(&expected);
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("records.jsonl");
+    std::fs::write(&file, lines.join("\n")).unwrap();
+    let out = Command::new(BIN)
+        .args([
+            "replay",
+            "--format",
+            "json",
+            "--launcher",
+            "pasu.run",
+            "--broker",
+            "pasu.broker",
+        ])
+        .arg("--events")
+        .arg(&file)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let shown = shown(&report);
+    assert_eq!(shown["runs"].as_object().unwrap().len(), runs.len());
+    for (scene, run, state) in &runs {
+        assert_eq!(&shown["runs"][run], state, "{scene}: {run}");
+    }
+    assert_eq!(shown["unlinked"].as_array().unwrap().len(), 1);
+    assert_eq!(shown["gaps"].as_array().unwrap().len(), 1);
+    assert_eq!(shown["approvals"].as_array().unwrap().len(), 1);
+
+    let fixture = root().join("crates/pasu-ui/examples/timeline-report.json");
+    let text = format!("{}\n", serde_json::to_string_pretty(&report).unwrap());
+    if std::env::var_os("PASU_WRITE_TIMELINE_REPORT").is_some() {
+        std::fs::write(&fixture, &text).unwrap();
+    }
+    assert_eq!(
+        std::fs::read_to_string(&fixture).unwrap_or_default(),
+        text,
+        "the demo report is out of date: run this test with PASU_WRITE_TIMELINE_REPORT=1"
+    );
+}
+
+/// Every record the report names is in its index with the time it holds, and
+/// a key two differing records share is in neither.
+#[test]
+fn the_report_gives_the_time_of_every_record_it_names() {
+    let report: Value = serde_json::from_slice(
+        &std::fs::read(root().join("crates/pasu-ui/examples/timeline-report.json")).unwrap(),
+    )
+    .unwrap();
+    let index = report["record_index"].as_object().unwrap();
+    assert_eq!(
+        index.len() as u64,
+        report["input"]["records"].as_u64().unwrap()
+    );
+    let mut named = Vec::new();
+    for incident in report["incidents"].as_array().unwrap() {
+        for edge in incident["observed"].as_array().unwrap() {
+            named.push(edge["record"].clone());
+        }
+        for reference in incident["references"].as_array().unwrap() {
+            named.extend(reference["requests"].as_array().unwrap().iter().cloned());
+            named.extend(reference["decisions"].as_array().unwrap().iter().cloned());
+        }
+    }
+    assert!(named.len() > 10);
+    for key in named {
+        let entry = &index[key.as_str().unwrap()];
+        assert!(entry["occurred"]["ns"].is_u64(), "{key}");
+        assert!(entry["kind"].is_string(), "{key}");
+    }
+    let gap = &report["gaps"][0];
+    assert_eq!(
+        index[gap["record"].as_str().unwrap()]["occurred"],
+        gap["occurred"]
+    );
+
+    // Two records of one key that differ: no entry, since no one time is its.
+    let dir = tempfile::tempdir().unwrap();
+    let line = |evidence: &str| {
+        json!({"version":2,"source":"app.otlp","id":"same","evidence":evidence,
+            "occurred":{"clock":"unix","ns":10,"precision_ns":1},
+            "collected":{"clock":"unix","ns":20,"precision_ns":1},
+            "quality":"observed","kind":"tool_request","target":{"tool":"read_file"}})
+        .to_string()
+    };
+    let file = dir.path().join("records.jsonl");
+    std::fs::write(&file, format!("{}\n{}\n", line("a"), line("b"))).unwrap();
+    let out = Command::new(BIN)
+        .args(["replay", "--format", "json", "--events"])
+        .arg(&file)
+        .output()
+        .unwrap();
+    let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(report["record_index"], json!({}));
 }

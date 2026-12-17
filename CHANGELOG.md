@@ -167,6 +167,15 @@ All notable changes to pasu are documented here. The format follows
   and is read again on every answer, so removing an entry takes effect
   without a restart. Decision records carry the approver's identifier.
   ([#159](https://github.com/CharmingGroot/pasu/issues/159))
+- **Run timeline in the console.** `pasu-ui` shows one analysis report
+  read-only at `/runs`: runs with their end and result as words, each
+  action's run membership and cause with every candidate call, requests
+  linked to nothing, approvals and collection gaps beside the runs, and
+  whether the report carries an integrity check. Filter, order, page and the
+  chosen row are kept in the address. `Timeline`, `router_with_views` and
+  `serve_views` are new, and the demo shows two concurrent runs. A replay
+  report gains `record_index`, the time and kind of each record by key.
+  ([#149](https://github.com/CharmingGroot/pasu/issues/149))
 - **A replay lists tool requests that name no call.** `unlinked_tool_requests`
   holds each one once, with its time and the reason `missing_call_id`, linked
   to no decision. `gaps` holds each collection gap with the interval its
