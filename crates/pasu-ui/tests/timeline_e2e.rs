@@ -157,7 +157,8 @@ async fn a_missing_end_a_gap_and_an_unlinked_request_are_states_of_their_own() {
     // A run under a gap has its end record and is incomplete all the same.
     let gap = row(&list, "collection-gap-1");
     assert!(gap.contains("end recorded") && gap.contains("incomplete"));
-    assert!(list.contains("collection gap") && list.contains("boot 6003000 ns ±1000"));
+    assert!(list.contains("collection gap") && list.contains("boot [6003000, 6004000) ns"));
+    assert!(!list.contains('±'));
     // The request that names no call: once, beside the runs, linked to none.
     assert_eq!(list.matches("00f067aa0ba902b7").count(), 1);
     assert!(list.contains("not linked") && list.contains("claims span-without-a-call-id-1"));
@@ -289,13 +290,17 @@ async fn a_report_with_nothing_and_a_checked_journal_say_what_they_are() {
     let list = empty.get("/runs").await;
     assert!(list.contains("holds no run") && list.contains("not a record that nothing ran"));
     let checked = console(json!({"complete": true, "incidents": [], "notes": [],
-        "integrity": [{"verified": true, "finding": {"kind": "intact"}, "rows": 12}]}));
+        "input": {"records": 12, "legacy": 0, "rejected": 0},
+        "integrity": [{"verified": true, "finding": {"kind": "intact"}, "rows": 12,
+            "records": 12, "unchained": 0}]}));
     let list = checked.get("/runs").await;
-    assert!(list.contains("Integrity: matches itself") && list.contains("12 row(s)"));
-    assert!(list.contains("Not anchored outside the file"));
+    assert!(list.contains("Integrity: matches itself") && list.contains("all 12 row(s)"));
+    assert!(list.contains("No anchor outside the files was compared"));
     assert!(!list.contains("not verified"));
     let broken = console(json!({"complete": true, "incidents": [], "notes": [],
-        "integrity": [{"verified": false, "finding": {"kind": "altered", "seq": 3}, "rows": 12}]}));
+        "input": {"records": 12, "legacy": 0, "rejected": 0},
+        "integrity": [{"verified": false, "finding": {"kind": "altered", "seq": 3}, "rows": 12,
+            "records": 2, "unchained": 0}]}));
     let list = broken.get("/runs").await;
     assert!(list.contains("Integrity: does not verify") && list.contains("altered"));
     assert!(!list.contains("matches itself"));
@@ -479,4 +484,143 @@ async fn a_report_of_exactly_the_limit_is_read_and_one_byte_more_is_not() {
     assert!(Timeline::from_path(&file).is_err());
     std::fs::write(&file, padded(limit)).unwrap();
     assert!(console.get("/runs").await.contains(">edge-run</a>"));
+
+fn checked_report(input: Value, integrity: Value, more: Value) -> Value {
+    let mut report = json!({"complete": true, "notes": [], "input": input, "integrity": integrity,
+        "incidents": [{"run": "run-1", "complete": true, "causes": [], "memberships": [],
+            "references": [], "observed": []}]});
+    for (key, value) in more.as_object().unwrap() {
+        report[key] = value.clone();
+    }
+    report
+}
+
+/// A check covers the rows it chained and no others. Rows written before
+/// the chain, rows of another input and a journal with no chain are each
+/// said to be outside it, on the list and on a run's page.
+#[tokio::test]
+async fn a_check_is_shown_for_the_rows_it_covers_and_no_others() {
+    let entry = |verified: bool, kind: &str, rows: u64, records: u64, unchained: u64| {
+        json!({"verified": verified, "finding": {"kind": kind}, "rows": rows,
+            "records": records, "unchained": unchained})
+    };
+    let input = |records: u64| json!({"records": records, "legacy": 0, "rejected": 0});
+    // A journal moved to the chain: two rows from before it, one after.
+    let moved = console(checked_report(
+        input(3),
+        json!([entry(true, "intact", 3, 1, 2)]),
+        json!({}),
+    ));
+    for path in ["/runs", "/runs/run?id=run-1"] {
+        let html = moved.get(path).await;
+        assert!(html.contains("Integrity: partly checked"), "{path}: {html}");
+        assert!(html.contains("3 row(s) replayed"), "{path}");
+        assert!(html.contains("1 row(s) in the chain match"), "{path}");
+        assert!(
+            html.contains("2 row(s) were written before the chain and are not verified"),
+            "{path}"
+        );
+        assert!(
+            !html.contains("all 3 row(s)") && !html.contains("Integrity: matches itself"),
+            "{path}"
+        );
+    }
+    // A journal with no chain at all.
+    let none = console(checked_report(
+        input(4),
+        json!([entry(false, "no_chain", 4, 0, 4)]),
+        json!({}),
+    ));
+    let html = none.get("/runs").await;
+    assert!(html.contains("Integrity: not verified"), "{html}");
+    assert!(html.contains("4 row(s) replayed") && html.contains("holds no chain"));
+    assert!(!html.contains("match") && !html.contains("does not verify"));
+    // A chain that does not verify, with what verified before the break.
+    let broken = console(checked_report(
+        input(5),
+        json!([entry(false, "altered", 5, 2, 0)]),
+        json!({}),
+    ));
+    let html = broken.get("/runs").await;
+    assert!(html.contains("Integrity: does not verify") && html.contains("altered"));
+    assert!(html.contains("2 row(s) before it match"));
+    // Two journals are two checks, and one does not vouch for the other.
+    let two = console(checked_report(
+        input(5),
+        json!([
+            entry(true, "intact", 2, 2, 0),
+            entry(true, "intact", 3, 1, 2)
+        ]),
+        json!({}),
+    ));
+    let html = two.get("/runs").await;
+    assert!(html.contains("Integrity: partly checked"));
+    assert!(html.contains("all 2 row(s)") && html.contains("1 row(s) in the chain match"));
+    // A journal and record lines together: the lines were never checked.
+    let mixed = console(checked_report(
+        input(7),
+        json!([entry(true, "intact", 3, 3, 0)]),
+        json!({}),
+    ));
+    let html = mixed.get("/runs").await;
+    assert!(html.contains("Integrity: partly checked"), "{html}");
+    assert!(html.contains("4 record(s) came from inputs with no check and are not verified"));
+    // The same with an export file among the inputs.
+    let exported = console(checked_report(
+        json!({"records": 3, "legacy": 0, "rejected": 0, "otlp": {"files": 1, "tool_requests": 0}}),
+        json!([entry(true, "intact", 3, 3, 0)]),
+        json!({}),
+    ));
+    let html = exported.get("/runs").await;
+    assert!(html.contains("Integrity: partly checked"), "{html}");
+    assert!(html.contains("OTLP/JSON input has no check"));
+    // No page claims an anchor: the report carries none.
+    for html in [&html] {
+        assert!(!html.contains("anchored up to"));
+    }
+    // A check entry with no counts is not read as a whole check.
+    let bare = console(json!({"complete": true, "notes": [], "incidents": [],
+        "integrity": [{"verified": true, "finding": {"kind": "intact"}}]}));
+    let html = bare.get("/runs").await;
+    assert!(html.contains("Integrity: not verified"), "{html}");
+    assert!(!html.contains("matches itself"));
+    // The same when only the count of rows outside the chain is missing.
+    let partial = console(json!({"complete": true, "notes": [], "incidents": [],
+        "input": {"records": 3, "legacy": 0, "rejected": 0},
+        "integrity": [{"verified": true, "finding": {"kind": "intact"}, "rows": 3, "records": 3}]}));
+    let html = partial.get("/runs").await;
+    assert!(html.contains("Integrity: not verified"), "{html}");
+    assert!(!html.contains("matches itself") && !html.contains("row(s) are in the chain"));
+}
+
+/// A time is the interval its record holds, on its clock. One that cannot
+/// be an interval is said to be unusable and is never shown as a moment.
+#[tokio::test]
+async fn a_time_is_shown_as_the_interval_its_record_holds() {
+    let occurred = |clock: Value, ns: Value, precision: Value| json!({"clock": clock, "ns": ns, "precision_ns": precision});
+    let gap = |n: u64, occurred: Value| json!({"record": format!("pasu.ebpf/gap-{n}"), "evidence": "lost", "occurred": occurred});
+    let max = u64::MAX;
+    let report = json!({"complete": false, "notes": [], "incidents": [], "gaps": [
+        gap(1, occurred(json!("boot"), json!(100), json!(50))),
+        gap(2, occurred(json!("unix"), json!(7), json!(1))),
+        gap(3, occurred(json!("boot"), json!(max), json!(1))),
+        gap(4, occurred(json!("boot"), json!(10), json!(0))),
+        gap(5, json!({"clock": "boot", "ns": 10})),
+        gap(6, occurred(json!("boot"), json!("10"), json!(1))),
+        gap(7, occurred(json!(null), json!(10), json!(1))),
+        gap(8, occurred(json!("boot"), json!(-5), json!(1))),
+    ]});
+    let list = console(report).get("/runs").await;
+    assert!(
+        list.contains("boot [100, 150) ns") && list.contains("unix [7, 8) ns"),
+        "{list}"
+    );
+    assert_eq!(list.matches("time not usable").count(), 6, "{list}");
+    assert!(!list.contains('±'));
+    assert!(!list.contains(&max.to_string()));
+    // On a run's page too: requests, decisions and actions.
+    let run = scenes().get("/runs/run?id=dedicated-workers-1").await;
+    assert!(run.contains("boot [1003500, 1003501) ns"), "{run}");
+    assert!(run.contains("unix [1800000002000000000, "), "{run}");
+    assert!(!run.contains('±'));
 }

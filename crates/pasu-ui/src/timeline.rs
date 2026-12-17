@@ -289,37 +289,123 @@ fn level(value: &Value) -> String {
     }
 }
 
-fn integrity(report: &Value) -> String {
-    let checks = items(report, "integrity");
-    if checks.is_empty() {
-        return "<p class=sub><strong>Integrity: not verified.</strong> This report was replayed \
-                from record lines with no check of the file. Nothing here says the records are \
-                the ones that were written.</p>"
-            .to_string();
+/// What one journal's check covers, of the rows this report replayed.
+struct Check {
+    rows: u64,
+    /// Rows the chain holds and that verify.
+    chained: u64,
+    /// Rows written before the chain existed. No check covers them.
+    unchained: u64,
+    verified: bool,
+    finding: String,
+}
+
+impl Check {
+    /// `None` when the entry does not say what it covers: such an entry is
+    /// no check of anything.
+    fn read(entry: &Value) -> Option<Self> {
+        Some(Self {
+            rows: entry["rows"].as_u64()?,
+            chained: entry["records"].as_u64()?,
+            unchained: entry["unchained"].as_u64()?,
+            verified: entry["verified"].as_bool()?,
+            finding: entry["finding"]["kind"].as_str()?.to_string(),
+        })
     }
-    let lines: String =
-        checks
-            .iter()
-            .map(|check| {
-                let rows = check["rows"].as_u64().unwrap_or(0);
-                // The check and the rows came from one read of the journal, so
-                // it is a check of exactly what this report shows.
-                if check["verified"] == true {
-                    format!(
-                    "<li><strong>Integrity: matches itself</strong> over the {rows} row(s) this \
-                     report replayed. Not anchored outside the file: a rewrite of the whole \
-                     file cannot be ruled out.</li>"
-                )
-                } else {
-                    format!(
-                    "<li><strong>Integrity: does not verify</strong> ({}) over the {rows} row(s) \
-                     this report replayed.</li>",
-                    escape(check["finding"]["kind"].as_str().unwrap_or("unknown finding"))
-                )
-                }
-            })
-            .collect();
-    format!("<ul class=list>{lines}</ul>")
+
+    /// Whether every row this journal gave is in a chain that verifies.
+    fn whole(&self) -> bool {
+        self.verified && self.unchained == 0 && self.chained == self.rows
+    }
+
+    fn line(&self) -> String {
+        let rows = self.rows;
+        let before = if self.unchained == 0 {
+            String::new()
+        } else {
+            format!(
+                " {} row(s) were written before the chain and are not verified.",
+                self.unchained
+            )
+        };
+        if self.finding == "no_chain" {
+            return format!(
+                "<li>{rows} row(s) replayed from a journal that holds no chain: not verified.</li>"
+            );
+        }
+        if !self.verified {
+            return format!(
+                "<li>{rows} row(s) replayed. The chain does not verify ({}): {} row(s) before \
+                 it match.{before}</li>",
+                escape(&self.finding),
+                self.chained
+            );
+        }
+        if self.whole() {
+            return format!(
+                "<li>{rows} row(s) replayed, and all {rows} row(s) are in the chain and match.</li>"
+            );
+        }
+        format!(
+            "<li>{rows} row(s) replayed. {} row(s) in the chain match.{before}</li>",
+            self.chained
+        )
+    }
+}
+
+/// What the report's checks cover, and what they do not. A check is of the
+/// rows one journal chained: it says nothing of rows from before the chain,
+/// of another journal, or of record lines and export files.
+fn integrity(report: &Value) -> String {
+    const UNVERIFIED: &str = "<p class=sub><strong>Integrity: not verified.</strong> ";
+    let entries = items(report, "integrity");
+    if entries.is_empty() {
+        return format!(
+            "{UNVERIFIED}This report was replayed from record lines with no check of the file. \
+             Nothing here says the records are the ones that were written.</p>"
+        );
+    }
+    let Some(checks) = entries.iter().map(Check::read).collect::<Option<Vec<_>>>() else {
+        return format!(
+            "{UNVERIFIED}The report names a check and does not say which rows it covers.</p>"
+        );
+    };
+    // What came from inputs that have no check at all.
+    let input = &report["input"];
+    let count = |key: &str| input[key].as_u64().unwrap_or(0);
+    let read = count("records") + count("legacy") + count("rejected");
+    let from_journals: u64 = checks.iter().map(|check| check.rows).sum();
+    let unchecked = read.saturating_sub(from_journals);
+    let mut lines: String = checks.iter().map(Check::line).collect();
+    if unchecked > 0 {
+        lines.push_str(&format!(
+            "<li>{unchecked} record(s) came from inputs with no check and are not verified.</li>"
+        ));
+    }
+    if input["otlp"].is_object() {
+        lines.push_str("<li>OTLP/JSON input has no check and is not verified.</li>");
+    }
+    let whole = unchecked == 0 && !input["otlp"].is_object() && checks.iter().all(Check::whole);
+    let broken = checks
+        .iter()
+        .any(|check| !check.verified && check.finding != "no_chain");
+    let any = checks
+        .iter()
+        .any(|check| check.verified && check.chained > 0);
+    let state = if broken {
+        "does not verify"
+    } else if whole {
+        "matches itself"
+    } else if any {
+        "partly checked"
+    } else {
+        "not verified"
+    };
+    format!(
+        "<p class=sub><strong>Integrity: {state}.</strong> A check is of the rows its journal \
+         chained, read together with them. No anchor outside the files was compared, so a \
+         rewrite of a whole file cannot be ruled out.</p><ul class=list>{lines}</ul>"
+    )
 }
 
 fn result(report: &Value) -> String {
@@ -536,16 +622,20 @@ fn beside(report: &Value) -> String {
     out
 }
 
-/// A time as its record holds it: the clock, the start and the precision.
+/// A time as its record holds it: the clock and the interval
+/// `[ns, ns + precision_ns)`. A value that is no such interval is not shown
+/// as a time at all.
 fn when(occurred: &Value) -> String {
-    match (occurred["clock"].as_str(), occurred["ns"].as_u64()) {
-        (Some(clock), Some(ns)) => format!(
-            "{} {ns} ns ±{}",
-            escape(clock),
-            occurred["precision_ns"].as_u64().unwrap_or(0)
-        ),
-        _ => "time not recorded".to_string(),
-    }
+    let interval = || {
+        let clock = occurred["clock"]
+            .as_str()
+            .filter(|clock| !clock.is_empty())?;
+        let start = occurred["ns"].as_u64()?;
+        let precision = occurred["precision_ns"].as_u64().filter(|ns| *ns > 0)?;
+        let end = start.checked_add(precision)?;
+        Some(format!("{} [{start}, {end}) ns", escape(clock)))
+    };
+    interval().unwrap_or_else(|| "time not usable".to_string())
 }
 
 #[derive(Debug, Default, Deserialize)]

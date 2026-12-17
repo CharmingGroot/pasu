@@ -91,17 +91,32 @@ again, and it takes no time from the text of an identifier.
 Every scene here is replayed from record lines alone, with no check of the
 file. The screen says so.
 
+A check is of the rows one journal chained, read together with them. It is
+shown for those rows and for no others.
+
 | What the report holds | Shown |
 | --- | --- |
 | No check: a replay of record lines | `not verified` |
-| A journal's chain check, read together with the rows replayed, intact | `matches itself` over those rows, and `not anchored outside the file` |
-| The same check, not intact | `does not verify`, with the finding |
+| A journal's chain check, intact, with every replayed row in the chain and no other input | `matches itself`, over all rows |
+| The same with rows written before the chain | `partly checked`: the rows replayed, the rows in the chain that match, and the rows from before the chain as not verified |
+| A journal that holds no chain | `not verified`, with the rows replayed |
+| A chain that does not verify | `does not verify`, with the finding and the rows before the break that match |
+| A journal beside record lines or an OTLP/JSON file | `partly checked`: the journal's rows as above, and the other input as not verified |
+| A check entry that does not say what it covers | `not verified` |
 
-The report carries a check only when it was made in the same read as the
-rows it shows, so the check is of exactly those rows. A check made apart,
-such as `verify --events` with an anchor, is not in the report: the screen
-does not show `anchored` or `comparison held` until a report carries the
-range such a check covered.
+Each journal has a line of its own, and one journal's check says nothing of
+another's rows. No anchor is compared in a replay, so every page says that a
+rewrite of a whole file cannot be ruled out. `anchored` and `comparison held`
+are not shown until a report carries the range such a check covered.
+
+## Times
+
+A time is shown as the interval its record holds, on its clock:
+`boot [6003000, 6004000) ns` for `ns` 6003000 and `precision_ns` 1000. A
+value with no clock, no start, a precision of zero or none, or an end past
+the last number is shown as `time not usable` and never as a moment. Gaps,
+requests, decisions and actions are shown the same way. Times of different
+clocks stay in sections of their own.
 
 A screen does not read the whole of a live store again and again to keep
 this current. It shows the check it was given and when that check was made.
