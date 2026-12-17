@@ -99,9 +99,12 @@ opened with the keyboard like any disclosure:
   to another run, its run was not recorded, or it lies outside the worker
   that acted. A reason this console does not know is shown as it is.
 
-The source of a record is the part of its key before the identifier, as the
-event contract writes a key. A record that is not in `record_index` is said
-to be missing, and a quality the report does not give is `not recorded`.
+The source of a record is the `source` its entry in `record_index` states. A
+key is one string in which either part may hold a slash, so no source is cut
+out of a key: a report that states none shows `source not stated`. A record
+that is not in `record_index` is said to be missing, and a quality the report
+does not give is `not recorded`. Two records whose keys are the same string
+have no entry, so neither is shown as the other.
 
 ## Integrity of what is shown
 
@@ -119,7 +122,15 @@ shown for those rows and for no others.
 | A journal that holds no chain | `not verified`, with the rows replayed |
 | A chain that does not verify | `does not verify`, with the finding and the rows before the break that match |
 | A journal beside record lines or an OTLP/JSON file | `partly checked`: the journal's rows as above, and the other input as not verified |
-| A check entry that does not say what it covers | `not verified` |
+| A check whose counts are missing, disagree or cannot be added up | `range of the check unknown`, and nothing is taken as verified |
+
+A whole match is said only when every count it rests on is in the report and
+they agree: the rows replayed, the rows in the chain and the rows from before
+it for each journal, and the records, audit lines and rejected lines of the
+input. A count that is missing is not a zero. A verdict that disagrees with
+its finding, more rows counted than were replayed, more journal rows than
+were read, and a sum past the last number are each a report that cannot be
+relied on for this, on the list and on a run's page alike.
 
 Each journal has a line of its own, and one journal's check says nothing of
 another's rows. No anchor is compared in a replay, so every page says that a

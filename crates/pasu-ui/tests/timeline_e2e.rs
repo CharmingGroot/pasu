@@ -493,6 +493,7 @@ async fn a_report_of_exactly_the_limit_is_read_and_one_byte_more_is_not() {
     assert!(Timeline::from_path(&file).is_err());
     std::fs::write(&file, padded(limit)).unwrap();
     assert!(console.get("/runs").await.contains(">edge-run</a>"));
+}
 
 fn checked_report(input: Value, integrity: Value, more: Value) -> Value {
     let mut report = json!({"complete": true, "notes": [], "input": input, "integrity": integrity,
@@ -589,14 +590,20 @@ async fn a_check_is_shown_for_the_rows_it_covers_and_no_others() {
     let bare = console(json!({"complete": true, "notes": [], "incidents": [],
         "integrity": [{"verified": true, "finding": {"kind": "intact"}}]}));
     let html = bare.get("/runs").await;
-    assert!(html.contains("Integrity: not verified"), "{html}");
+    assert!(
+        html.contains("Integrity: range of the check unknown"),
+        "{html}"
+    );
     assert!(!html.contains("matches itself"));
     // The same when only the count of rows outside the chain is missing.
     let partial = console(json!({"complete": true, "notes": [], "incidents": [],
         "input": {"records": 3, "legacy": 0, "rejected": 0},
         "integrity": [{"verified": true, "finding": {"kind": "intact"}, "rows": 3, "records": 3}]}));
     let html = partial.get("/runs").await;
-    assert!(html.contains("Integrity: not verified"), "{html}");
+    assert!(
+        html.contains("Integrity: range of the check unknown"),
+        "{html}"
+    );
     assert!(!html.contains("matches itself") && !html.contains("row(s) are in the chain"));
 }
 
@@ -691,4 +698,148 @@ async fn a_relation_shows_its_evidence_its_quality_and_what_was_set_aside() {
     assert!(html.contains("r/d</span>: its run was not recorded"));
     assert!(html.contains("r/e</span>: outside the worker that acted"));
     assert!(html.contains("No candidate stays"));
+}
+
+/// A whole match is said only when every count it rests on is there and
+/// they agree. A report that leaves one out, contradicts itself or holds a
+/// count too large to add says nothing certain about the check's range.
+#[tokio::test]
+async fn a_check_whose_counts_are_missing_or_disagree_is_not_a_whole_match() {
+    let entry = json!({"verified": true, "finding": {"kind": "intact"}, "rows": 3,
+        "records": 3, "unchained": 0});
+    let whole = json!({"records": 3, "legacy": 0, "rejected": 0});
+    let with = |input: Value, entry: Value| {
+        let mut report = json!({"complete": true, "notes": [], "integrity": [entry],
+            "incidents": [{"run": "run-1", "complete": true, "causes": [], "memberships": [],
+                "references": [], "observed": []}]});
+        if !input.is_null() {
+            report["input"] = input;
+        }
+        report
+    };
+    let change = |key: &str, value: Value| {
+        let mut changed = entry.clone();
+        changed[key] = value;
+        changed
+    };
+    let max = u64::MAX;
+    let cases: Vec<(&str, Value)> = vec![
+        ("no input at all", with(Value::Null, entry.clone())),
+        (
+            "no count of records",
+            with(json!({"legacy": 0, "rejected": 0}), entry.clone()),
+        ),
+        (
+            "no count of rejected lines",
+            with(json!({"records": 3, "legacy": 0}), entry.clone()),
+        ),
+        (
+            "a count that is no number",
+            with(
+                json!({"records": "3", "legacy": 0, "rejected": 0}),
+                entry.clone(),
+            ),
+        ),
+        (
+            "verified with a finding of no chain",
+            with(
+                whole.clone(),
+                change("finding", json!({"kind": "no_chain"})),
+            ),
+        ),
+        (
+            "verified with a finding of altered",
+            with(whole.clone(), change("finding", json!({"kind": "altered"}))),
+        ),
+        (
+            "intact and not verified",
+            with(whole.clone(), change("verified", json!(false))),
+        ),
+        (
+            "more rows in the chain than replayed",
+            with(whole.clone(), change("records", json!(4))),
+        ),
+        (
+            "chained and unchained past the rows",
+            with(whole.clone(), change("unchained", json!(1))),
+        ),
+        (
+            "more journal rows than were read",
+            with(
+                json!({"records": 2, "legacy": 0, "rejected": 0}),
+                entry.clone(),
+            ),
+        ),
+        (
+            "counts too large to add",
+            with(
+                json!({"records": max, "legacy": 1, "rejected": 0}),
+                entry.clone(),
+            ),
+        ),
+        (
+            "rows too large to add",
+            with(
+                json!({"records": 3, "legacy": 0, "rejected": 0}),
+                json!({"verified": true, "finding": {"kind": "intact"}, "rows": max, "records": max, "unchained": 1}),
+            ),
+        ),
+    ];
+    for (name, report) in cases {
+        let shown = console(report);
+        // The list and a run's page say the same.
+        for path in ["/runs", "/runs/run?id=run-1"] {
+            let html = shown.get(path).await;
+            assert!(
+                html.contains("Integrity: range of the check unknown"),
+                "{name} {path}: {html}"
+            );
+            assert!(!html.contains("matches itself"), "{name} {path}");
+            assert!(
+                !html.contains("are in the chain and match"),
+                "{name} {path}"
+            );
+            assert!(!html.contains("partly checked"), "{name} {path}");
+        }
+    }
+    // The same counts, all there and agreeing, are a whole match.
+    let html = console(with(whole, entry)).get("/runs").await;
+    assert!(html.contains("Integrity: matches itself"), "{html}");
+}
+
+/// The source of a record is what the report states it to be. A key is one
+/// string and may hold a slash in either part, so no source is cut out of it.
+#[tokio::test]
+async fn the_source_of_a_record_is_stated_by_the_report_and_never_cut_from_a_key() {
+    let occurred = json!({"clock": "boot", "ns": 1, "precision_ns": 1});
+    let report = |index: Value| {
+        json!({"complete": true, "notes": [], "record_index": index,
+            "incidents": [{"run": "r", "complete": true, "references": [], "observed": [],
+                "memberships": [{"record": "lab/sensor/a", "level": "candidate", "reason": {"rule": "scope"}}],
+                "causes": [{"action": "lab/sensor/a", "level": "unknown", "calls": [], "evidence": [],
+                    "reason": {"rule": "none"}, "excluded": []}]}]})
+    };
+    // The report states the source: it is shown whole.
+    let stated = console(report(
+        json!({"lab/sensor/a": {"kind": "file_access", "source": "lab/sensor",
+        "id": "a", "quality": "observed", "occurred": occurred}}),
+    ));
+    let html = stated.get("/runs/run?id=r").await;
+    assert!(html.contains("source lab/sensor ·"), "{html}");
+    assert!(!html.contains("source lab ·"));
+    // An older report states none: the source is not known, and not guessed.
+    let older = console(report(json!({"lab/sensor/a": {"kind": "file_access",
+        "quality": "observed", "occurred": occurred}})));
+    let html = older.get("/runs/run?id=r").await;
+    assert!(html.contains("source not stated ·"), "{html}");
+    assert!(!html.contains("source lab"));
+    // A stated source that is no text is not shown as one.
+    let odd = console(report(
+        json!({"lab/sensor/a": {"kind": "file_access", "source": 7,
+        "quality": "observed", "occurred": occurred}}),
+    ));
+    assert!(odd
+        .get("/runs/run?id=r")
+        .await
+        .contains("source not stated ·"));
 }

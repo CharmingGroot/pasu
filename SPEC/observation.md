@@ -202,8 +202,9 @@ Two lists stand beside the incidents, each left out when it has no entry:
 | `unlinked_tool_requests` | A tool request that names no call: record, source, evidence, tool, time, quality, the run it claims and the reason `missing_call_id` | Once for each identity, after repeats and conflicts. Linked to no decision and no action by its run, tool or time. Not a loss |
 | `gaps` | A collection gap a note names: record, evidence and the interval its record holds | The time is the record's. None is taken from the text of an identifier |
 
-`record_index` is always there: for each record read, by key, its kind, time,
-quality, evidence, verdict and target. A key that two differing records share
+`record_index` is always there: for each record read, by key, its source and
+identifier stated apart, its kind, time, quality, evidence, verdict and
+target. A key that two differing records share
 and a record the contract refuses have no entry.
 
 The [timeline scenes](timeline/README.md) state what a screen shows for them.

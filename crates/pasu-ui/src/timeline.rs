@@ -301,16 +301,24 @@ struct Check {
 }
 
 impl Check {
-    /// `None` when the entry does not say what it covers: such an entry is
-    /// no check of anything.
+    /// `None` when the entry does not say what it covers, or says things
+    /// that cannot all be true: such an entry is no check of anything.
     fn read(entry: &Value) -> Option<Self> {
-        Some(Self {
+        let check = Self {
             rows: entry["rows"].as_u64()?,
             chained: entry["records"].as_u64()?,
             unchained: entry["unchained"].as_u64()?,
             verified: entry["verified"].as_bool()?,
             finding: entry["finding"]["kind"].as_str()?.to_string(),
-        })
+        };
+        // A verdict and a finding that say the same, and counts that fit in
+        // the rows they are counts of.
+        let agrees = check.verified == (check.finding == "intact");
+        let fits = check
+            .chained
+            .checked_add(check.unchained)
+            .is_some_and(|counted| counted <= check.rows);
+        (agrees && fits).then_some(check)
     }
 
     /// Whether every row this journal gave is in a chain that verifies.
@@ -365,17 +373,33 @@ fn integrity(report: &Value) -> String {
              Nothing here says the records are the ones that were written.</p>"
         );
     }
+    const UNKNOWN: &str = "<p class=sub><strong>Integrity: range of the check unknown.</strong> \
+         The report names a check, and what it says of the rows the check covers is missing, \
+         disagrees with itself or cannot be added up. Nothing is taken as verified.</p>";
     let Some(checks) = entries.iter().map(Check::read).collect::<Option<Vec<_>>>() else {
-        return format!(
-            "{UNVERIFIED}The report names a check and does not say which rows it covers.</p>"
-        );
+        return UNKNOWN.to_string();
     };
-    // What came from inputs that have no check at all.
+    // What came from inputs that have no check at all. Every count must be
+    // there and the sums must exist: a missing count is not a zero.
     let input = &report["input"];
-    let count = |key: &str| input[key].as_u64().unwrap_or(0);
-    let read = count("records") + count("legacy") + count("rejected");
-    let from_journals: u64 = checks.iter().map(|check| check.rows).sum();
-    let unchecked = read.saturating_sub(from_journals);
+    let count = |key: &str| input[key].as_u64();
+    let read = count("records")
+        .zip(count("legacy"))
+        .zip(count("rejected"))
+        .and_then(|((records, legacy), rejected)| {
+            records.checked_add(legacy)?.checked_add(rejected)
+        });
+    let from_journals = checks
+        .iter()
+        .try_fold(0u64, |sum, check| sum.checked_add(check.rows));
+    // More journal rows than everything read is a contradiction, not "none
+    // left unchecked".
+    let Some(unchecked) = read
+        .zip(from_journals)
+        .and_then(|(read, journals)| read.checked_sub(journals))
+    else {
+        return UNKNOWN.to_string();
+    };
     let mut lines: String = checks.iter().map(Check::line).collect();
     if unchecked > 0 {
         lines.push_str(&format!(
@@ -623,8 +647,7 @@ fn beside(report: &Value) -> String {
 }
 
 /// A record a relation rests on: its key, where it came from and how it was
-/// obtained. The source is the part of the key the event contract puts
-/// before the identifier, not something read out of the identifier.
+/// obtained.
 fn witness(index: &Value, key: &str) -> String {
     let entry = &index[key];
     if !entry.is_object() {
@@ -633,7 +656,9 @@ fn witness(index: &Value, key: &str) -> String {
             escape(key)
         );
     }
-    let source = key.split_once('/').map_or("unknown", |(source, _)| source);
+    // What the report states. A key is one string and either part may hold
+    // a slash, so the source is never cut out of it.
+    let source = entry["source"].as_str().unwrap_or("not stated");
     let quality = entry["quality"].as_str().unwrap_or("not recorded");
     format!(
         "<span class=mono>{}</span> <span class=muted>· source {} · quality {} · {}</span>",

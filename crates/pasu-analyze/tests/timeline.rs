@@ -419,3 +419,45 @@ fn the_report_gives_the_time_of_every_record_it_names() {
     let report: Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(report["record_index"], json!({}));
 }
+
+/// The index states each record's source and identifier apart, so a reader
+/// never cuts them out of a key. Two records whose sources and identifiers
+/// differ and whose keys are the same string have no entry: neither may be
+/// taken for the other.
+#[test]
+fn the_index_states_the_source_and_never_joins_two_records_under_one_key() {
+    let dir = tempfile::tempdir().unwrap();
+    let line = |source: &str, id: &str| {
+        json!({"version":2,"source":source,"id":id,"evidence":"e",
+            "occurred":{"clock":"unix","ns":10,"precision_ns":1},
+            "collected":{"clock":"unix","ns":20,"precision_ns":1},
+            "quality":"observed","kind":"tool_request","target":{"tool":"read_file"}})
+        .to_string()
+    };
+    let replay = |lines: &[String]| -> Value {
+        let file = dir.path().join("records.jsonl");
+        std::fs::write(&file, lines.join("\n")).unwrap();
+        let out = Command::new(BIN)
+            .args(["replay", "--format", "json", "--events"])
+            .arg(&file)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        serde_json::from_slice(&out.stdout).unwrap()
+    };
+    let one = replay(&[line("lab/sensor", "open:1")]);
+    let entry = &one["record_index"]["lab/sensor/open:1"];
+    assert_eq!(
+        (&entry["source"], &entry["id"]),
+        (&json!("lab/sensor"), &json!("open:1"))
+    );
+
+    // The same string from two different records.
+    let two = replay(&[line("lab/sensor", "open:1"), line("lab", "sensor/open:1")]);
+    assert_eq!(two["input"]["records"], 2);
+    assert_eq!(two["record_index"], json!({}), "{}", two["record_index"]);
+}
