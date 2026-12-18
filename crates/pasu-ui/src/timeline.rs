@@ -5,7 +5,7 @@
 //! text of an identifier, and changes no decision and no policy: it has no
 //! form and no route that writes.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
 use axum::extract::{Query, State};
@@ -186,16 +186,19 @@ fn text<'a>(value: &'a Value, key: &str) -> &'a str {
 /// string, and two records with different sources and identifiers can
 /// spell the same one. For such a key the report cannot say which
 /// membership and which cause belong to which record, so none is taken.
-fn shared_keys(incident: &Value) -> Vec<&str> {
-    let mut shared = Vec::new();
+///
+/// Each list is looked through once on its own: a key once among the
+/// memberships and once among the causes is one record.
+fn shared_keys(incident: &Value) -> HashSet<&str> {
+    let mut shared = HashSet::new();
     for (list, field) in [("memberships", "record"), ("causes", "action")] {
-        let keys: Vec<&str> = items(incident, list)
+        let mut seen = HashSet::new();
+        for key in items(incident, list)
             .iter()
             .filter_map(|entry| entry[field].as_str())
-            .collect();
-        for key in &keys {
-            if keys.iter().filter(|other| *other == key).count() > 1 && !shared.contains(key) {
-                shared.push(*key);
+        {
+            if !seen.insert(key) {
+                shared.insert(key);
             }
         }
     }
@@ -213,7 +216,7 @@ struct Row<'a> {
 }
 
 fn rows(report: &Value) -> Vec<Row<'_>> {
-    let open: Vec<&str> = items(report, "notes")
+    let open: HashSet<&str> = items(report, "notes")
         .iter()
         .filter(|note| note["kind"] == "open_run")
         .map(|note| text(note, "run"))
@@ -225,7 +228,7 @@ fn rows(report: &Value) -> Vec<Row<'_>> {
             let run = text(incident, "run");
             Row {
                 run,
-                ended: !open.contains(&run),
+                ended: !open.contains(run),
                 complete: incident["complete"] == true,
                 actions: causes.len(),
                 confirmed: {
@@ -233,7 +236,7 @@ fn rows(report: &Value) -> Vec<Row<'_>> {
                     causes
                         .iter()
                         .filter(|c| c["level"] == "confirmed")
-                        .filter(|c| !shared.contains(&text(c, "action")))
+                        .filter(|c| !shared.contains(text(c, "action")))
                         .count()
                 },
             }
@@ -855,9 +858,14 @@ fn detail_body(report: &Value, chosen: &Chosen) -> String {
         }
     }
     let shared = shared_keys(incident);
+    // A key that is not shared names one membership at most.
+    let members: HashMap<&str, &Value> = items(incident, "memberships")
+        .iter()
+        .filter_map(|m| Some((m["record"].as_str()?, m)))
+        .collect();
     for cause in items(incident, "causes") {
         let key = text(cause, "action");
-        if shared.contains(&key) {
+        if shared.contains(key) {
             // Shown, so that nothing recorded is hidden, and with no level:
             // the first membership of the key is not this record's.
             place(
@@ -872,9 +880,7 @@ fn detail_body(report: &Value, chosen: &Chosen) -> String {
             );
             continue;
         }
-        let member = items(incident, "memberships")
-            .iter()
-            .find(|m| m["record"] == key);
+        let member = members.get(key).copied();
         let membership = member.map_or(Value::Null, |m| m["level"].clone());
         let more = relation(index, key, member, cause);
         let calls: Vec<String> = items(cause, "calls")
@@ -988,6 +994,75 @@ mod tests {
             }
             panic!("{count} reads did not begin");
         }
+    }
+
+    /// A key is shared when one list names it twice. The same key once in
+    /// each list is one record with its membership and its cause.
+    #[test]
+    fn a_key_is_shared_only_when_one_list_names_it_twice() {
+        let incident = serde_json::json!({
+            "memberships": [{"record": "once"}, {"record": "twice-here"}, {"record": "twice-here"}],
+            "causes": [{"action": "once"}, {"action": "twice-there"}, {"action": "x"},
+                {"action": "twice-there"}, {"action": "twice-there"}],
+        });
+        let mut shared: Vec<&str> = shared_keys(&incident).into_iter().collect();
+        shared.sort_unstable();
+        assert_eq!(shared, ["twice-here", "twice-there"]);
+    }
+
+    /// A report with many records in one run and many open runs. The list
+    /// and the detail look each key up once, so the work grows with the
+    /// number of records and not with its square.
+    #[test]
+    fn a_large_run_is_shown_without_comparing_every_record_with_every_other() {
+        const RECORDS: usize = 30_000;
+        let key = |n: usize| format!("lab/sensor/{n:06}");
+        let memberships: Vec<Value> = (0..RECORDS)
+            .map(|n| {
+                serde_json::json!({"record": key(n), "level": "confirmed",
+                "reason": {"rule": "contained"}})
+            })
+            .collect();
+        let causes: Vec<Value> = (0..RECORDS)
+            .rev()
+            .map(|n| {
+                serde_json::json!({"action": key(n), "level": "confirmed", "calls": [],
+                "evidence": [], "reason": {"rule": "none"}, "excluded": []})
+            })
+            .collect();
+        let mut incidents = vec![serde_json::json!({"run": "big", "complete": true,
+            "references": [], "memberships": memberships, "causes": causes})];
+        let mut notes = Vec::new();
+        for n in 0..RECORDS {
+            incidents.push(serde_json::json!({"run": format!("run-{n:06}"), "causes": []}));
+            notes.push(serde_json::json!({"kind": "open_run", "run": format!("run-{n:06}")}));
+        }
+        let report = serde_json::json!({"incidents": incidents, "notes": notes,
+            "record_index": {}});
+
+        let began = std::time::Instant::now();
+        let listed = rows(&report);
+        let shown = detail_body(
+            &report,
+            &Chosen {
+                id: "big".to_string(),
+                back: String::new(),
+            },
+        );
+        let took = began.elapsed();
+
+        let big = listed.iter().find(|row| row.run == "big").unwrap();
+        assert_eq!(
+            (big.actions, big.confirmed, big.ended),
+            (RECORDS, RECORDS, true)
+        );
+        assert_eq!(listed.iter().filter(|row| !row.ended).count(), RECORDS);
+        assert_eq!(shown.matches("<details>").count(), RECORDS);
+        assert!(!shown.contains("not determined"));
+        assert!(
+            took < std::time::Duration::from_secs(5),
+            "the list and the detail took {took:?}"
+        );
     }
 
     /// Lets the held reads go when the test ends, however it ends: a held
