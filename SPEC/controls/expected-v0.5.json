@@ -1,9 +1,12 @@
 {
   "rules": "pasu-correlation/2",
-  "contract_versions": [
+  "readable_contract_versions": [
     1,
     2,
     3
+  ],
+  "control_contract_versions": [
+    2
   ],
   "controls": {
     "approved-and-not-executed": {},

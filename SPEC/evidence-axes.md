@@ -29,8 +29,15 @@ other, and its membership was still a candidate, by the rule
 The v0.5 results stay as they are.
 [`controls/expected-v0.5.json`](controls/expected-v0.5.json) holds the level of every
 action of the [controls](controls/README.md) under the rules
-`pasu-correlation/2` for records of contract versions 1 to 3, and
-`test_controls.py` fails when an answer moves from it.
+`pasu-correlation/2`, and `test_controls.py` fails when an answer moves from
+it, when the file names other rules, and when the rules of the analysis
+change with no file of their own.
+
+The file states two ranges apart. The v0.5 reader accepts contract versions
+1 to 3. Every record of the controls is of version 2, so the controls show
+the levels for version 2 and for no other. That a record of version 1 or 3
+gets the same level is not shown by them and is checked separately in
+step 2.
 
 ## Two axes
 
@@ -41,9 +48,18 @@ A host observation states two things, each with a level of its own:
 | Run evidence | Which scope the acting process was in | The kernel reader reported host, boot, cgroup and generation with the record | The scope is there and something of it was not seen whole | No scope, or one that contradicts another record |
 | Target evidence | What the action was aimed at | The target is what the kernel resolved | The target is an argument as the process passed it: a relative path, a link, a name before resolution | No target could be read |
 
-The record's overall `quality` stays, and stays conservative: it is never
-better than the weaker axis. A reader that knows one quality keeps reading
-what it read.
+The record's overall `quality` stays, and it is the weaker of the two axes.
+A reader that knows one quality keeps reading what it read.
+
+The axes are one optional object, `evidence_quality`, with the members `run`
+and `target`, on a host observation. A decision record carries none: an
+approval is no observation of a process.
+
+`partial` run evidence means one thing: the collector saw a part of the
+scope and not all of it, for instance the cgroup with no generation. A
+lifetime with no end and a loss over the interval are not run evidence of a
+record. They are found from the lifetime and loss records, and lower the
+relation and not the axis.
 
 ## Who may state an axis
 
@@ -52,18 +68,41 @@ An axis on a record from an application, an SDK, a gateway or a sandbox is a
 claim like its run identifier, and is not used: a missing host fact is never
 filled from what a guest says of itself.
 
+A source is a string in the record, and a record can state any string.
+Which sources are host collectors is named by the one who runs the
+analysis, as the broker and the launcher are named in v0.5. The string alone
+gives a record no trust.
+
 ## When the axes are used apart
 
-Only for a record of the contract version that defines them, from a trusted
-host source, with both axes present and no conflict between them and the
-overall quality. In every other case the v0.5 rule holds:
+Only for a record of the contract version that defines them, from a host
+source named to the analysis, with both axes present and an overall quality
+that is the weaker of the two. In every other case the v0.5 rule holds:
 
 | Input | Rule |
 | --- | --- |
-| A record of contract version 1 to 3 | The one quality, as in v0.5 |
-| A new record with an axis missing | The one quality. No separate promotion |
-| Axes that say more than the overall quality allows | Refused as invalid |
-| Axes on a record of an untrusted source | Ignored |
+| A record of contract version 1 to 3 | The one quality, as in v0.5. Its reading does not change |
+| A new record with no `evidence_quality` | The one quality |
+| A new record with one axis missing | Refused as invalid |
+| Axes on a record of a source not named as a host collector | Ignored. The one quality |
+
+The overall quality is compared with the axes before either is used. With
+`observed` above `partial` above `unknown`:
+
+| Run | Target | Overall | Reading |
+| --- | --- | --- | --- |
+| Observed | Partial | Partial | Valid. The axes are used apart |
+| Partial | Observed | Partial | Valid. The axes are used apart |
+| Observed | Observed | Observed | Valid |
+| Observed | Partial | Observed | Refused: the overall quality is above the weaker axis |
+| Partial | Unknown | Partial | Refused, for the same reason |
+| Observed | Observed | Partial | Accepted and read by the one quality. The axes are not used |
+| Observed | Partial | Unknown | Accepted and read by the one quality. The axes are not used |
+
+A record whose overall quality is above an axis claims more than its parts
+and is refused whole. A record whose overall quality is below both the axes
+claims less: nothing in it is raised, so it is kept, and it is read as a
+record with one quality.
 
 ## Confirming run membership
 
@@ -116,22 +155,39 @@ The combination this page exists for:
 
 Scores and automatic enforcement are no part of this.
 
+## The contract and the rules
+
+Taken from the review of this page on the issue:
+
+- The axes and the approval scope of
+  [#168](https://github.com/CharmingGroot/pasu/issues/168) are one change of the
+  reader, to contract version 4, made once with the two lock files. Each is
+  designed on its own page. What a reader does with versions 1 to 3 does not
+  change.
+- Levels that use the axes come from rules with an identifier of their own.
+  `pasu-correlation/2` keeps giving the v0.5 levels, and a stored result
+  says which rules made it.
+
+No event contract and no lock file changes before the points below are
+decided.
+
+## What is shown, and what is not
+
+Shown by this page and its data: the v0.5 levels of the eleven controls for
+records of version 2, and that they are tied to the rules identifier.
+
+Not shown, and left to step 2 and later: a producer of the new records, a
+reader of them, a measurement on Linux, and a replay of records of each
+earlier version.
+
 ## Open points
 
 These are decided on the issue before step 2 starts.
 
-1. **The contract version.** Version 3 carries approvals
-   ([#159](https://github.com/CharmingGroot/pasu/issues/159)). The axes are independent
-   of approvals and belong in a version of their own, which a reader of
-   version 3 refuses as it refuses any version it does not know. Whether that
-   is version 4, and whether a decision record may carry both an approval
-   and axes.
-2. **The field.** One object with two members, or two fields, and its name.
-3. **`partial` run evidence.** What a collector reports it for, beyond a
-   lifetime the launcher did not close.
-4. **The rules identifier.** `pasu-correlation/2` gives the v0.5 levels.
-   Rules that use the axes give other levels for the same action and need
-   another identifier, so that a stored result says which rules made it.
-5. **Scope of [#168](https://github.com/CharmingGroot/pasu/issues/168).** Approval scope
-   records change the same contract. Both are designed apart and the change
-   to the shared contract and to the two lock files is made once.
+1. **The rules identifier.** Its name, and whether the analysis keeps both
+   rules selectable or applies the new ones to records of version 4 only.
+2. **Naming host collectors.** How the one who runs the analysis names them:
+   an option beside `--broker`, or a fixed list of the sources of
+   `pasu-observe`.
+3. **A record refused for its axes.** Whether it is counted with the
+   rejected rows of the input or reported as a gap of the run.
