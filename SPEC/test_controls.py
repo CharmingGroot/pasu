@@ -63,5 +63,39 @@ class ControlsTest(unittest.TestCase):
                     self.assertEqual(want["cause"]["calls"], [key["performed_for"][action]], name)
 
 
+class FixedResultsTest(unittest.TestCase):
+    """The levels the v0.5 rules give are kept as they are. A later rule
+    that gives another level states it in a file of its own version, and
+    does not edit an answer here: what was reported for records of the first
+    three contract versions stays reproducible."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.fixed = json.loads((ROOT / "expected-v0.5.json").read_text())
+        cls.answers = load("answers")
+
+    def test_it_covers_every_control(self):
+        self.assertEqual(set(self.fixed["controls"]), set(self.answers))
+        self.assertEqual(self.fixed["contract_versions"], [1, 2, 3])
+
+    def test_no_answer_moved_from_the_level_fixed_for_v0_5(self):
+        for name, answer in self.answers.items():
+            now = {
+                action: {
+                    "run": want["run"]["level"],
+                    "cause": want["cause"]["level"],
+                    "calls": len(want["cause"].get("calls", [])),
+                }
+                for action, want in answer["actions"].items()
+            }
+            self.assertEqual(now, self.fixed["controls"][name], name)
+
+    def test_a_record_with_a_partial_path_is_a_candidate_member_in_v0_5(self):
+        # The rule a later version separates: one quality for the whole
+        # record, so a path that was not resolved lowers the membership too.
+        (action,) = self.fixed["controls"]["shared-worker"].values()
+        self.assertEqual(action["run"], "candidate")
+
+
 if __name__ == "__main__":
     unittest.main()
