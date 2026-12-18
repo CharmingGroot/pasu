@@ -63,3 +63,34 @@ fn a_layered_policy_is_more_than_one_file() {
     assert_eq!(merged.rules[2].name, "allow-llm");
     assert!(matches!(merged.default, Action::Deny));
 }
+
+fn reaches(policy_file: &str, host: &str) -> bool {
+    use pasu_core::{Event, EventKind, RuleEngine, Verdict};
+    // `host-v2.yaml` allows by default, so a name its rule does not cover is
+    // told apart by a policy that denies what no rule matches.
+    let text = policy(policy_file)
+        .0
+        .replace("default: allow", "default: deny");
+    let engine = pasu_rules::RulesetEngine::from_yaml(&text).unwrap();
+    let event = Event {
+        kind: EventKind::Egress {
+            host: host.to_string(),
+            port: 443,
+        },
+    };
+    matches!(engine.evaluate(&event), Verdict::Allow)
+}
+
+/// What the host cases of `cases.json` expect of an exact name and of a
+/// suffix is what the engine does with the synthetic policies.
+#[test]
+fn an_exact_host_and_a_suffix_cover_what_the_cases_say() {
+    // Exact: the name, and no name under it.
+    assert!(reaches("host-v1.yaml", "api.example.test"));
+    assert!(!reaches("host-v1.yaml", "v2.api.example.test"));
+    // Suffix: the domain, a name under it, and no name that only ends with
+    // its letters.
+    assert!(reaches("host-v2.yaml", "example.test"));
+    assert!(reaches("host-v2.yaml", "api.example.test"));
+    assert!(!reaches("host-v2.yaml", "badexample.test"));
+}

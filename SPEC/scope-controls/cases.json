@@ -1,10 +1,17 @@
 {
-  "note": "Synthetic. Times are small numbers on a named clock, [from, until) and [ns, ns + precision_ns). No record here is of an event contract.",
+  "note": "Synthetic. Times are small numbers on a named clock, [from, until) and [ns, ns + precision_ns). No record here is of an event contract. A path, host and program condition beyond what a policy states today is written by hand.",
   "cases": [
     {
       "name": "rule-allows-with-no-approval",
       "description": "A rule alone allows. No approval was asked for, so there is no request key, and the scope is named by the issuer and the decision record.",
+      "trusted_approvers": [
+        "approval-server"
+      ],
       "scope": {
+        "ref": {
+          "source": "pasu-proxy",
+          "id": "scope-1"
+        },
         "issuer": "pasu-proxy",
         "decision": {
           "source": "pasu-proxy",
@@ -20,7 +27,9 @@
         },
         "policy": {
           "digest": "policy-a",
+          "semantics_version": 1,
           "rule": {
+            "file": 0,
             "index": 0,
             "name": "allow-read"
           }
@@ -47,7 +56,10 @@
       },
       "approval": null,
       "withdrawals": [],
-      "policy_in_force_at_execution": "policy-a",
+      "policy_at_execution": {
+        "state": "verified",
+        "digest": "policy-a"
+      },
       "execution": {
         "run": {
           "host": "host-1",
@@ -61,14 +73,23 @@
           "precision_ns": 1
         },
         "tool": "read_file",
-        "path": null
+        "path": null,
+        "host": null,
+        "program": null
       },
       "expected": "inside"
     },
     {
       "name": "rule-allows-with-no-run-reference",
       "description": "The decision is tied to no run by a trusted record.",
+      "trusted_approvers": [
+        "approval-server"
+      ],
       "scope": {
+        "ref": {
+          "source": "pasu-proxy",
+          "id": "scope-1"
+        },
         "issuer": "pasu-proxy",
         "decision": {
           "source": "pasu-proxy",
@@ -79,7 +100,9 @@
         "run": null,
         "policy": {
           "digest": "policy-a",
+          "semantics_version": 1,
           "rule": {
+            "file": 0,
             "index": 0,
             "name": "allow-read"
           }
@@ -106,7 +129,10 @@
       },
       "approval": null,
       "withdrawals": [],
-      "policy_in_force_at_execution": "policy-a",
+      "policy_at_execution": {
+        "state": "verified",
+        "digest": "policy-a"
+      },
       "execution": {
         "run": {
           "host": "host-1",
@@ -120,14 +146,23 @@
           "precision_ns": 1
         },
         "tool": "read_file",
-        "path": null
+        "path": null,
+        "host": null,
+        "program": null
       },
       "expected": "not_comparable"
     },
     {
       "name": "asked-and-no-request-key",
       "description": "An approval was asked for and the scope names no request key.",
+      "trusted_approvers": [
+        "approval-server"
+      ],
       "scope": {
+        "ref": {
+          "source": "pasu-proxy",
+          "id": "scope-1"
+        },
         "issuer": "pasu-proxy",
         "decision": {
           "source": "pasu-proxy",
@@ -143,7 +178,9 @@
         },
         "policy": {
           "digest": "policy-a",
+          "semantics_version": 1,
           "rule": {
+            "file": 0,
             "index": 0,
             "name": "allow-read"
           }
@@ -174,6 +211,15 @@
       },
       "approval": {
         "issuer": "approval-server",
+        "decision": {
+          "source": "pasu-proxy",
+          "id": "1-0"
+        },
+        "request_key": "k1",
+        "target": {
+          "tool": "read_file"
+        },
+        "answer": "approved",
         "at": {
           "clock": "unix",
           "ns": 15,
@@ -181,7 +227,10 @@
         }
       },
       "withdrawals": [],
-      "policy_in_force_at_execution": "policy-a",
+      "policy_at_execution": {
+        "state": "verified",
+        "digest": "policy-a"
+      },
       "execution": {
         "run": {
           "host": "host-1",
@@ -195,14 +244,23 @@
           "precision_ns": 1
         },
         "tool": "read_file",
-        "path": null
+        "path": null,
+        "host": null,
+        "program": null
       },
       "expected": "not_comparable"
     },
     {
       "name": "asked-and-not-answered",
       "description": "An approval was asked for and no answer is recorded.",
+      "trusted_approvers": [
+        "approval-server"
+      ],
       "scope": {
+        "ref": {
+          "source": "pasu-proxy",
+          "id": "scope-1"
+        },
         "issuer": "pasu-proxy",
         "decision": {
           "source": "pasu-proxy",
@@ -218,7 +276,9 @@
         },
         "policy": {
           "digest": "policy-a",
+          "semantics_version": 1,
           "rule": {
+            "file": 0,
             "index": 0,
             "name": "allow-read"
           }
@@ -249,7 +309,10 @@
       },
       "approval": null,
       "withdrawals": [],
-      "policy_in_force_at_execution": "policy-a",
+      "policy_at_execution": {
+        "state": "verified",
+        "digest": "policy-a"
+      },
       "execution": {
         "run": {
           "host": "host-1",
@@ -263,473 +326,23 @@
           "precision_ns": 1
         },
         "tool": "read_file",
-        "path": null
+        "path": null,
+        "host": null,
+        "program": null
       },
       "expected": "not_comparable"
     },
     {
-      "name": "approved-and-run-inside-the-period",
-      "description": "Approved at 15 and run at 16, both inside [10, 20).",
-      "scope": {
-        "issuer": "pasu-proxy",
-        "decision": {
-          "source": "pasu-proxy",
-          "id": "1-0"
-        },
-        "asked": true,
-        "request_key": "k1",
-        "run": {
-          "host": "host-1",
-          "boot": "boot-1",
-          "cgroup": 4101,
-          "generation": 1000
-        },
-        "policy": {
-          "digest": "policy-a",
-          "rule": {
-            "index": 0,
-            "name": "allow-read"
-          }
-        },
-        "valid": {
-          "clock": "unix",
-          "from": 10,
-          "until": 20
-        },
-        "conditions": {
-          "tool": {
-            "state": "exact",
-            "value": "read_file"
-          },
-          "host": {
-            "state": "not_specified"
-          },
-          "path": {
-            "state": "not_specified"
-          },
-          "period": {
-            "state": "not_specified"
-          },
-          "program": {
-            "state": "not_specified"
-          }
-        }
-      },
-      "approval": {
-        "issuer": "approval-server",
-        "at": {
-          "clock": "unix",
-          "ns": 15,
-          "precision_ns": 1
-        }
-      },
-      "withdrawals": [],
-      "policy_in_force_at_execution": "policy-a",
-      "execution": {
-        "run": {
-          "host": "host-1",
-          "boot": "boot-1",
-          "cgroup": 4101,
-          "generation": 1000
-        },
-        "occurred": {
-          "clock": "unix",
-          "ns": 16,
-          "precision_ns": 1
-        },
-        "tool": "read_file",
-        "path": null
-      },
-      "expected": "inside"
-    },
-    {
-      "name": "approved-and-run-after-the-period",
-      "description": "Approved at 15, inside the period. Run at 20, when it had ended.",
-      "scope": {
-        "issuer": "pasu-proxy",
-        "decision": {
-          "source": "pasu-proxy",
-          "id": "1-0"
-        },
-        "asked": true,
-        "request_key": "k1",
-        "run": {
-          "host": "host-1",
-          "boot": "boot-1",
-          "cgroup": 4101,
-          "generation": 1000
-        },
-        "policy": {
-          "digest": "policy-a",
-          "rule": {
-            "index": 0,
-            "name": "allow-read"
-          }
-        },
-        "valid": {
-          "clock": "unix",
-          "from": 10,
-          "until": 20
-        },
-        "conditions": {
-          "tool": {
-            "state": "exact",
-            "value": "read_file"
-          },
-          "host": {
-            "state": "not_specified"
-          },
-          "path": {
-            "state": "not_specified"
-          },
-          "period": {
-            "state": "not_specified"
-          },
-          "program": {
-            "state": "not_specified"
-          }
-        }
-      },
-      "approval": {
-        "issuer": "approval-server",
-        "at": {
-          "clock": "unix",
-          "ns": 15,
-          "precision_ns": 1
-        }
-      },
-      "withdrawals": [],
-      "policy_in_force_at_execution": "policy-a",
-      "execution": {
-        "run": {
-          "host": "host-1",
-          "boot": "boot-1",
-          "cgroup": 4101,
-          "generation": 1000
-        },
-        "occurred": {
-          "clock": "unix",
-          "ns": 20,
-          "precision_ns": 1
-        },
-        "tool": "read_file",
-        "path": null
-      },
-      "expected": "expired"
-    },
-    {
-      "name": "run-across-the-end-of-the-period",
-      "description": "The observation interval [19, 21) lies across the end at 20.",
-      "scope": {
-        "issuer": "pasu-proxy",
-        "decision": {
-          "source": "pasu-proxy",
-          "id": "1-0"
-        },
-        "asked": true,
-        "request_key": "k1",
-        "run": {
-          "host": "host-1",
-          "boot": "boot-1",
-          "cgroup": 4101,
-          "generation": 1000
-        },
-        "policy": {
-          "digest": "policy-a",
-          "rule": {
-            "index": 0,
-            "name": "allow-read"
-          }
-        },
-        "valid": {
-          "clock": "unix",
-          "from": 10,
-          "until": 20
-        },
-        "conditions": {
-          "tool": {
-            "state": "exact",
-            "value": "read_file"
-          },
-          "host": {
-            "state": "not_specified"
-          },
-          "path": {
-            "state": "not_specified"
-          },
-          "period": {
-            "state": "not_specified"
-          },
-          "program": {
-            "state": "not_specified"
-          }
-        }
-      },
-      "approval": {
-        "issuer": "approval-server",
-        "at": {
-          "clock": "unix",
-          "ns": 15,
-          "precision_ns": 1
-        }
-      },
-      "withdrawals": [],
-      "policy_in_force_at_execution": "policy-a",
-      "execution": {
-        "run": {
-          "host": "host-1",
-          "boot": "boot-1",
-          "cgroup": 4101,
-          "generation": 1000
-        },
-        "occurred": {
-          "clock": "unix",
-          "ns": 19,
-          "precision_ns": 2
-        },
-        "tool": "read_file",
-        "path": null
-      },
-      "expected": "on_boundary"
-    },
-    {
-      "name": "approved-outside-the-period",
-      "description": "The answer came at 25, after the period.",
-      "scope": {
-        "issuer": "pasu-proxy",
-        "decision": {
-          "source": "pasu-proxy",
-          "id": "1-0"
-        },
-        "asked": true,
-        "request_key": "k1",
-        "run": {
-          "host": "host-1",
-          "boot": "boot-1",
-          "cgroup": 4101,
-          "generation": 1000
-        },
-        "policy": {
-          "digest": "policy-a",
-          "rule": {
-            "index": 0,
-            "name": "allow-read"
-          }
-        },
-        "valid": {
-          "clock": "unix",
-          "from": 10,
-          "until": 20
-        },
-        "conditions": {
-          "tool": {
-            "state": "exact",
-            "value": "read_file"
-          },
-          "host": {
-            "state": "not_specified"
-          },
-          "path": {
-            "state": "not_specified"
-          },
-          "period": {
-            "state": "not_specified"
-          },
-          "program": {
-            "state": "not_specified"
-          }
-        }
-      },
-      "approval": {
-        "issuer": "approval-server",
-        "at": {
-          "clock": "unix",
-          "ns": 25,
-          "precision_ns": 1
-        }
-      },
-      "withdrawals": [],
-      "policy_in_force_at_execution": "policy-a",
-      "execution": {
-        "run": {
-          "host": "host-1",
-          "boot": "boot-1",
-          "cgroup": 4101,
-          "generation": 1000
-        },
-        "occurred": {
-          "clock": "unix",
-          "ns": 16,
-          "precision_ns": 1
-        },
-        "tool": "read_file",
-        "path": null
-      },
-      "expected": "not_in_force"
-    },
-    {
-      "name": "clocks-not-comparable",
-      "description": "The period is on the unix clock and the observation on the boot clock.",
-      "scope": {
-        "issuer": "pasu-proxy",
-        "decision": {
-          "source": "pasu-proxy",
-          "id": "1-0"
-        },
-        "asked": true,
-        "request_key": "k1",
-        "run": {
-          "host": "host-1",
-          "boot": "boot-1",
-          "cgroup": 4101,
-          "generation": 1000
-        },
-        "policy": {
-          "digest": "policy-a",
-          "rule": {
-            "index": 0,
-            "name": "allow-read"
-          }
-        },
-        "valid": {
-          "clock": "unix",
-          "from": 10,
-          "until": 20
-        },
-        "conditions": {
-          "tool": {
-            "state": "exact",
-            "value": "read_file"
-          },
-          "host": {
-            "state": "not_specified"
-          },
-          "path": {
-            "state": "not_specified"
-          },
-          "period": {
-            "state": "not_specified"
-          },
-          "program": {
-            "state": "not_specified"
-          }
-        }
-      },
-      "approval": {
-        "issuer": "approval-server",
-        "at": {
-          "clock": "unix",
-          "ns": 15,
-          "precision_ns": 1
-        }
-      },
-      "withdrawals": [],
-      "policy_in_force_at_execution": "policy-a",
-      "execution": {
-        "run": {
-          "host": "host-1",
-          "boot": "boot-1",
-          "cgroup": 4101,
-          "generation": 1000
-        },
-        "occurred": {
-          "clock": "boot",
-          "ns": 16,
-          "precision_ns": 1
-        },
-        "tool": "read_file",
-        "path": null
-      },
-      "expected": "unknown"
-    },
-    {
-      "name": "withdrawn-before-the-run",
-      "description": "The issuer withdrew at 16, in a record of its own. The run came at 18.",
-      "scope": {
-        "issuer": "pasu-proxy",
-        "decision": {
-          "source": "pasu-proxy",
-          "id": "1-0"
-        },
-        "asked": true,
-        "request_key": "k1",
-        "run": {
-          "host": "host-1",
-          "boot": "boot-1",
-          "cgroup": 4101,
-          "generation": 1000
-        },
-        "policy": {
-          "digest": "policy-a",
-          "rule": {
-            "index": 0,
-            "name": "allow-read"
-          }
-        },
-        "valid": {
-          "clock": "unix",
-          "from": 10,
-          "until": 20
-        },
-        "conditions": {
-          "tool": {
-            "state": "exact",
-            "value": "read_file"
-          },
-          "host": {
-            "state": "not_specified"
-          },
-          "path": {
-            "state": "not_specified"
-          },
-          "period": {
-            "state": "not_specified"
-          },
-          "program": {
-            "state": "not_specified"
-          }
-        }
-      },
-      "approval": {
-        "issuer": "approval-server",
-        "at": {
-          "clock": "unix",
-          "ns": 15,
-          "precision_ns": 1
-        }
-      },
-      "withdrawals": [
-        {
-          "issuer": "approval-server",
-          "at": {
-            "clock": "unix",
-            "ns": 16,
-            "precision_ns": 1
-          }
-        }
+      "name": "answer-for-another-request-key",
+      "description": "The answer names the request key k2 and the scope k1.",
+      "trusted_approvers": [
+        "approval-server"
       ],
-      "policy_in_force_at_execution": "policy-a",
-      "execution": {
-        "run": {
-          "host": "host-1",
-          "boot": "boot-1",
-          "cgroup": 4101,
-          "generation": 1000
-        },
-        "occurred": {
-          "clock": "unix",
-          "ns": 18,
-          "precision_ns": 1
-        },
-        "tool": "read_file",
-        "path": null
-      },
-      "expected": "withdrawn"
-    },
-    {
-      "name": "withdrawn-after-the-run",
-      "description": "The withdrawal at 19 came after the run at 18.",
       "scope": {
+        "ref": {
+          "source": "pasu-proxy",
+          "id": "scope-1"
+        },
         "issuer": "pasu-proxy",
         "decision": {
           "source": "pasu-proxy",
@@ -745,7 +358,9 @@
         },
         "policy": {
           "digest": "policy-a",
+          "semantics_version": 1,
           "rule": {
+            "file": 0,
             "index": 0,
             "name": "allow-read"
           }
@@ -776,171 +391,26 @@
       },
       "approval": {
         "issuer": "approval-server",
+        "decision": {
+          "source": "pasu-proxy",
+          "id": "1-0"
+        },
+        "request_key": "k2",
+        "target": {
+          "tool": "read_file"
+        },
+        "answer": "approved",
         "at": {
           "clock": "unix",
           "ns": 15,
           "precision_ns": 1
         }
       },
-      "withdrawals": [
-        {
-          "issuer": "approval-server",
-          "at": {
-            "clock": "unix",
-            "ns": 19,
-            "precision_ns": 1
-          }
-        }
-      ],
-      "policy_in_force_at_execution": "policy-a",
-      "execution": {
-        "run": {
-          "host": "host-1",
-          "boot": "boot-1",
-          "cgroup": 4101,
-          "generation": 1000
-        },
-        "occurred": {
-          "clock": "unix",
-          "ns": 18,
-          "precision_ns": 1
-        },
-        "tool": "read_file",
-        "path": null
-      },
-      "expected": "inside"
-    },
-    {
-      "name": "withdrawal-by-another-source",
-      "description": "A record of another source says withdrawn. It is not the issuer's and withdraws nothing.",
-      "scope": {
-        "issuer": "pasu-proxy",
-        "decision": {
-          "source": "pasu-proxy",
-          "id": "1-0"
-        },
-        "asked": true,
-        "request_key": "k1",
-        "run": {
-          "host": "host-1",
-          "boot": "boot-1",
-          "cgroup": 4101,
-          "generation": 1000
-        },
-        "policy": {
-          "digest": "policy-a",
-          "rule": {
-            "index": 0,
-            "name": "allow-read"
-          }
-        },
-        "valid": {
-          "clock": "unix",
-          "from": 10,
-          "until": 20
-        },
-        "conditions": {
-          "tool": {
-            "state": "exact",
-            "value": "read_file"
-          },
-          "host": {
-            "state": "not_specified"
-          },
-          "path": {
-            "state": "not_specified"
-          },
-          "period": {
-            "state": "not_specified"
-          },
-          "program": {
-            "state": "not_specified"
-          }
-        }
-      },
-      "approval": {
-        "issuer": "approval-server",
-        "at": {
-          "clock": "unix",
-          "ns": 15,
-          "precision_ns": 1
-        }
-      },
-      "withdrawals": [
-        {
-          "issuer": "app.otlp",
-          "at": {
-            "clock": "unix",
-            "ns": 16,
-            "precision_ns": 1
-          }
-        }
-      ],
-      "policy_in_force_at_execution": "policy-a",
-      "execution": {
-        "run": {
-          "host": "host-1",
-          "boot": "boot-1",
-          "cgroup": 4101,
-          "generation": 1000
-        },
-        "occurred": {
-          "clock": "unix",
-          "ns": 18,
-          "precision_ns": 1
-        },
-        "tool": "read_file",
-        "path": null
-      },
-      "expected": "inside"
-    },
-    {
-      "name": "policy-changed-before-the-run",
-      "description": "The decision was made under one policy and the run came under another.",
-      "scope": {
-        "issuer": "pasu-proxy",
-        "decision": {
-          "source": "pasu-proxy",
-          "id": "1-0"
-        },
-        "asked": false,
-        "request_key": null,
-        "run": {
-          "host": "host-1",
-          "boot": "boot-1",
-          "cgroup": 4101,
-          "generation": 1000
-        },
-        "policy": {
-          "digest": "policy-a",
-          "rule": {
-            "index": 0,
-            "name": "allow-read"
-          }
-        },
-        "valid": null,
-        "conditions": {
-          "tool": {
-            "state": "exact",
-            "value": "read_file"
-          },
-          "host": {
-            "state": "not_specified"
-          },
-          "path": {
-            "state": "not_specified"
-          },
-          "period": {
-            "state": "not_specified"
-          },
-          "program": {
-            "state": "not_specified"
-          }
-        }
-      },
-      "approval": null,
       "withdrawals": [],
-      "policy_in_force_at_execution": "policy-b",
+      "policy_at_execution": {
+        "state": "verified",
+        "digest": "policy-a"
+      },
       "execution": {
         "run": {
           "host": "host-1",
@@ -954,14 +424,23 @@
           "precision_ns": 1
         },
         "tool": "read_file",
-        "path": null
+        "path": null,
+        "host": null,
+        "program": null
       },
-      "expected": "policy_changed"
+      "expected": "not_comparable"
     },
     {
-      "name": "approved-and-never-run",
-      "description": "No request reached a tool.",
+      "name": "answer-for-another-decision",
+      "description": "The answer names another decision record than the scope.",
+      "trusted_approvers": [
+        "approval-server"
+      ],
       "scope": {
+        "ref": {
+          "source": "pasu-proxy",
+          "id": "scope-1"
+        },
         "issuer": "pasu-proxy",
         "decision": {
           "source": "pasu-proxy",
@@ -977,7 +456,9 @@
         },
         "policy": {
           "digest": "policy-a",
+          "semantics_version": 1,
           "rule": {
+            "file": 0,
             "index": 0,
             "name": "allow-read"
           }
@@ -1008,6 +489,15 @@
       },
       "approval": {
         "issuer": "approval-server",
+        "decision": {
+          "source": "pasu-proxy",
+          "id": "9-9"
+        },
+        "request_key": "k1",
+        "target": {
+          "tool": "read_file"
+        },
+        "answer": "approved",
         "at": {
           "clock": "unix",
           "ns": 15,
@@ -1015,14 +505,334 @@
         }
       },
       "withdrawals": [],
-      "policy_in_force_at_execution": "policy-a",
-      "execution": null,
-      "expected": "not_executed"
+      "policy_at_execution": {
+        "state": "verified",
+        "digest": "policy-a"
+      },
+      "execution": {
+        "run": {
+          "host": "host-1",
+          "boot": "boot-1",
+          "cgroup": 4101,
+          "generation": 1000
+        },
+        "occurred": {
+          "clock": "unix",
+          "ns": 16,
+          "precision_ns": 1
+        },
+        "tool": "read_file",
+        "path": null,
+        "host": null,
+        "program": null
+      },
+      "expected": "not_comparable"
+    },
+    {
+      "name": "answer-for-another-target",
+      "description": "The answer names write_file and the scope read_file.",
+      "trusted_approvers": [
+        "approval-server"
+      ],
+      "scope": {
+        "ref": {
+          "source": "pasu-proxy",
+          "id": "scope-1"
+        },
+        "issuer": "pasu-proxy",
+        "decision": {
+          "source": "pasu-proxy",
+          "id": "1-0"
+        },
+        "asked": true,
+        "request_key": "k1",
+        "run": {
+          "host": "host-1",
+          "boot": "boot-1",
+          "cgroup": 4101,
+          "generation": 1000
+        },
+        "policy": {
+          "digest": "policy-a",
+          "semantics_version": 1,
+          "rule": {
+            "file": 0,
+            "index": 0,
+            "name": "allow-read"
+          }
+        },
+        "valid": {
+          "clock": "unix",
+          "from": 10,
+          "until": 20
+        },
+        "conditions": {
+          "tool": {
+            "state": "exact",
+            "value": "read_file"
+          },
+          "host": {
+            "state": "not_specified"
+          },
+          "path": {
+            "state": "not_specified"
+          },
+          "period": {
+            "state": "not_specified"
+          },
+          "program": {
+            "state": "not_specified"
+          }
+        }
+      },
+      "approval": {
+        "issuer": "approval-server",
+        "decision": {
+          "source": "pasu-proxy",
+          "id": "1-0"
+        },
+        "request_key": "k1",
+        "target": {
+          "tool": "write_file"
+        },
+        "answer": "approved",
+        "at": {
+          "clock": "unix",
+          "ns": 15,
+          "precision_ns": 1
+        }
+      },
+      "withdrawals": [],
+      "policy_at_execution": {
+        "state": "verified",
+        "digest": "policy-a"
+      },
+      "execution": {
+        "run": {
+          "host": "host-1",
+          "boot": "boot-1",
+          "cgroup": 4101,
+          "generation": 1000
+        },
+        "occurred": {
+          "clock": "unix",
+          "ns": 16,
+          "precision_ns": 1
+        },
+        "tool": "read_file",
+        "path": null,
+        "host": null,
+        "program": null
+      },
+      "expected": "not_comparable"
+    },
+    {
+      "name": "answer-from-an-issuer-not-trusted",
+      "description": "The answer comes from a source the analysis was not told to trust for approvals.",
+      "trusted_approvers": [
+        "approval-server"
+      ],
+      "scope": {
+        "ref": {
+          "source": "pasu-proxy",
+          "id": "scope-1"
+        },
+        "issuer": "pasu-proxy",
+        "decision": {
+          "source": "pasu-proxy",
+          "id": "1-0"
+        },
+        "asked": true,
+        "request_key": "k1",
+        "run": {
+          "host": "host-1",
+          "boot": "boot-1",
+          "cgroup": 4101,
+          "generation": 1000
+        },
+        "policy": {
+          "digest": "policy-a",
+          "semantics_version": 1,
+          "rule": {
+            "file": 0,
+            "index": 0,
+            "name": "allow-read"
+          }
+        },
+        "valid": {
+          "clock": "unix",
+          "from": 10,
+          "until": 20
+        },
+        "conditions": {
+          "tool": {
+            "state": "exact",
+            "value": "read_file"
+          },
+          "host": {
+            "state": "not_specified"
+          },
+          "path": {
+            "state": "not_specified"
+          },
+          "period": {
+            "state": "not_specified"
+          },
+          "program": {
+            "state": "not_specified"
+          }
+        }
+      },
+      "approval": {
+        "issuer": "another-server",
+        "decision": {
+          "source": "pasu-proxy",
+          "id": "1-0"
+        },
+        "request_key": "k1",
+        "target": {
+          "tool": "read_file"
+        },
+        "answer": "approved",
+        "at": {
+          "clock": "unix",
+          "ns": 15,
+          "precision_ns": 1
+        }
+      },
+      "withdrawals": [],
+      "policy_at_execution": {
+        "state": "verified",
+        "digest": "policy-a"
+      },
+      "execution": {
+        "run": {
+          "host": "host-1",
+          "boot": "boot-1",
+          "cgroup": 4101,
+          "generation": 1000
+        },
+        "occurred": {
+          "clock": "unix",
+          "ns": 16,
+          "precision_ns": 1
+        },
+        "tool": "read_file",
+        "path": null,
+        "host": null,
+        "program": null
+      },
+      "expected": "not_comparable"
+    },
+    {
+      "name": "answer-is-a-refusal",
+      "description": "The approver refused and the request ran.",
+      "trusted_approvers": [
+        "approval-server"
+      ],
+      "scope": {
+        "ref": {
+          "source": "pasu-proxy",
+          "id": "scope-1"
+        },
+        "issuer": "pasu-proxy",
+        "decision": {
+          "source": "pasu-proxy",
+          "id": "1-0"
+        },
+        "asked": true,
+        "request_key": "k1",
+        "run": {
+          "host": "host-1",
+          "boot": "boot-1",
+          "cgroup": 4101,
+          "generation": 1000
+        },
+        "policy": {
+          "digest": "policy-a",
+          "semantics_version": 1,
+          "rule": {
+            "file": 0,
+            "index": 0,
+            "name": "allow-read"
+          }
+        },
+        "valid": {
+          "clock": "unix",
+          "from": 10,
+          "until": 20
+        },
+        "conditions": {
+          "tool": {
+            "state": "exact",
+            "value": "read_file"
+          },
+          "host": {
+            "state": "not_specified"
+          },
+          "path": {
+            "state": "not_specified"
+          },
+          "period": {
+            "state": "not_specified"
+          },
+          "program": {
+            "state": "not_specified"
+          }
+        }
+      },
+      "approval": {
+        "issuer": "approval-server",
+        "decision": {
+          "source": "pasu-proxy",
+          "id": "1-0"
+        },
+        "request_key": "k1",
+        "target": {
+          "tool": "read_file"
+        },
+        "answer": "denied",
+        "at": {
+          "clock": "unix",
+          "ns": 15,
+          "precision_ns": 1
+        }
+      },
+      "withdrawals": [],
+      "policy_at_execution": {
+        "state": "verified",
+        "digest": "policy-a"
+      },
+      "execution": {
+        "run": {
+          "host": "host-1",
+          "boot": "boot-1",
+          "cgroup": 4101,
+          "generation": 1000
+        },
+        "occurred": {
+          "clock": "unix",
+          "ns": 16,
+          "precision_ns": 1
+        },
+        "tool": "read_file",
+        "path": null,
+        "host": null,
+        "program": null
+      },
+      "expected": "outside"
     },
     {
       "name": "another-run-with-the-same-call",
       "description": "The run of the request is not the run of the scope.",
+      "trusted_approvers": [
+        "approval-server"
+      ],
       "scope": {
+        "ref": {
+          "source": "pasu-proxy",
+          "id": "scope-1"
+        },
         "issuer": "pasu-proxy",
         "decision": {
           "source": "pasu-proxy",
@@ -1038,7 +848,9 @@
         },
         "policy": {
           "digest": "policy-a",
+          "semantics_version": 1,
           "rule": {
+            "file": 0,
             "index": 0,
             "name": "allow-read"
           }
@@ -1065,7 +877,10 @@
       },
       "approval": null,
       "withdrawals": [],
-      "policy_in_force_at_execution": "policy-a",
+      "policy_at_execution": {
+        "state": "verified",
+        "digest": "policy-a"
+      },
       "execution": {
         "run": {
           "host": "host-1",
@@ -1079,14 +894,881 @@
           "precision_ns": 1
         },
         "tool": "read_file",
-        "path": null
+        "path": null,
+        "host": null,
+        "program": null
       },
       "expected": "not_comparable"
     },
     {
-      "name": "another-tool",
-      "description": "The scope names read_file and the request is for write_file.",
+      "name": "another-generation-of-the-run",
+      "description": "The same cgroup in another generation.",
+      "trusted_approvers": [
+        "approval-server"
+      ],
       "scope": {
+        "ref": {
+          "source": "pasu-proxy",
+          "id": "scope-1"
+        },
+        "issuer": "pasu-proxy",
+        "decision": {
+          "source": "pasu-proxy",
+          "id": "1-0"
+        },
+        "asked": true,
+        "request_key": "k1",
+        "run": {
+          "host": "host-1",
+          "boot": "boot-1",
+          "cgroup": 4101,
+          "generation": 1000
+        },
+        "policy": {
+          "digest": "policy-a",
+          "semantics_version": 1,
+          "rule": {
+            "file": 0,
+            "index": 0,
+            "name": "allow-read"
+          }
+        },
+        "valid": {
+          "clock": "unix",
+          "from": 10,
+          "until": 20
+        },
+        "conditions": {
+          "tool": {
+            "state": "exact",
+            "value": "read_file"
+          },
+          "host": {
+            "state": "not_specified"
+          },
+          "path": {
+            "state": "not_specified"
+          },
+          "period": {
+            "state": "not_specified"
+          },
+          "program": {
+            "state": "not_specified"
+          }
+        }
+      },
+      "approval": {
+        "issuer": "approval-server",
+        "decision": {
+          "source": "pasu-proxy",
+          "id": "1-0"
+        },
+        "request_key": "k1",
+        "target": {
+          "tool": "read_file"
+        },
+        "answer": "approved",
+        "at": {
+          "clock": "unix",
+          "ns": 15,
+          "precision_ns": 1
+        }
+      },
+      "withdrawals": [],
+      "policy_at_execution": {
+        "state": "verified",
+        "digest": "policy-a"
+      },
+      "execution": {
+        "run": {
+          "host": "host-1",
+          "boot": "boot-1",
+          "cgroup": 4101,
+          "generation": 1001
+        },
+        "occurred": {
+          "clock": "unix",
+          "ns": 16,
+          "precision_ns": 1
+        },
+        "tool": "read_file",
+        "path": null,
+        "host": null,
+        "program": null
+      },
+      "expected": "not_comparable"
+    },
+    {
+      "name": "approved-and-never-run",
+      "description": "No request reached a tool.",
+      "trusted_approvers": [
+        "approval-server"
+      ],
+      "scope": {
+        "ref": {
+          "source": "pasu-proxy",
+          "id": "scope-1"
+        },
+        "issuer": "pasu-proxy",
+        "decision": {
+          "source": "pasu-proxy",
+          "id": "1-0"
+        },
+        "asked": true,
+        "request_key": "k1",
+        "run": {
+          "host": "host-1",
+          "boot": "boot-1",
+          "cgroup": 4101,
+          "generation": 1000
+        },
+        "policy": {
+          "digest": "policy-a",
+          "semantics_version": 1,
+          "rule": {
+            "file": 0,
+            "index": 0,
+            "name": "allow-read"
+          }
+        },
+        "valid": {
+          "clock": "unix",
+          "from": 10,
+          "until": 20
+        },
+        "conditions": {
+          "tool": {
+            "state": "exact",
+            "value": "read_file"
+          },
+          "host": {
+            "state": "not_specified"
+          },
+          "path": {
+            "state": "not_specified"
+          },
+          "period": {
+            "state": "not_specified"
+          },
+          "program": {
+            "state": "not_specified"
+          }
+        }
+      },
+      "approval": {
+        "issuer": "approval-server",
+        "decision": {
+          "source": "pasu-proxy",
+          "id": "1-0"
+        },
+        "request_key": "k1",
+        "target": {
+          "tool": "read_file"
+        },
+        "answer": "approved",
+        "at": {
+          "clock": "unix",
+          "ns": 15,
+          "precision_ns": 1
+        }
+      },
+      "withdrawals": [],
+      "policy_at_execution": {
+        "state": "verified",
+        "digest": "policy-a"
+      },
+      "execution": null,
+      "expected": "not_executed"
+    },
+    {
+      "name": "approved-and-run-inside-the-period",
+      "description": "Approved at 15 and run at 16, both inside [10, 20).",
+      "trusted_approvers": [
+        "approval-server"
+      ],
+      "scope": {
+        "ref": {
+          "source": "pasu-proxy",
+          "id": "scope-1"
+        },
+        "issuer": "pasu-proxy",
+        "decision": {
+          "source": "pasu-proxy",
+          "id": "1-0"
+        },
+        "asked": true,
+        "request_key": "k1",
+        "run": {
+          "host": "host-1",
+          "boot": "boot-1",
+          "cgroup": 4101,
+          "generation": 1000
+        },
+        "policy": {
+          "digest": "policy-a",
+          "semantics_version": 1,
+          "rule": {
+            "file": 0,
+            "index": 0,
+            "name": "allow-read"
+          }
+        },
+        "valid": {
+          "clock": "unix",
+          "from": 10,
+          "until": 20
+        },
+        "conditions": {
+          "tool": {
+            "state": "exact",
+            "value": "read_file"
+          },
+          "host": {
+            "state": "not_specified"
+          },
+          "path": {
+            "state": "not_specified"
+          },
+          "period": {
+            "state": "not_specified"
+          },
+          "program": {
+            "state": "not_specified"
+          }
+        }
+      },
+      "approval": {
+        "issuer": "approval-server",
+        "decision": {
+          "source": "pasu-proxy",
+          "id": "1-0"
+        },
+        "request_key": "k1",
+        "target": {
+          "tool": "read_file"
+        },
+        "answer": "approved",
+        "at": {
+          "clock": "unix",
+          "ns": 15,
+          "precision_ns": 1
+        }
+      },
+      "withdrawals": [],
+      "policy_at_execution": {
+        "state": "verified",
+        "digest": "policy-a"
+      },
+      "execution": {
+        "run": {
+          "host": "host-1",
+          "boot": "boot-1",
+          "cgroup": 4101,
+          "generation": 1000
+        },
+        "occurred": {
+          "clock": "unix",
+          "ns": 16,
+          "precision_ns": 1
+        },
+        "tool": "read_file",
+        "path": null,
+        "host": null,
+        "program": null
+      },
+      "expected": "inside"
+    },
+    {
+      "name": "run-before-the-approval",
+      "description": "Run at 12 and approved at 15. An approval allows nothing that ran before it.",
+      "trusted_approvers": [
+        "approval-server"
+      ],
+      "scope": {
+        "ref": {
+          "source": "pasu-proxy",
+          "id": "scope-1"
+        },
+        "issuer": "pasu-proxy",
+        "decision": {
+          "source": "pasu-proxy",
+          "id": "1-0"
+        },
+        "asked": true,
+        "request_key": "k1",
+        "run": {
+          "host": "host-1",
+          "boot": "boot-1",
+          "cgroup": 4101,
+          "generation": 1000
+        },
+        "policy": {
+          "digest": "policy-a",
+          "semantics_version": 1,
+          "rule": {
+            "file": 0,
+            "index": 0,
+            "name": "allow-read"
+          }
+        },
+        "valid": {
+          "clock": "unix",
+          "from": 10,
+          "until": 20
+        },
+        "conditions": {
+          "tool": {
+            "state": "exact",
+            "value": "read_file"
+          },
+          "host": {
+            "state": "not_specified"
+          },
+          "path": {
+            "state": "not_specified"
+          },
+          "period": {
+            "state": "not_specified"
+          },
+          "program": {
+            "state": "not_specified"
+          }
+        }
+      },
+      "approval": {
+        "issuer": "approval-server",
+        "decision": {
+          "source": "pasu-proxy",
+          "id": "1-0"
+        },
+        "request_key": "k1",
+        "target": {
+          "tool": "read_file"
+        },
+        "answer": "approved",
+        "at": {
+          "clock": "unix",
+          "ns": 15,
+          "precision_ns": 1
+        }
+      },
+      "withdrawals": [],
+      "policy_at_execution": {
+        "state": "verified",
+        "digest": "policy-a"
+      },
+      "execution": {
+        "run": {
+          "host": "host-1",
+          "boot": "boot-1",
+          "cgroup": 4101,
+          "generation": 1000
+        },
+        "occurred": {
+          "clock": "unix",
+          "ns": 12,
+          "precision_ns": 1
+        },
+        "tool": "read_file",
+        "path": null,
+        "host": null,
+        "program": null
+      },
+      "expected": "not_in_force"
+    },
+    {
+      "name": "run-overlaps-the-approval",
+      "description": "The run interval [15, 16) and the approval interval [15, 16) overlap, so which came first is not known.",
+      "trusted_approvers": [
+        "approval-server"
+      ],
+      "scope": {
+        "ref": {
+          "source": "pasu-proxy",
+          "id": "scope-1"
+        },
+        "issuer": "pasu-proxy",
+        "decision": {
+          "source": "pasu-proxy",
+          "id": "1-0"
+        },
+        "asked": true,
+        "request_key": "k1",
+        "run": {
+          "host": "host-1",
+          "boot": "boot-1",
+          "cgroup": 4101,
+          "generation": 1000
+        },
+        "policy": {
+          "digest": "policy-a",
+          "semantics_version": 1,
+          "rule": {
+            "file": 0,
+            "index": 0,
+            "name": "allow-read"
+          }
+        },
+        "valid": {
+          "clock": "unix",
+          "from": 10,
+          "until": 20
+        },
+        "conditions": {
+          "tool": {
+            "state": "exact",
+            "value": "read_file"
+          },
+          "host": {
+            "state": "not_specified"
+          },
+          "path": {
+            "state": "not_specified"
+          },
+          "period": {
+            "state": "not_specified"
+          },
+          "program": {
+            "state": "not_specified"
+          }
+        }
+      },
+      "approval": {
+        "issuer": "approval-server",
+        "decision": {
+          "source": "pasu-proxy",
+          "id": "1-0"
+        },
+        "request_key": "k1",
+        "target": {
+          "tool": "read_file"
+        },
+        "answer": "approved",
+        "at": {
+          "clock": "unix",
+          "ns": 15,
+          "precision_ns": 1
+        }
+      },
+      "withdrawals": [],
+      "policy_at_execution": {
+        "state": "verified",
+        "digest": "policy-a"
+      },
+      "execution": {
+        "run": {
+          "host": "host-1",
+          "boot": "boot-1",
+          "cgroup": 4101,
+          "generation": 1000
+        },
+        "occurred": {
+          "clock": "unix",
+          "ns": 15,
+          "precision_ns": 1
+        },
+        "tool": "read_file",
+        "path": null,
+        "host": null,
+        "program": null
+      },
+      "expected": "on_boundary"
+    },
+    {
+      "name": "run-before-the-approval-with-no-period",
+      "description": "No period is stated. The order of the approval and the run is checked all the same.",
+      "trusted_approvers": [
+        "approval-server"
+      ],
+      "scope": {
+        "ref": {
+          "source": "pasu-proxy",
+          "id": "scope-1"
+        },
+        "issuer": "pasu-proxy",
+        "decision": {
+          "source": "pasu-proxy",
+          "id": "1-0"
+        },
+        "asked": true,
+        "request_key": "k1",
+        "run": {
+          "host": "host-1",
+          "boot": "boot-1",
+          "cgroup": 4101,
+          "generation": 1000
+        },
+        "policy": {
+          "digest": "policy-a",
+          "semantics_version": 1,
+          "rule": {
+            "file": 0,
+            "index": 0,
+            "name": "allow-read"
+          }
+        },
+        "valid": null,
+        "conditions": {
+          "tool": {
+            "state": "exact",
+            "value": "read_file"
+          },
+          "host": {
+            "state": "not_specified"
+          },
+          "path": {
+            "state": "not_specified"
+          },
+          "period": {
+            "state": "not_specified"
+          },
+          "program": {
+            "state": "not_specified"
+          }
+        }
+      },
+      "approval": {
+        "issuer": "approval-server",
+        "decision": {
+          "source": "pasu-proxy",
+          "id": "1-0"
+        },
+        "request_key": "k1",
+        "target": {
+          "tool": "read_file"
+        },
+        "answer": "approved",
+        "at": {
+          "clock": "unix",
+          "ns": 15,
+          "precision_ns": 1
+        }
+      },
+      "withdrawals": [],
+      "policy_at_execution": {
+        "state": "verified",
+        "digest": "policy-a"
+      },
+      "execution": {
+        "run": {
+          "host": "host-1",
+          "boot": "boot-1",
+          "cgroup": 4101,
+          "generation": 1000
+        },
+        "occurred": {
+          "clock": "unix",
+          "ns": 12,
+          "precision_ns": 1
+        },
+        "tool": "read_file",
+        "path": null,
+        "host": null,
+        "program": null
+      },
+      "expected": "not_in_force"
+    },
+    {
+      "name": "approval-clock-not-comparable-with-no-period",
+      "description": "No period is stated and the approval is on another clock than the run.",
+      "trusted_approvers": [
+        "approval-server"
+      ],
+      "scope": {
+        "ref": {
+          "source": "pasu-proxy",
+          "id": "scope-1"
+        },
+        "issuer": "pasu-proxy",
+        "decision": {
+          "source": "pasu-proxy",
+          "id": "1-0"
+        },
+        "asked": true,
+        "request_key": "k1",
+        "run": {
+          "host": "host-1",
+          "boot": "boot-1",
+          "cgroup": 4101,
+          "generation": 1000
+        },
+        "policy": {
+          "digest": "policy-a",
+          "semantics_version": 1,
+          "rule": {
+            "file": 0,
+            "index": 0,
+            "name": "allow-read"
+          }
+        },
+        "valid": null,
+        "conditions": {
+          "tool": {
+            "state": "exact",
+            "value": "read_file"
+          },
+          "host": {
+            "state": "not_specified"
+          },
+          "path": {
+            "state": "not_specified"
+          },
+          "period": {
+            "state": "not_specified"
+          },
+          "program": {
+            "state": "not_specified"
+          }
+        }
+      },
+      "approval": {
+        "issuer": "approval-server",
+        "decision": {
+          "source": "pasu-proxy",
+          "id": "1-0"
+        },
+        "request_key": "k1",
+        "target": {
+          "tool": "read_file"
+        },
+        "answer": "approved",
+        "at": {
+          "clock": "boot",
+          "ns": 15,
+          "precision_ns": 1
+        }
+      },
+      "withdrawals": [],
+      "policy_at_execution": {
+        "state": "verified",
+        "digest": "policy-a"
+      },
+      "execution": {
+        "run": {
+          "host": "host-1",
+          "boot": "boot-1",
+          "cgroup": 4101,
+          "generation": 1000
+        },
+        "occurred": {
+          "clock": "unix",
+          "ns": 16,
+          "precision_ns": 1
+        },
+        "tool": "read_file",
+        "path": null,
+        "host": null,
+        "program": null
+      },
+      "expected": "unknown"
+    },
+    {
+      "name": "approved-and-run-after-the-period",
+      "description": "Approved at 15, inside the period. Run at 20, when it had ended.",
+      "trusted_approvers": [
+        "approval-server"
+      ],
+      "scope": {
+        "ref": {
+          "source": "pasu-proxy",
+          "id": "scope-1"
+        },
+        "issuer": "pasu-proxy",
+        "decision": {
+          "source": "pasu-proxy",
+          "id": "1-0"
+        },
+        "asked": true,
+        "request_key": "k1",
+        "run": {
+          "host": "host-1",
+          "boot": "boot-1",
+          "cgroup": 4101,
+          "generation": 1000
+        },
+        "policy": {
+          "digest": "policy-a",
+          "semantics_version": 1,
+          "rule": {
+            "file": 0,
+            "index": 0,
+            "name": "allow-read"
+          }
+        },
+        "valid": {
+          "clock": "unix",
+          "from": 10,
+          "until": 20
+        },
+        "conditions": {
+          "tool": {
+            "state": "exact",
+            "value": "read_file"
+          },
+          "host": {
+            "state": "not_specified"
+          },
+          "path": {
+            "state": "not_specified"
+          },
+          "period": {
+            "state": "not_specified"
+          },
+          "program": {
+            "state": "not_specified"
+          }
+        }
+      },
+      "approval": {
+        "issuer": "approval-server",
+        "decision": {
+          "source": "pasu-proxy",
+          "id": "1-0"
+        },
+        "request_key": "k1",
+        "target": {
+          "tool": "read_file"
+        },
+        "answer": "approved",
+        "at": {
+          "clock": "unix",
+          "ns": 15,
+          "precision_ns": 1
+        }
+      },
+      "withdrawals": [],
+      "policy_at_execution": {
+        "state": "verified",
+        "digest": "policy-a"
+      },
+      "execution": {
+        "run": {
+          "host": "host-1",
+          "boot": "boot-1",
+          "cgroup": 4101,
+          "generation": 1000
+        },
+        "occurred": {
+          "clock": "unix",
+          "ns": 20,
+          "precision_ns": 1
+        },
+        "tool": "read_file",
+        "path": null,
+        "host": null,
+        "program": null
+      },
+      "expected": "expired"
+    },
+    {
+      "name": "run-across-the-end-of-the-period",
+      "description": "The observation interval [19, 21) lies across the end at 20.",
+      "trusted_approvers": [
+        "approval-server"
+      ],
+      "scope": {
+        "ref": {
+          "source": "pasu-proxy",
+          "id": "scope-1"
+        },
+        "issuer": "pasu-proxy",
+        "decision": {
+          "source": "pasu-proxy",
+          "id": "1-0"
+        },
+        "asked": true,
+        "request_key": "k1",
+        "run": {
+          "host": "host-1",
+          "boot": "boot-1",
+          "cgroup": 4101,
+          "generation": 1000
+        },
+        "policy": {
+          "digest": "policy-a",
+          "semantics_version": 1,
+          "rule": {
+            "file": 0,
+            "index": 0,
+            "name": "allow-read"
+          }
+        },
+        "valid": {
+          "clock": "unix",
+          "from": 10,
+          "until": 20
+        },
+        "conditions": {
+          "tool": {
+            "state": "exact",
+            "value": "read_file"
+          },
+          "host": {
+            "state": "not_specified"
+          },
+          "path": {
+            "state": "not_specified"
+          },
+          "period": {
+            "state": "not_specified"
+          },
+          "program": {
+            "state": "not_specified"
+          }
+        }
+      },
+      "approval": {
+        "issuer": "approval-server",
+        "decision": {
+          "source": "pasu-proxy",
+          "id": "1-0"
+        },
+        "request_key": "k1",
+        "target": {
+          "tool": "read_file"
+        },
+        "answer": "approved",
+        "at": {
+          "clock": "unix",
+          "ns": 15,
+          "precision_ns": 1
+        }
+      },
+      "withdrawals": [],
+      "policy_at_execution": {
+        "state": "verified",
+        "digest": "policy-a"
+      },
+      "execution": {
+        "run": {
+          "host": "host-1",
+          "boot": "boot-1",
+          "cgroup": 4101,
+          "generation": 1000
+        },
+        "occurred": {
+          "clock": "unix",
+          "ns": 19,
+          "precision_ns": 2
+        },
+        "tool": "read_file",
+        "path": null,
+        "host": null,
+        "program": null
+      },
+      "expected": "on_boundary"
+    },
+    {
+      "name": "run-wholly-before-the-period",
+      "description": "A rule alone allows for [10, 20) and the run is at 5.",
+      "trusted_approvers": [
+        "approval-server"
+      ],
+      "scope": {
+        "ref": {
+          "source": "pasu-proxy",
+          "id": "scope-1"
+        },
         "issuer": "pasu-proxy",
         "decision": {
           "source": "pasu-proxy",
@@ -1102,7 +1784,1233 @@
         },
         "policy": {
           "digest": "policy-a",
+          "semantics_version": 1,
           "rule": {
+            "file": 0,
+            "index": 0,
+            "name": "allow-read"
+          }
+        },
+        "valid": {
+          "clock": "unix",
+          "from": 10,
+          "until": 20
+        },
+        "conditions": {
+          "tool": {
+            "state": "exact",
+            "value": "read_file"
+          },
+          "host": {
+            "state": "not_specified"
+          },
+          "path": {
+            "state": "not_specified"
+          },
+          "period": {
+            "state": "not_specified"
+          },
+          "program": {
+            "state": "not_specified"
+          }
+        }
+      },
+      "approval": null,
+      "withdrawals": [],
+      "policy_at_execution": {
+        "state": "verified",
+        "digest": "policy-a"
+      },
+      "execution": {
+        "run": {
+          "host": "host-1",
+          "boot": "boot-1",
+          "cgroup": 4101,
+          "generation": 1000
+        },
+        "occurred": {
+          "clock": "unix",
+          "ns": 5,
+          "precision_ns": 1
+        },
+        "tool": "read_file",
+        "path": null,
+        "host": null,
+        "program": null
+      },
+      "expected": "not_in_force"
+    },
+    {
+      "name": "run-across-the-start-of-the-period",
+      "description": "A rule alone allows for [10, 20) and the run interval is [9, 11).",
+      "trusted_approvers": [
+        "approval-server"
+      ],
+      "scope": {
+        "ref": {
+          "source": "pasu-proxy",
+          "id": "scope-1"
+        },
+        "issuer": "pasu-proxy",
+        "decision": {
+          "source": "pasu-proxy",
+          "id": "1-0"
+        },
+        "asked": false,
+        "request_key": null,
+        "run": {
+          "host": "host-1",
+          "boot": "boot-1",
+          "cgroup": 4101,
+          "generation": 1000
+        },
+        "policy": {
+          "digest": "policy-a",
+          "semantics_version": 1,
+          "rule": {
+            "file": 0,
+            "index": 0,
+            "name": "allow-read"
+          }
+        },
+        "valid": {
+          "clock": "unix",
+          "from": 10,
+          "until": 20
+        },
+        "conditions": {
+          "tool": {
+            "state": "exact",
+            "value": "read_file"
+          },
+          "host": {
+            "state": "not_specified"
+          },
+          "path": {
+            "state": "not_specified"
+          },
+          "period": {
+            "state": "not_specified"
+          },
+          "program": {
+            "state": "not_specified"
+          }
+        }
+      },
+      "approval": null,
+      "withdrawals": [],
+      "policy_at_execution": {
+        "state": "verified",
+        "digest": "policy-a"
+      },
+      "execution": {
+        "run": {
+          "host": "host-1",
+          "boot": "boot-1",
+          "cgroup": 4101,
+          "generation": 1000
+        },
+        "occurred": {
+          "clock": "unix",
+          "ns": 9,
+          "precision_ns": 2
+        },
+        "tool": "read_file",
+        "path": null,
+        "host": null,
+        "program": null
+      },
+      "expected": "on_boundary"
+    },
+    {
+      "name": "approved-outside-the-period",
+      "description": "The answer came at 25, after the period.",
+      "trusted_approvers": [
+        "approval-server"
+      ],
+      "scope": {
+        "ref": {
+          "source": "pasu-proxy",
+          "id": "scope-1"
+        },
+        "issuer": "pasu-proxy",
+        "decision": {
+          "source": "pasu-proxy",
+          "id": "1-0"
+        },
+        "asked": true,
+        "request_key": "k1",
+        "run": {
+          "host": "host-1",
+          "boot": "boot-1",
+          "cgroup": 4101,
+          "generation": 1000
+        },
+        "policy": {
+          "digest": "policy-a",
+          "semantics_version": 1,
+          "rule": {
+            "file": 0,
+            "index": 0,
+            "name": "allow-read"
+          }
+        },
+        "valid": {
+          "clock": "unix",
+          "from": 10,
+          "until": 20
+        },
+        "conditions": {
+          "tool": {
+            "state": "exact",
+            "value": "read_file"
+          },
+          "host": {
+            "state": "not_specified"
+          },
+          "path": {
+            "state": "not_specified"
+          },
+          "period": {
+            "state": "not_specified"
+          },
+          "program": {
+            "state": "not_specified"
+          }
+        }
+      },
+      "approval": {
+        "issuer": "approval-server",
+        "decision": {
+          "source": "pasu-proxy",
+          "id": "1-0"
+        },
+        "request_key": "k1",
+        "target": {
+          "tool": "read_file"
+        },
+        "answer": "approved",
+        "at": {
+          "clock": "unix",
+          "ns": 25,
+          "precision_ns": 1
+        }
+      },
+      "withdrawals": [],
+      "policy_at_execution": {
+        "state": "verified",
+        "digest": "policy-a"
+      },
+      "execution": {
+        "run": {
+          "host": "host-1",
+          "boot": "boot-1",
+          "cgroup": 4101,
+          "generation": 1000
+        },
+        "occurred": {
+          "clock": "unix",
+          "ns": 26,
+          "precision_ns": 1
+        },
+        "tool": "read_file",
+        "path": null,
+        "host": null,
+        "program": null
+      },
+      "expected": "not_in_force"
+    },
+    {
+      "name": "clocks-not-comparable",
+      "description": "The period is on the unix clock and the observation on the boot clock.",
+      "trusted_approvers": [
+        "approval-server"
+      ],
+      "scope": {
+        "ref": {
+          "source": "pasu-proxy",
+          "id": "scope-1"
+        },
+        "issuer": "pasu-proxy",
+        "decision": {
+          "source": "pasu-proxy",
+          "id": "1-0"
+        },
+        "asked": true,
+        "request_key": "k1",
+        "run": {
+          "host": "host-1",
+          "boot": "boot-1",
+          "cgroup": 4101,
+          "generation": 1000
+        },
+        "policy": {
+          "digest": "policy-a",
+          "semantics_version": 1,
+          "rule": {
+            "file": 0,
+            "index": 0,
+            "name": "allow-read"
+          }
+        },
+        "valid": {
+          "clock": "unix",
+          "from": 10,
+          "until": 20
+        },
+        "conditions": {
+          "tool": {
+            "state": "exact",
+            "value": "read_file"
+          },
+          "host": {
+            "state": "not_specified"
+          },
+          "path": {
+            "state": "not_specified"
+          },
+          "period": {
+            "state": "not_specified"
+          },
+          "program": {
+            "state": "not_specified"
+          }
+        }
+      },
+      "approval": {
+        "issuer": "approval-server",
+        "decision": {
+          "source": "pasu-proxy",
+          "id": "1-0"
+        },
+        "request_key": "k1",
+        "target": {
+          "tool": "read_file"
+        },
+        "answer": "approved",
+        "at": {
+          "clock": "unix",
+          "ns": 15,
+          "precision_ns": 1
+        }
+      },
+      "withdrawals": [],
+      "policy_at_execution": {
+        "state": "verified",
+        "digest": "policy-a"
+      },
+      "execution": {
+        "run": {
+          "host": "host-1",
+          "boot": "boot-1",
+          "cgroup": 4101,
+          "generation": 1000
+        },
+        "occurred": {
+          "clock": "boot",
+          "ns": 16,
+          "precision_ns": 1
+        },
+        "tool": "read_file",
+        "path": null,
+        "host": null,
+        "program": null
+      },
+      "expected": "unknown"
+    },
+    {
+      "name": "withdrawn-before-the-run",
+      "description": "The issuer withdrew this scope at 16, in a record of its own. The run came at 18.",
+      "trusted_approvers": [
+        "approval-server"
+      ],
+      "scope": {
+        "ref": {
+          "source": "pasu-proxy",
+          "id": "scope-1"
+        },
+        "issuer": "pasu-proxy",
+        "decision": {
+          "source": "pasu-proxy",
+          "id": "1-0"
+        },
+        "asked": true,
+        "request_key": "k1",
+        "run": {
+          "host": "host-1",
+          "boot": "boot-1",
+          "cgroup": 4101,
+          "generation": 1000
+        },
+        "policy": {
+          "digest": "policy-a",
+          "semantics_version": 1,
+          "rule": {
+            "file": 0,
+            "index": 0,
+            "name": "allow-read"
+          }
+        },
+        "valid": {
+          "clock": "unix",
+          "from": 10,
+          "until": 20
+        },
+        "conditions": {
+          "tool": {
+            "state": "exact",
+            "value": "read_file"
+          },
+          "host": {
+            "state": "not_specified"
+          },
+          "path": {
+            "state": "not_specified"
+          },
+          "period": {
+            "state": "not_specified"
+          },
+          "program": {
+            "state": "not_specified"
+          }
+        }
+      },
+      "approval": {
+        "issuer": "approval-server",
+        "decision": {
+          "source": "pasu-proxy",
+          "id": "1-0"
+        },
+        "request_key": "k1",
+        "target": {
+          "tool": "read_file"
+        },
+        "answer": "approved",
+        "at": {
+          "clock": "unix",
+          "ns": 15,
+          "precision_ns": 1
+        }
+      },
+      "withdrawals": [
+        {
+          "issuer": "approval-server",
+          "at": {
+            "clock": "unix",
+            "ns": 16,
+            "precision_ns": 1
+          },
+          "scope": {
+            "source": "pasu-proxy",
+            "id": "scope-1"
+          }
+        }
+      ],
+      "policy_at_execution": {
+        "state": "verified",
+        "digest": "policy-a"
+      },
+      "execution": {
+        "run": {
+          "host": "host-1",
+          "boot": "boot-1",
+          "cgroup": 4101,
+          "generation": 1000
+        },
+        "occurred": {
+          "clock": "unix",
+          "ns": 18,
+          "precision_ns": 1
+        },
+        "tool": "read_file",
+        "path": null,
+        "host": null,
+        "program": null
+      },
+      "expected": "withdrawn"
+    },
+    {
+      "name": "withdrawn-after-the-run",
+      "description": "The withdrawal at 19 came after the run at 18.",
+      "trusted_approvers": [
+        "approval-server"
+      ],
+      "scope": {
+        "ref": {
+          "source": "pasu-proxy",
+          "id": "scope-1"
+        },
+        "issuer": "pasu-proxy",
+        "decision": {
+          "source": "pasu-proxy",
+          "id": "1-0"
+        },
+        "asked": true,
+        "request_key": "k1",
+        "run": {
+          "host": "host-1",
+          "boot": "boot-1",
+          "cgroup": 4101,
+          "generation": 1000
+        },
+        "policy": {
+          "digest": "policy-a",
+          "semantics_version": 1,
+          "rule": {
+            "file": 0,
+            "index": 0,
+            "name": "allow-read"
+          }
+        },
+        "valid": {
+          "clock": "unix",
+          "from": 10,
+          "until": 20
+        },
+        "conditions": {
+          "tool": {
+            "state": "exact",
+            "value": "read_file"
+          },
+          "host": {
+            "state": "not_specified"
+          },
+          "path": {
+            "state": "not_specified"
+          },
+          "period": {
+            "state": "not_specified"
+          },
+          "program": {
+            "state": "not_specified"
+          }
+        }
+      },
+      "approval": {
+        "issuer": "approval-server",
+        "decision": {
+          "source": "pasu-proxy",
+          "id": "1-0"
+        },
+        "request_key": "k1",
+        "target": {
+          "tool": "read_file"
+        },
+        "answer": "approved",
+        "at": {
+          "clock": "unix",
+          "ns": 15,
+          "precision_ns": 1
+        }
+      },
+      "withdrawals": [
+        {
+          "issuer": "approval-server",
+          "at": {
+            "clock": "unix",
+            "ns": 19,
+            "precision_ns": 1
+          },
+          "scope": {
+            "source": "pasu-proxy",
+            "id": "scope-1"
+          }
+        }
+      ],
+      "policy_at_execution": {
+        "state": "verified",
+        "digest": "policy-a"
+      },
+      "execution": {
+        "run": {
+          "host": "host-1",
+          "boot": "boot-1",
+          "cgroup": 4101,
+          "generation": 1000
+        },
+        "occurred": {
+          "clock": "unix",
+          "ns": 18,
+          "precision_ns": 1
+        },
+        "tool": "read_file",
+        "path": null,
+        "host": null,
+        "program": null
+      },
+      "expected": "inside"
+    },
+    {
+      "name": "withdrawal-overlaps-the-run",
+      "description": "The withdrawal and the run are both [18, 19).",
+      "trusted_approvers": [
+        "approval-server"
+      ],
+      "scope": {
+        "ref": {
+          "source": "pasu-proxy",
+          "id": "scope-1"
+        },
+        "issuer": "pasu-proxy",
+        "decision": {
+          "source": "pasu-proxy",
+          "id": "1-0"
+        },
+        "asked": true,
+        "request_key": "k1",
+        "run": {
+          "host": "host-1",
+          "boot": "boot-1",
+          "cgroup": 4101,
+          "generation": 1000
+        },
+        "policy": {
+          "digest": "policy-a",
+          "semantics_version": 1,
+          "rule": {
+            "file": 0,
+            "index": 0,
+            "name": "allow-read"
+          }
+        },
+        "valid": {
+          "clock": "unix",
+          "from": 10,
+          "until": 20
+        },
+        "conditions": {
+          "tool": {
+            "state": "exact",
+            "value": "read_file"
+          },
+          "host": {
+            "state": "not_specified"
+          },
+          "path": {
+            "state": "not_specified"
+          },
+          "period": {
+            "state": "not_specified"
+          },
+          "program": {
+            "state": "not_specified"
+          }
+        }
+      },
+      "approval": {
+        "issuer": "approval-server",
+        "decision": {
+          "source": "pasu-proxy",
+          "id": "1-0"
+        },
+        "request_key": "k1",
+        "target": {
+          "tool": "read_file"
+        },
+        "answer": "approved",
+        "at": {
+          "clock": "unix",
+          "ns": 15,
+          "precision_ns": 1
+        }
+      },
+      "withdrawals": [
+        {
+          "issuer": "approval-server",
+          "at": {
+            "clock": "unix",
+            "ns": 18,
+            "precision_ns": 1
+          },
+          "scope": {
+            "source": "pasu-proxy",
+            "id": "scope-1"
+          }
+        }
+      ],
+      "policy_at_execution": {
+        "state": "verified",
+        "digest": "policy-a"
+      },
+      "execution": {
+        "run": {
+          "host": "host-1",
+          "boot": "boot-1",
+          "cgroup": 4101,
+          "generation": 1000
+        },
+        "occurred": {
+          "clock": "unix",
+          "ns": 18,
+          "precision_ns": 1
+        },
+        "tool": "read_file",
+        "path": null,
+        "host": null,
+        "program": null
+      },
+      "expected": "on_boundary"
+    },
+    {
+      "name": "withdrawal-by-another-source",
+      "description": "A record of another source says withdrawn. It is not the issuer's and withdraws nothing.",
+      "trusted_approvers": [
+        "approval-server"
+      ],
+      "scope": {
+        "ref": {
+          "source": "pasu-proxy",
+          "id": "scope-1"
+        },
+        "issuer": "pasu-proxy",
+        "decision": {
+          "source": "pasu-proxy",
+          "id": "1-0"
+        },
+        "asked": true,
+        "request_key": "k1",
+        "run": {
+          "host": "host-1",
+          "boot": "boot-1",
+          "cgroup": 4101,
+          "generation": 1000
+        },
+        "policy": {
+          "digest": "policy-a",
+          "semantics_version": 1,
+          "rule": {
+            "file": 0,
+            "index": 0,
+            "name": "allow-read"
+          }
+        },
+        "valid": {
+          "clock": "unix",
+          "from": 10,
+          "until": 20
+        },
+        "conditions": {
+          "tool": {
+            "state": "exact",
+            "value": "read_file"
+          },
+          "host": {
+            "state": "not_specified"
+          },
+          "path": {
+            "state": "not_specified"
+          },
+          "period": {
+            "state": "not_specified"
+          },
+          "program": {
+            "state": "not_specified"
+          }
+        }
+      },
+      "approval": {
+        "issuer": "approval-server",
+        "decision": {
+          "source": "pasu-proxy",
+          "id": "1-0"
+        },
+        "request_key": "k1",
+        "target": {
+          "tool": "read_file"
+        },
+        "answer": "approved",
+        "at": {
+          "clock": "unix",
+          "ns": 15,
+          "precision_ns": 1
+        }
+      },
+      "withdrawals": [
+        {
+          "issuer": "app.otlp",
+          "at": {
+            "clock": "unix",
+            "ns": 16,
+            "precision_ns": 1
+          },
+          "scope": {
+            "source": "pasu-proxy",
+            "id": "scope-1"
+          }
+        }
+      ],
+      "policy_at_execution": {
+        "state": "verified",
+        "digest": "policy-a"
+      },
+      "execution": {
+        "run": {
+          "host": "host-1",
+          "boot": "boot-1",
+          "cgroup": 4101,
+          "generation": 1000
+        },
+        "occurred": {
+          "clock": "unix",
+          "ns": 18,
+          "precision_ns": 1
+        },
+        "tool": "read_file",
+        "path": null,
+        "host": null,
+        "program": null
+      },
+      "expected": "inside"
+    },
+    {
+      "name": "withdrawal-of-another-scope",
+      "description": "The issuer withdrew another scope.",
+      "trusted_approvers": [
+        "approval-server"
+      ],
+      "scope": {
+        "ref": {
+          "source": "pasu-proxy",
+          "id": "scope-1"
+        },
+        "issuer": "pasu-proxy",
+        "decision": {
+          "source": "pasu-proxy",
+          "id": "1-0"
+        },
+        "asked": true,
+        "request_key": "k1",
+        "run": {
+          "host": "host-1",
+          "boot": "boot-1",
+          "cgroup": 4101,
+          "generation": 1000
+        },
+        "policy": {
+          "digest": "policy-a",
+          "semantics_version": 1,
+          "rule": {
+            "file": 0,
+            "index": 0,
+            "name": "allow-read"
+          }
+        },
+        "valid": {
+          "clock": "unix",
+          "from": 10,
+          "until": 20
+        },
+        "conditions": {
+          "tool": {
+            "state": "exact",
+            "value": "read_file"
+          },
+          "host": {
+            "state": "not_specified"
+          },
+          "path": {
+            "state": "not_specified"
+          },
+          "period": {
+            "state": "not_specified"
+          },
+          "program": {
+            "state": "not_specified"
+          }
+        }
+      },
+      "approval": {
+        "issuer": "approval-server",
+        "decision": {
+          "source": "pasu-proxy",
+          "id": "1-0"
+        },
+        "request_key": "k1",
+        "target": {
+          "tool": "read_file"
+        },
+        "answer": "approved",
+        "at": {
+          "clock": "unix",
+          "ns": 15,
+          "precision_ns": 1
+        }
+      },
+      "withdrawals": [
+        {
+          "issuer": "approval-server",
+          "at": {
+            "clock": "unix",
+            "ns": 16,
+            "precision_ns": 1
+          },
+          "scope": {
+            "source": "pasu-proxy",
+            "id": "scope-2"
+          }
+        }
+      ],
+      "policy_at_execution": {
+        "state": "verified",
+        "digest": "policy-a"
+      },
+      "execution": {
+        "run": {
+          "host": "host-1",
+          "boot": "boot-1",
+          "cgroup": 4101,
+          "generation": 1000
+        },
+        "occurred": {
+          "clock": "unix",
+          "ns": 18,
+          "precision_ns": 1
+        },
+        "tool": "read_file",
+        "path": null,
+        "host": null,
+        "program": null
+      },
+      "expected": "inside"
+    },
+    {
+      "name": "withdrawal-that-names-no-scope",
+      "description": "The issuer's record names no scope. What it withdrew is not known.",
+      "trusted_approvers": [
+        "approval-server"
+      ],
+      "scope": {
+        "ref": {
+          "source": "pasu-proxy",
+          "id": "scope-1"
+        },
+        "issuer": "pasu-proxy",
+        "decision": {
+          "source": "pasu-proxy",
+          "id": "1-0"
+        },
+        "asked": true,
+        "request_key": "k1",
+        "run": {
+          "host": "host-1",
+          "boot": "boot-1",
+          "cgroup": 4101,
+          "generation": 1000
+        },
+        "policy": {
+          "digest": "policy-a",
+          "semantics_version": 1,
+          "rule": {
+            "file": 0,
+            "index": 0,
+            "name": "allow-read"
+          }
+        },
+        "valid": {
+          "clock": "unix",
+          "from": 10,
+          "until": 20
+        },
+        "conditions": {
+          "tool": {
+            "state": "exact",
+            "value": "read_file"
+          },
+          "host": {
+            "state": "not_specified"
+          },
+          "path": {
+            "state": "not_specified"
+          },
+          "period": {
+            "state": "not_specified"
+          },
+          "program": {
+            "state": "not_specified"
+          }
+        }
+      },
+      "approval": {
+        "issuer": "approval-server",
+        "decision": {
+          "source": "pasu-proxy",
+          "id": "1-0"
+        },
+        "request_key": "k1",
+        "target": {
+          "tool": "read_file"
+        },
+        "answer": "approved",
+        "at": {
+          "clock": "unix",
+          "ns": 15,
+          "precision_ns": 1
+        }
+      },
+      "withdrawals": [
+        {
+          "issuer": "approval-server",
+          "at": {
+            "clock": "unix",
+            "ns": 16,
+            "precision_ns": 1
+          }
+        }
+      ],
+      "policy_at_execution": {
+        "state": "verified",
+        "digest": "policy-a"
+      },
+      "execution": {
+        "run": {
+          "host": "host-1",
+          "boot": "boot-1",
+          "cgroup": 4101,
+          "generation": 1000
+        },
+        "occurred": {
+          "clock": "unix",
+          "ns": 18,
+          "precision_ns": 1
+        },
+        "tool": "read_file",
+        "path": null,
+        "host": null,
+        "program": null
+      },
+      "expected": "not_comparable"
+    },
+    {
+      "name": "withdrawal-clock-not-comparable",
+      "description": "The issuer withdrew this scope on a clock that cannot be compared with the run's.",
+      "trusted_approvers": [
+        "approval-server"
+      ],
+      "scope": {
+        "ref": {
+          "source": "pasu-proxy",
+          "id": "scope-1"
+        },
+        "issuer": "pasu-proxy",
+        "decision": {
+          "source": "pasu-proxy",
+          "id": "1-0"
+        },
+        "asked": true,
+        "request_key": "k1",
+        "run": {
+          "host": "host-1",
+          "boot": "boot-1",
+          "cgroup": 4101,
+          "generation": 1000
+        },
+        "policy": {
+          "digest": "policy-a",
+          "semantics_version": 1,
+          "rule": {
+            "file": 0,
+            "index": 0,
+            "name": "allow-read"
+          }
+        },
+        "valid": {
+          "clock": "unix",
+          "from": 10,
+          "until": 20
+        },
+        "conditions": {
+          "tool": {
+            "state": "exact",
+            "value": "read_file"
+          },
+          "host": {
+            "state": "not_specified"
+          },
+          "path": {
+            "state": "not_specified"
+          },
+          "period": {
+            "state": "not_specified"
+          },
+          "program": {
+            "state": "not_specified"
+          }
+        }
+      },
+      "approval": {
+        "issuer": "approval-server",
+        "decision": {
+          "source": "pasu-proxy",
+          "id": "1-0"
+        },
+        "request_key": "k1",
+        "target": {
+          "tool": "read_file"
+        },
+        "answer": "approved",
+        "at": {
+          "clock": "unix",
+          "ns": 15,
+          "precision_ns": 1
+        }
+      },
+      "withdrawals": [
+        {
+          "issuer": "approval-server",
+          "at": {
+            "clock": "boot",
+            "ns": 16,
+            "precision_ns": 1
+          },
+          "scope": {
+            "source": "pasu-proxy",
+            "id": "scope-1"
+          }
+        }
+      ],
+      "policy_at_execution": {
+        "state": "verified",
+        "digest": "policy-a"
+      },
+      "execution": {
+        "run": {
+          "host": "host-1",
+          "boot": "boot-1",
+          "cgroup": 4101,
+          "generation": 1000
+        },
+        "occurred": {
+          "clock": "unix",
+          "ns": 18,
+          "precision_ns": 1
+        },
+        "tool": "read_file",
+        "path": null,
+        "host": null,
+        "program": null
+      },
+      "expected": "unknown"
+    },
+    {
+      "name": "rule-scope-withdrawn-by-the-guard",
+      "description": "A scope a rule alone gave, withdrawn by the guard that issued it.",
+      "trusted_approvers": [
+        "approval-server"
+      ],
+      "scope": {
+        "ref": {
+          "source": "pasu-proxy",
+          "id": "scope-1"
+        },
+        "issuer": "pasu-proxy",
+        "decision": {
+          "source": "pasu-proxy",
+          "id": "1-0"
+        },
+        "asked": false,
+        "request_key": null,
+        "run": {
+          "host": "host-1",
+          "boot": "boot-1",
+          "cgroup": 4101,
+          "generation": 1000
+        },
+        "policy": {
+          "digest": "policy-a",
+          "semantics_version": 1,
+          "rule": {
+            "file": 0,
+            "index": 0,
+            "name": "allow-read"
+          }
+        },
+        "valid": null,
+        "conditions": {
+          "tool": {
+            "state": "exact",
+            "value": "read_file"
+          },
+          "host": {
+            "state": "not_specified"
+          },
+          "path": {
+            "state": "not_specified"
+          },
+          "period": {
+            "state": "not_specified"
+          },
+          "program": {
+            "state": "not_specified"
+          }
+        }
+      },
+      "approval": null,
+      "withdrawals": [
+        {
+          "issuer": "pasu-proxy",
+          "at": {
+            "clock": "unix",
+            "ns": 16,
+            "precision_ns": 1
+          },
+          "scope": {
+            "source": "pasu-proxy",
+            "id": "scope-1"
+          }
+        }
+      ],
+      "policy_at_execution": {
+        "state": "verified",
+        "digest": "policy-a"
+      },
+      "execution": {
+        "run": {
+          "host": "host-1",
+          "boot": "boot-1",
+          "cgroup": 4101,
+          "generation": 1000
+        },
+        "occurred": {
+          "clock": "unix",
+          "ns": 18,
+          "precision_ns": 1
+        },
+        "tool": "read_file",
+        "path": null,
+        "host": null,
+        "program": null
+      },
+      "expected": "withdrawn"
+    },
+    {
+      "name": "policy-changed-before-the-run",
+      "description": "The decision was made under one policy and the run is verified to have come under another.",
+      "trusted_approvers": [
+        "approval-server"
+      ],
+      "scope": {
+        "ref": {
+          "source": "pasu-proxy",
+          "id": "scope-1"
+        },
+        "issuer": "pasu-proxy",
+        "decision": {
+          "source": "pasu-proxy",
+          "id": "1-0"
+        },
+        "asked": false,
+        "request_key": null,
+        "run": {
+          "host": "host-1",
+          "boot": "boot-1",
+          "cgroup": 4101,
+          "generation": 1000
+        },
+        "policy": {
+          "digest": "policy-a",
+          "semantics_version": 1,
+          "rule": {
+            "file": 0,
             "index": 0,
             "name": "allow-read"
           }
@@ -1129,7 +3037,10 @@
       },
       "approval": null,
       "withdrawals": [],
-      "policy_in_force_at_execution": "policy-a",
+      "policy_at_execution": {
+        "state": "verified",
+        "digest": "policy-b"
+      },
       "execution": {
         "run": {
           "host": "host-1",
@@ -1142,15 +3053,24 @@
           "ns": 16,
           "precision_ns": 1
         },
-        "tool": "write_file",
-        "path": null
+        "tool": "read_file",
+        "path": null,
+        "host": null,
+        "program": null
       },
-      "expected": "outside"
+      "expected": "policy_changed"
     },
     {
-      "name": "path-under-the-prefix",
-      "description": "A resolved path under the prefix.",
+      "name": "policy-at-the-run-not-verified",
+      "description": "No verified reference says which policy was in force at the run. That is not a change.",
+      "trusted_approvers": [
+        "approval-server"
+      ],
       "scope": {
+        "ref": {
+          "source": "pasu-proxy",
+          "id": "scope-1"
+        },
         "issuer": "pasu-proxy",
         "decision": {
           "source": "pasu-proxy",
@@ -1166,7 +3086,393 @@
         },
         "policy": {
           "digest": "policy-a",
+          "semantics_version": 1,
           "rule": {
+            "file": 0,
+            "index": 0,
+            "name": "allow-read"
+          }
+        },
+        "valid": null,
+        "conditions": {
+          "tool": {
+            "state": "exact",
+            "value": "read_file"
+          },
+          "host": {
+            "state": "not_specified"
+          },
+          "path": {
+            "state": "not_specified"
+          },
+          "period": {
+            "state": "not_specified"
+          },
+          "program": {
+            "state": "not_specified"
+          }
+        }
+      },
+      "approval": null,
+      "withdrawals": [],
+      "policy_at_execution": {
+        "state": "unverified"
+      },
+      "execution": {
+        "run": {
+          "host": "host-1",
+          "boot": "boot-1",
+          "cgroup": 4101,
+          "generation": 1000
+        },
+        "occurred": {
+          "clock": "unix",
+          "ns": 16,
+          "precision_ns": 1
+        },
+        "tool": "read_file",
+        "path": null,
+        "host": null,
+        "program": null
+      },
+      "expected": "not_comparable"
+    },
+    {
+      "name": "policy-at-the-run-not-recorded",
+      "description": "Nothing is recorded of the policy at the run.",
+      "trusted_approvers": [
+        "approval-server"
+      ],
+      "scope": {
+        "ref": {
+          "source": "pasu-proxy",
+          "id": "scope-1"
+        },
+        "issuer": "pasu-proxy",
+        "decision": {
+          "source": "pasu-proxy",
+          "id": "1-0"
+        },
+        "asked": false,
+        "request_key": null,
+        "run": {
+          "host": "host-1",
+          "boot": "boot-1",
+          "cgroup": 4101,
+          "generation": 1000
+        },
+        "policy": {
+          "digest": "policy-a",
+          "semantics_version": 1,
+          "rule": {
+            "file": 0,
+            "index": 0,
+            "name": "allow-read"
+          }
+        },
+        "valid": null,
+        "conditions": {
+          "tool": {
+            "state": "exact",
+            "value": "read_file"
+          },
+          "host": {
+            "state": "not_specified"
+          },
+          "path": {
+            "state": "not_specified"
+          },
+          "period": {
+            "state": "not_specified"
+          },
+          "program": {
+            "state": "not_specified"
+          }
+        }
+      },
+      "approval": null,
+      "withdrawals": [],
+      "policy_at_execution": null,
+      "execution": {
+        "run": {
+          "host": "host-1",
+          "boot": "boot-1",
+          "cgroup": 4101,
+          "generation": 1000
+        },
+        "occurred": {
+          "clock": "unix",
+          "ns": 16,
+          "precision_ns": 1
+        },
+        "tool": "read_file",
+        "path": null,
+        "host": null,
+        "program": null
+      },
+      "expected": "not_comparable"
+    },
+    {
+      "name": "another-tool",
+      "description": "The scope names read_file and the request is for write_file.",
+      "trusted_approvers": [
+        "approval-server"
+      ],
+      "scope": {
+        "ref": {
+          "source": "pasu-proxy",
+          "id": "scope-1"
+        },
+        "issuer": "pasu-proxy",
+        "decision": {
+          "source": "pasu-proxy",
+          "id": "1-0"
+        },
+        "asked": false,
+        "request_key": null,
+        "run": {
+          "host": "host-1",
+          "boot": "boot-1",
+          "cgroup": 4101,
+          "generation": 1000
+        },
+        "policy": {
+          "digest": "policy-a",
+          "semantics_version": 1,
+          "rule": {
+            "file": 0,
+            "index": 0,
+            "name": "allow-read"
+          }
+        },
+        "valid": null,
+        "conditions": {
+          "tool": {
+            "state": "exact",
+            "value": "read_file"
+          },
+          "host": {
+            "state": "not_specified"
+          },
+          "path": {
+            "state": "not_specified"
+          },
+          "period": {
+            "state": "not_specified"
+          },
+          "program": {
+            "state": "not_specified"
+          }
+        }
+      },
+      "approval": null,
+      "withdrawals": [],
+      "policy_at_execution": {
+        "state": "verified",
+        "digest": "policy-a"
+      },
+      "execution": {
+        "run": {
+          "host": "host-1",
+          "boot": "boot-1",
+          "cgroup": 4101,
+          "generation": 1000
+        },
+        "occurred": {
+          "clock": "unix",
+          "ns": 16,
+          "precision_ns": 1
+        },
+        "tool": "write_file",
+        "path": null,
+        "host": null,
+        "program": null
+      },
+      "expected": "outside"
+    },
+    {
+      "name": "forbidden-tool-ran",
+      "description": "The scope states that the tool is forbidden and it ran.",
+      "trusted_approvers": [
+        "approval-server"
+      ],
+      "scope": {
+        "ref": {
+          "source": "pasu-proxy",
+          "id": "scope-1"
+        },
+        "issuer": "pasu-proxy",
+        "decision": {
+          "source": "pasu-proxy",
+          "id": "1-0"
+        },
+        "asked": false,
+        "request_key": null,
+        "run": {
+          "host": "host-1",
+          "boot": "boot-1",
+          "cgroup": 4101,
+          "generation": 1000
+        },
+        "policy": {
+          "digest": "policy-a",
+          "semantics_version": 1,
+          "rule": {
+            "file": 0,
+            "index": 0,
+            "name": "allow-read"
+          }
+        },
+        "valid": null,
+        "conditions": {
+          "tool": {
+            "state": "forbidden"
+          },
+          "host": {
+            "state": "not_specified"
+          },
+          "path": {
+            "state": "not_specified"
+          },
+          "period": {
+            "state": "not_specified"
+          },
+          "program": {
+            "state": "not_specified"
+          }
+        }
+      },
+      "approval": null,
+      "withdrawals": [],
+      "policy_at_execution": {
+        "state": "verified",
+        "digest": "policy-a"
+      },
+      "execution": {
+        "run": {
+          "host": "host-1",
+          "boot": "boot-1",
+          "cgroup": 4101,
+          "generation": 1000
+        },
+        "occurred": {
+          "clock": "unix",
+          "ns": 16,
+          "precision_ns": 1
+        },
+        "tool": "read_file",
+        "path": null,
+        "host": null,
+        "program": null
+      },
+      "expected": "outside"
+    },
+    {
+      "name": "every-tool-allowed",
+      "description": "The scope states that every tool is allowed.",
+      "trusted_approvers": [
+        "approval-server"
+      ],
+      "scope": {
+        "ref": {
+          "source": "pasu-proxy",
+          "id": "scope-1"
+        },
+        "issuer": "pasu-proxy",
+        "decision": {
+          "source": "pasu-proxy",
+          "id": "1-0"
+        },
+        "asked": false,
+        "request_key": null,
+        "run": {
+          "host": "host-1",
+          "boot": "boot-1",
+          "cgroup": 4101,
+          "generation": 1000
+        },
+        "policy": {
+          "digest": "policy-a",
+          "semantics_version": 1,
+          "rule": {
+            "file": 0,
+            "index": 0,
+            "name": "allow-read"
+          }
+        },
+        "valid": null,
+        "conditions": {
+          "tool": {
+            "state": "unrestricted"
+          },
+          "host": {
+            "state": "not_specified"
+          },
+          "path": {
+            "state": "not_specified"
+          },
+          "period": {
+            "state": "not_specified"
+          },
+          "program": {
+            "state": "not_specified"
+          }
+        }
+      },
+      "approval": null,
+      "withdrawals": [],
+      "policy_at_execution": {
+        "state": "verified",
+        "digest": "policy-a"
+      },
+      "execution": {
+        "run": {
+          "host": "host-1",
+          "boot": "boot-1",
+          "cgroup": 4101,
+          "generation": 1000
+        },
+        "occurred": {
+          "clock": "unix",
+          "ns": 16,
+          "precision_ns": 1
+        },
+        "tool": "write_file",
+        "path": null,
+        "host": null,
+        "program": null
+      },
+      "expected": "inside"
+    },
+    {
+      "name": "path-under-the-prefix",
+      "description": "A resolved path under the prefix.",
+      "trusted_approvers": [
+        "approval-server"
+      ],
+      "scope": {
+        "ref": {
+          "source": "pasu-proxy",
+          "id": "scope-1"
+        },
+        "issuer": "pasu-proxy",
+        "decision": {
+          "source": "pasu-proxy",
+          "id": "1-0"
+        },
+        "asked": false,
+        "request_key": null,
+        "run": {
+          "host": "host-1",
+          "boot": "boot-1",
+          "cgroup": 4101,
+          "generation": 1000
+        },
+        "policy": {
+          "digest": "policy-a",
+          "semantics_version": 1,
+          "rule": {
+            "file": 0,
             "index": 0,
             "name": "allow-read"
           }
@@ -1183,7 +3489,15 @@
           "path": {
             "state": "prefix",
             "value": "/srv/data",
-            "view": "host-1/mnt-1"
+            "view": {
+              "host": "host-1",
+              "boot": "boot-1",
+              "mount_namespace": {
+                "id": 4026531841,
+                "start_ns": 900
+              },
+              "root": "/"
+            }
           },
           "period": {
             "state": "not_specified"
@@ -1195,7 +3509,10 @@
       },
       "approval": null,
       "withdrawals": [],
-      "policy_in_force_at_execution": "policy-a",
+      "policy_at_execution": {
+        "state": "verified",
+        "digest": "policy-a"
+      },
       "execution": {
         "run": {
           "host": "host-1",
@@ -1212,15 +3529,32 @@
         "path": {
           "value": "/srv/data/report.txt",
           "resolved": true,
-          "view": "host-1/mnt-1"
-        }
+          "view": {
+            "host": "host-1",
+            "boot": "boot-1",
+            "mount_namespace": {
+              "id": 4026531841,
+              "start_ns": 900
+            },
+            "root": "/"
+          }
+        },
+        "host": null,
+        "program": null
       },
       "expected": "inside"
     },
     {
       "name": "path-is-the-prefix",
       "description": "The prefix itself.",
+      "trusted_approvers": [
+        "approval-server"
+      ],
       "scope": {
+        "ref": {
+          "source": "pasu-proxy",
+          "id": "scope-1"
+        },
         "issuer": "pasu-proxy",
         "decision": {
           "source": "pasu-proxy",
@@ -1236,7 +3570,9 @@
         },
         "policy": {
           "digest": "policy-a",
+          "semantics_version": 1,
           "rule": {
+            "file": 0,
             "index": 0,
             "name": "allow-read"
           }
@@ -1253,7 +3589,15 @@
           "path": {
             "state": "prefix",
             "value": "/srv/data",
-            "view": "host-1/mnt-1"
+            "view": {
+              "host": "host-1",
+              "boot": "boot-1",
+              "mount_namespace": {
+                "id": 4026531841,
+                "start_ns": 900
+              },
+              "root": "/"
+            }
           },
           "period": {
             "state": "not_specified"
@@ -1265,7 +3609,10 @@
       },
       "approval": null,
       "withdrawals": [],
-      "policy_in_force_at_execution": "policy-a",
+      "policy_at_execution": {
+        "state": "verified",
+        "digest": "policy-a"
+      },
       "execution": {
         "run": {
           "host": "host-1",
@@ -1282,15 +3629,32 @@
         "path": {
           "value": "/srv/data",
           "resolved": true,
-          "view": "host-1/mnt-1"
-        }
+          "view": {
+            "host": "host-1",
+            "boot": "boot-1",
+            "mount_namespace": {
+              "id": 4026531841,
+              "start_ns": 900
+            },
+            "root": "/"
+          }
+        },
+        "host": null,
+        "program": null
       },
       "expected": "inside"
     },
     {
       "name": "path-shares-letters-and-no-component",
       "description": "/srv/database starts with the letters of /srv/data and is not under it.",
+      "trusted_approvers": [
+        "approval-server"
+      ],
       "scope": {
+        "ref": {
+          "source": "pasu-proxy",
+          "id": "scope-1"
+        },
         "issuer": "pasu-proxy",
         "decision": {
           "source": "pasu-proxy",
@@ -1306,7 +3670,9 @@
         },
         "policy": {
           "digest": "policy-a",
+          "semantics_version": 1,
           "rule": {
+            "file": 0,
             "index": 0,
             "name": "allow-read"
           }
@@ -1323,7 +3689,15 @@
           "path": {
             "state": "prefix",
             "value": "/srv/data",
-            "view": "host-1/mnt-1"
+            "view": {
+              "host": "host-1",
+              "boot": "boot-1",
+              "mount_namespace": {
+                "id": 4026531841,
+                "start_ns": 900
+              },
+              "root": "/"
+            }
           },
           "period": {
             "state": "not_specified"
@@ -1335,7 +3709,10 @@
       },
       "approval": null,
       "withdrawals": [],
-      "policy_in_force_at_execution": "policy-a",
+      "policy_at_execution": {
+        "state": "verified",
+        "digest": "policy-a"
+      },
       "execution": {
         "run": {
           "host": "host-1",
@@ -1352,15 +3729,32 @@
         "path": {
           "value": "/srv/database/report.txt",
           "resolved": true,
-          "view": "host-1/mnt-1"
-        }
+          "view": {
+            "host": "host-1",
+            "boot": "boot-1",
+            "mount_namespace": {
+              "id": 4026531841,
+              "start_ns": 900
+            },
+            "root": "/"
+          }
+        },
+        "host": null,
+        "program": null
       },
       "expected": "outside"
     },
     {
-      "name": "path-not-resolved",
-      "description": "A path as the process passed it.",
+      "name": "path-under-the-root-prefix",
+      "description": "The prefix is the root, and every resolved path of the view is under it.",
+      "trusted_approvers": [
+        "approval-server"
+      ],
       "scope": {
+        "ref": {
+          "source": "pasu-proxy",
+          "id": "scope-1"
+        },
         "issuer": "pasu-proxy",
         "decision": {
           "source": "pasu-proxy",
@@ -1376,7 +3770,9 @@
         },
         "policy": {
           "digest": "policy-a",
+          "semantics_version": 1,
           "rule": {
+            "file": 0,
             "index": 0,
             "name": "allow-read"
           }
@@ -1392,8 +3788,16 @@
           },
           "path": {
             "state": "prefix",
-            "value": "/srv/data",
-            "view": "host-1/mnt-1"
+            "value": "/",
+            "view": {
+              "host": "host-1",
+              "boot": "boot-1",
+              "mount_namespace": {
+                "id": 4026531841,
+                "start_ns": 900
+              },
+              "root": "/"
+            }
           },
           "period": {
             "state": "not_specified"
@@ -1405,77 +3809,10 @@
       },
       "approval": null,
       "withdrawals": [],
-      "policy_in_force_at_execution": "policy-a",
-      "execution": {
-        "run": {
-          "host": "host-1",
-          "boot": "boot-1",
-          "cgroup": 4101,
-          "generation": 1000
-        },
-        "occurred": {
-          "clock": "unix",
-          "ns": 16,
-          "precision_ns": 1
-        },
-        "tool": "read_file",
-        "path": {
-          "value": "../data/report.txt",
-          "resolved": false,
-          "view": "host-1/mnt-1"
-        }
+      "policy_at_execution": {
+        "state": "verified",
+        "digest": "policy-a"
       },
-      "expected": "not_comparable"
-    },
-    {
-      "name": "path-of-another-view",
-      "description": "The same string, resolved in another view of the filesystem.",
-      "scope": {
-        "issuer": "pasu-proxy",
-        "decision": {
-          "source": "pasu-proxy",
-          "id": "1-0"
-        },
-        "asked": false,
-        "request_key": null,
-        "run": {
-          "host": "host-1",
-          "boot": "boot-1",
-          "cgroup": 4101,
-          "generation": 1000
-        },
-        "policy": {
-          "digest": "policy-a",
-          "rule": {
-            "index": 0,
-            "name": "allow-read"
-          }
-        },
-        "valid": null,
-        "conditions": {
-          "tool": {
-            "state": "exact",
-            "value": "read_file"
-          },
-          "host": {
-            "state": "not_specified"
-          },
-          "path": {
-            "state": "prefix",
-            "value": "/srv/data",
-            "view": "host-1/mnt-1"
-          },
-          "period": {
-            "state": "not_specified"
-          },
-          "program": {
-            "state": "not_specified"
-          }
-        }
-      },
-      "approval": null,
-      "withdrawals": [],
-      "policy_in_force_at_execution": "policy-a",
       "execution": {
         "run": {
           "host": "host-1",
@@ -1492,15 +3829,32 @@
         "path": {
           "value": "/srv/data/report.txt",
           "resolved": true,
-          "view": "host-1/mnt-2"
-        }
+          "view": {
+            "host": "host-1",
+            "boot": "boot-1",
+            "mount_namespace": {
+              "id": 4026531841,
+              "start_ns": 900
+            },
+            "root": "/"
+          }
+        },
+        "host": null,
+        "program": null
       },
-      "expected": "not_comparable"
+      "expected": "inside"
     },
     {
-      "name": "path-not-observed",
-      "description": "The scope states a prefix and no path was observed.",
+      "name": "path-not-resolved",
+      "description": "A path as the process passed it.",
+      "trusted_approvers": [
+        "approval-server"
+      ],
       "scope": {
+        "ref": {
+          "source": "pasu-proxy",
+          "id": "scope-1"
+        },
         "issuer": "pasu-proxy",
         "decision": {
           "source": "pasu-proxy",
@@ -1516,7 +3870,9 @@
         },
         "policy": {
           "digest": "policy-a",
+          "semantics_version": 1,
           "rule": {
+            "file": 0,
             "index": 0,
             "name": "allow-read"
           }
@@ -1533,7 +3889,15 @@
           "path": {
             "state": "prefix",
             "value": "/srv/data",
-            "view": "host-1/mnt-1"
+            "view": {
+              "host": "host-1",
+              "boot": "boot-1",
+              "mount_namespace": {
+                "id": 4026531841,
+                "start_ns": 900
+              },
+              "root": "/"
+            }
           },
           "period": {
             "state": "not_specified"
@@ -1545,7 +3909,10 @@
       },
       "approval": null,
       "withdrawals": [],
-      "policy_in_force_at_execution": "policy-a",
+      "policy_at_execution": {
+        "state": "verified",
+        "digest": "policy-a"
+      },
       "execution": {
         "run": {
           "host": "host-1",
@@ -1559,14 +3926,35 @@
           "precision_ns": 1
         },
         "tool": "read_file",
-        "path": null
+        "path": {
+          "value": "../data/report.txt",
+          "resolved": false,
+          "view": {
+            "host": "host-1",
+            "boot": "boot-1",
+            "mount_namespace": {
+              "id": 4026531841,
+              "start_ns": 900
+            },
+            "root": "/"
+          }
+        },
+        "host": null,
+        "program": null
       },
       "expected": "not_comparable"
     },
     {
-      "name": "path-not-specified",
-      "description": "The policy states no path. A path that was observed is neither inside nor outside one.",
+      "name": "path-with-a-parent-component",
+      "description": "A path marked resolved that still holds a parent component is not a resolved path.",
+      "trusted_approvers": [
+        "approval-server"
+      ],
       "scope": {
+        "ref": {
+          "source": "pasu-proxy",
+          "id": "scope-1"
+        },
         "issuer": "pasu-proxy",
         "decision": {
           "source": "pasu-proxy",
@@ -1582,7 +3970,589 @@
         },
         "policy": {
           "digest": "policy-a",
+          "semantics_version": 1,
           "rule": {
+            "file": 0,
+            "index": 0,
+            "name": "allow-read"
+          }
+        },
+        "valid": null,
+        "conditions": {
+          "tool": {
+            "state": "exact",
+            "value": "read_file"
+          },
+          "host": {
+            "state": "not_specified"
+          },
+          "path": {
+            "state": "prefix",
+            "value": "/srv/data",
+            "view": {
+              "host": "host-1",
+              "boot": "boot-1",
+              "mount_namespace": {
+                "id": 4026531841,
+                "start_ns": 900
+              },
+              "root": "/"
+            }
+          },
+          "period": {
+            "state": "not_specified"
+          },
+          "program": {
+            "state": "not_specified"
+          }
+        }
+      },
+      "approval": null,
+      "withdrawals": [],
+      "policy_at_execution": {
+        "state": "verified",
+        "digest": "policy-a"
+      },
+      "execution": {
+        "run": {
+          "host": "host-1",
+          "boot": "boot-1",
+          "cgroup": 4101,
+          "generation": 1000
+        },
+        "occurred": {
+          "clock": "unix",
+          "ns": 16,
+          "precision_ns": 1
+        },
+        "tool": "read_file",
+        "path": {
+          "value": "/srv/data/../secret",
+          "resolved": true,
+          "view": {
+            "host": "host-1",
+            "boot": "boot-1",
+            "mount_namespace": {
+              "id": 4026531841,
+              "start_ns": 900
+            },
+            "root": "/"
+          }
+        },
+        "host": null,
+        "program": null
+      },
+      "expected": "not_comparable"
+    },
+    {
+      "name": "path-of-another-mount-namespace",
+      "description": "The same string, resolved in another mount namespace.",
+      "trusted_approvers": [
+        "approval-server"
+      ],
+      "scope": {
+        "ref": {
+          "source": "pasu-proxy",
+          "id": "scope-1"
+        },
+        "issuer": "pasu-proxy",
+        "decision": {
+          "source": "pasu-proxy",
+          "id": "1-0"
+        },
+        "asked": false,
+        "request_key": null,
+        "run": {
+          "host": "host-1",
+          "boot": "boot-1",
+          "cgroup": 4101,
+          "generation": 1000
+        },
+        "policy": {
+          "digest": "policy-a",
+          "semantics_version": 1,
+          "rule": {
+            "file": 0,
+            "index": 0,
+            "name": "allow-read"
+          }
+        },
+        "valid": null,
+        "conditions": {
+          "tool": {
+            "state": "exact",
+            "value": "read_file"
+          },
+          "host": {
+            "state": "not_specified"
+          },
+          "path": {
+            "state": "prefix",
+            "value": "/srv/data",
+            "view": {
+              "host": "host-1",
+              "boot": "boot-1",
+              "mount_namespace": {
+                "id": 4026531841,
+                "start_ns": 900
+              },
+              "root": "/"
+            }
+          },
+          "period": {
+            "state": "not_specified"
+          },
+          "program": {
+            "state": "not_specified"
+          }
+        }
+      },
+      "approval": null,
+      "withdrawals": [],
+      "policy_at_execution": {
+        "state": "verified",
+        "digest": "policy-a"
+      },
+      "execution": {
+        "run": {
+          "host": "host-1",
+          "boot": "boot-1",
+          "cgroup": 4101,
+          "generation": 1000
+        },
+        "occurred": {
+          "clock": "unix",
+          "ns": 16,
+          "precision_ns": 1
+        },
+        "tool": "read_file",
+        "path": {
+          "value": "/srv/data/report.txt",
+          "resolved": true,
+          "view": {
+            "host": "host-1",
+            "boot": "boot-1",
+            "mount_namespace": {
+              "id": 4026532000,
+              "start_ns": 950
+            },
+            "root": "/"
+          }
+        },
+        "host": null,
+        "program": null
+      },
+      "expected": "not_comparable"
+    },
+    {
+      "name": "path-of-a-reused-namespace-identifier",
+      "description": "The namespace identifier is the same and its start is not: the identifier was used again.",
+      "trusted_approvers": [
+        "approval-server"
+      ],
+      "scope": {
+        "ref": {
+          "source": "pasu-proxy",
+          "id": "scope-1"
+        },
+        "issuer": "pasu-proxy",
+        "decision": {
+          "source": "pasu-proxy",
+          "id": "1-0"
+        },
+        "asked": false,
+        "request_key": null,
+        "run": {
+          "host": "host-1",
+          "boot": "boot-1",
+          "cgroup": 4101,
+          "generation": 1000
+        },
+        "policy": {
+          "digest": "policy-a",
+          "semantics_version": 1,
+          "rule": {
+            "file": 0,
+            "index": 0,
+            "name": "allow-read"
+          }
+        },
+        "valid": null,
+        "conditions": {
+          "tool": {
+            "state": "exact",
+            "value": "read_file"
+          },
+          "host": {
+            "state": "not_specified"
+          },
+          "path": {
+            "state": "prefix",
+            "value": "/srv/data",
+            "view": {
+              "host": "host-1",
+              "boot": "boot-1",
+              "mount_namespace": {
+                "id": 4026531841,
+                "start_ns": 900
+              },
+              "root": "/"
+            }
+          },
+          "period": {
+            "state": "not_specified"
+          },
+          "program": {
+            "state": "not_specified"
+          }
+        }
+      },
+      "approval": null,
+      "withdrawals": [],
+      "policy_at_execution": {
+        "state": "verified",
+        "digest": "policy-a"
+      },
+      "execution": {
+        "run": {
+          "host": "host-1",
+          "boot": "boot-1",
+          "cgroup": 4101,
+          "generation": 1000
+        },
+        "occurred": {
+          "clock": "unix",
+          "ns": 16,
+          "precision_ns": 1
+        },
+        "tool": "read_file",
+        "path": {
+          "value": "/srv/data/report.txt",
+          "resolved": true,
+          "view": {
+            "host": "host-1",
+            "boot": "boot-1",
+            "mount_namespace": {
+              "id": 4026531841,
+              "start_ns": 5000
+            },
+            "root": "/"
+          }
+        },
+        "host": null,
+        "program": null
+      },
+      "expected": "not_comparable"
+    },
+    {
+      "name": "path-under-another-root",
+      "description": "The same namespace with another filesystem root.",
+      "trusted_approvers": [
+        "approval-server"
+      ],
+      "scope": {
+        "ref": {
+          "source": "pasu-proxy",
+          "id": "scope-1"
+        },
+        "issuer": "pasu-proxy",
+        "decision": {
+          "source": "pasu-proxy",
+          "id": "1-0"
+        },
+        "asked": false,
+        "request_key": null,
+        "run": {
+          "host": "host-1",
+          "boot": "boot-1",
+          "cgroup": 4101,
+          "generation": 1000
+        },
+        "policy": {
+          "digest": "policy-a",
+          "semantics_version": 1,
+          "rule": {
+            "file": 0,
+            "index": 0,
+            "name": "allow-read"
+          }
+        },
+        "valid": null,
+        "conditions": {
+          "tool": {
+            "state": "exact",
+            "value": "read_file"
+          },
+          "host": {
+            "state": "not_specified"
+          },
+          "path": {
+            "state": "prefix",
+            "value": "/srv/data",
+            "view": {
+              "host": "host-1",
+              "boot": "boot-1",
+              "mount_namespace": {
+                "id": 4026531841,
+                "start_ns": 900
+              },
+              "root": "/"
+            }
+          },
+          "period": {
+            "state": "not_specified"
+          },
+          "program": {
+            "state": "not_specified"
+          }
+        }
+      },
+      "approval": null,
+      "withdrawals": [],
+      "policy_at_execution": {
+        "state": "verified",
+        "digest": "policy-a"
+      },
+      "execution": {
+        "run": {
+          "host": "host-1",
+          "boot": "boot-1",
+          "cgroup": 4101,
+          "generation": 1000
+        },
+        "occurred": {
+          "clock": "unix",
+          "ns": 16,
+          "precision_ns": 1
+        },
+        "tool": "read_file",
+        "path": {
+          "value": "/srv/data/report.txt",
+          "resolved": true,
+          "view": {
+            "host": "host-1",
+            "boot": "boot-1",
+            "mount_namespace": {
+              "id": 4026531841,
+              "start_ns": 900
+            },
+            "root": "/var/lib/container/rootfs"
+          }
+        },
+        "host": null,
+        "program": null
+      },
+      "expected": "not_comparable"
+    },
+    {
+      "name": "path-with-no-view-recorded",
+      "description": "The observation states no view.",
+      "trusted_approvers": [
+        "approval-server"
+      ],
+      "scope": {
+        "ref": {
+          "source": "pasu-proxy",
+          "id": "scope-1"
+        },
+        "issuer": "pasu-proxy",
+        "decision": {
+          "source": "pasu-proxy",
+          "id": "1-0"
+        },
+        "asked": false,
+        "request_key": null,
+        "run": {
+          "host": "host-1",
+          "boot": "boot-1",
+          "cgroup": 4101,
+          "generation": 1000
+        },
+        "policy": {
+          "digest": "policy-a",
+          "semantics_version": 1,
+          "rule": {
+            "file": 0,
+            "index": 0,
+            "name": "allow-read"
+          }
+        },
+        "valid": null,
+        "conditions": {
+          "tool": {
+            "state": "exact",
+            "value": "read_file"
+          },
+          "host": {
+            "state": "not_specified"
+          },
+          "path": {
+            "state": "prefix",
+            "value": "/srv/data",
+            "view": {
+              "host": "host-1",
+              "boot": "boot-1",
+              "mount_namespace": {
+                "id": 4026531841,
+                "start_ns": 900
+              },
+              "root": "/"
+            }
+          },
+          "period": {
+            "state": "not_specified"
+          },
+          "program": {
+            "state": "not_specified"
+          }
+        }
+      },
+      "approval": null,
+      "withdrawals": [],
+      "policy_at_execution": {
+        "state": "verified",
+        "digest": "policy-a"
+      },
+      "execution": {
+        "run": {
+          "host": "host-1",
+          "boot": "boot-1",
+          "cgroup": 4101,
+          "generation": 1000
+        },
+        "occurred": {
+          "clock": "unix",
+          "ns": 16,
+          "precision_ns": 1
+        },
+        "tool": "read_file",
+        "path": {
+          "value": "/srv/data/report.txt",
+          "resolved": true,
+          "view": null
+        },
+        "host": null,
+        "program": null
+      },
+      "expected": "not_comparable"
+    },
+    {
+      "name": "path-not-observed",
+      "description": "The scope states a prefix and no path was observed.",
+      "trusted_approvers": [
+        "approval-server"
+      ],
+      "scope": {
+        "ref": {
+          "source": "pasu-proxy",
+          "id": "scope-1"
+        },
+        "issuer": "pasu-proxy",
+        "decision": {
+          "source": "pasu-proxy",
+          "id": "1-0"
+        },
+        "asked": false,
+        "request_key": null,
+        "run": {
+          "host": "host-1",
+          "boot": "boot-1",
+          "cgroup": 4101,
+          "generation": 1000
+        },
+        "policy": {
+          "digest": "policy-a",
+          "semantics_version": 1,
+          "rule": {
+            "file": 0,
+            "index": 0,
+            "name": "allow-read"
+          }
+        },
+        "valid": null,
+        "conditions": {
+          "tool": {
+            "state": "exact",
+            "value": "read_file"
+          },
+          "host": {
+            "state": "not_specified"
+          },
+          "path": {
+            "state": "prefix",
+            "value": "/srv/data",
+            "view": {
+              "host": "host-1",
+              "boot": "boot-1",
+              "mount_namespace": {
+                "id": 4026531841,
+                "start_ns": 900
+              },
+              "root": "/"
+            }
+          },
+          "period": {
+            "state": "not_specified"
+          },
+          "program": {
+            "state": "not_specified"
+          }
+        }
+      },
+      "approval": null,
+      "withdrawals": [],
+      "policy_at_execution": {
+        "state": "verified",
+        "digest": "policy-a"
+      },
+      "execution": {
+        "run": {
+          "host": "host-1",
+          "boot": "boot-1",
+          "cgroup": 4101,
+          "generation": 1000
+        },
+        "occurred": {
+          "clock": "unix",
+          "ns": 16,
+          "precision_ns": 1
+        },
+        "tool": "read_file",
+        "path": null,
+        "host": null,
+        "program": null
+      },
+      "expected": "not_comparable"
+    },
+    {
+      "name": "path-not-specified",
+      "description": "The policy states no path. A path that was observed is neither inside nor outside one.",
+      "trusted_approvers": [
+        "approval-server"
+      ],
+      "scope": {
+        "ref": {
+          "source": "pasu-proxy",
+          "id": "scope-1"
+        },
+        "issuer": "pasu-proxy",
+        "decision": {
+          "source": "pasu-proxy",
+          "id": "1-0"
+        },
+        "asked": false,
+        "request_key": null,
+        "run": {
+          "host": "host-1",
+          "boot": "boot-1",
+          "cgroup": 4101,
+          "generation": 1000
+        },
+        "policy": {
+          "digest": "policy-a",
+          "semantics_version": 1,
+          "rule": {
+            "file": 0,
             "index": 0,
             "name": "allow-read"
           }
@@ -1609,7 +4579,10 @@
       },
       "approval": null,
       "withdrawals": [],
-      "policy_in_force_at_execution": "policy-a",
+      "policy_at_execution": {
+        "state": "verified",
+        "digest": "policy-a"
+      },
       "execution": {
         "run": {
           "host": "host-1",
@@ -1626,10 +4599,1225 @@
         "path": {
           "value": "/etc/hosts",
           "resolved": true,
-          "view": "host-1/mnt-1"
+          "view": {
+            "host": "host-1",
+            "boot": "boot-1",
+            "mount_namespace": {
+              "id": 4026531841,
+              "start_ns": 900
+            },
+            "root": "/"
+          }
+        },
+        "host": null,
+        "program": null
+      },
+      "expected": "inside"
+    },
+    {
+      "name": "path-condition-not-supported",
+      "description": "The policy states a path condition this version cannot compare.",
+      "trusted_approvers": [
+        "approval-server"
+      ],
+      "scope": {
+        "ref": {
+          "source": "pasu-proxy",
+          "id": "scope-1"
+        },
+        "issuer": "pasu-proxy",
+        "decision": {
+          "source": "pasu-proxy",
+          "id": "1-0"
+        },
+        "asked": false,
+        "request_key": null,
+        "run": {
+          "host": "host-1",
+          "boot": "boot-1",
+          "cgroup": 4101,
+          "generation": 1000
+        },
+        "policy": {
+          "digest": "policy-a",
+          "semantics_version": 1,
+          "rule": {
+            "file": 0,
+            "index": 0,
+            "name": "allow-read"
+          }
+        },
+        "valid": null,
+        "conditions": {
+          "tool": {
+            "state": "exact",
+            "value": "read_file"
+          },
+          "host": {
+            "state": "not_specified"
+          },
+          "path": {
+            "state": "not_supported"
+          },
+          "period": {
+            "state": "not_specified"
+          },
+          "program": {
+            "state": "not_specified"
+          }
+        }
+      },
+      "approval": null,
+      "withdrawals": [],
+      "policy_at_execution": {
+        "state": "verified",
+        "digest": "policy-a"
+      },
+      "execution": {
+        "run": {
+          "host": "host-1",
+          "boot": "boot-1",
+          "cgroup": 4101,
+          "generation": 1000
+        },
+        "occurred": {
+          "clock": "unix",
+          "ns": 16,
+          "precision_ns": 1
+        },
+        "tool": "read_file",
+        "path": {
+          "value": "/srv/data/report.txt",
+          "resolved": true,
+          "view": {
+            "host": "host-1",
+            "boot": "boot-1",
+            "mount_namespace": {
+              "id": 4026531841,
+              "start_ns": 900
+            },
+            "root": "/"
+          }
+        },
+        "host": null,
+        "program": null
+      },
+      "expected": "not_comparable"
+    },
+    {
+      "name": "another-tool-and-a-path-not-supported",
+      "description": "One condition was compared and did not hold. Another cannot be compared. The first is enough.",
+      "trusted_approvers": [
+        "approval-server"
+      ],
+      "scope": {
+        "ref": {
+          "source": "pasu-proxy",
+          "id": "scope-1"
+        },
+        "issuer": "pasu-proxy",
+        "decision": {
+          "source": "pasu-proxy",
+          "id": "1-0"
+        },
+        "asked": false,
+        "request_key": null,
+        "run": {
+          "host": "host-1",
+          "boot": "boot-1",
+          "cgroup": 4101,
+          "generation": 1000
+        },
+        "policy": {
+          "digest": "policy-a",
+          "semantics_version": 1,
+          "rule": {
+            "file": 0,
+            "index": 0,
+            "name": "allow-read"
+          }
+        },
+        "valid": null,
+        "conditions": {
+          "tool": {
+            "state": "exact",
+            "value": "read_file"
+          },
+          "host": {
+            "state": "not_specified"
+          },
+          "path": {
+            "state": "not_supported"
+          },
+          "period": {
+            "state": "not_specified"
+          },
+          "program": {
+            "state": "not_specified"
+          }
+        }
+      },
+      "approval": null,
+      "withdrawals": [],
+      "policy_at_execution": {
+        "state": "verified",
+        "digest": "policy-a"
+      },
+      "execution": {
+        "run": {
+          "host": "host-1",
+          "boot": "boot-1",
+          "cgroup": 4101,
+          "generation": 1000
+        },
+        "occurred": {
+          "clock": "unix",
+          "ns": 16,
+          "precision_ns": 1
+        },
+        "tool": "write_file",
+        "path": null,
+        "host": null,
+        "program": null
+      },
+      "expected": "outside"
+    },
+    {
+      "name": "host-is-the-exact-name",
+      "description": "The scope names api.example.test and the guard recorded that name for the connection.",
+      "trusted_approvers": [
+        "approval-server"
+      ],
+      "scope": {
+        "ref": {
+          "source": "pasu-proxy",
+          "id": "scope-1"
+        },
+        "issuer": "pasu-proxy",
+        "decision": {
+          "source": "pasu-proxy",
+          "id": "1-0"
+        },
+        "asked": false,
+        "request_key": null,
+        "run": {
+          "host": "host-1",
+          "boot": "boot-1",
+          "cgroup": 4101,
+          "generation": 1000
+        },
+        "policy": {
+          "digest": "policy-a",
+          "semantics_version": 1,
+          "rule": {
+            "file": 0,
+            "index": 0,
+            "name": "allow-read"
+          }
+        },
+        "valid": null,
+        "conditions": {
+          "tool": {
+            "state": "exact",
+            "value": "read_file"
+          },
+          "host": {
+            "state": "exact",
+            "value": "api.example.test"
+          },
+          "path": {
+            "state": "not_specified"
+          },
+          "period": {
+            "state": "not_specified"
+          },
+          "program": {
+            "state": "not_specified"
+          }
+        }
+      },
+      "approval": null,
+      "withdrawals": [],
+      "policy_at_execution": {
+        "state": "verified",
+        "digest": "policy-a"
+      },
+      "execution": {
+        "run": {
+          "host": "host-1",
+          "boot": "boot-1",
+          "cgroup": 4101,
+          "generation": 1000
+        },
+        "occurred": {
+          "clock": "unix",
+          "ns": 16,
+          "precision_ns": 1
+        },
+        "tool": "read_file",
+        "path": null,
+        "host": {
+          "value": "api.example.test",
+          "named_by_guard": true
+        },
+        "program": null
+      },
+      "expected": "inside"
+    },
+    {
+      "name": "host-under-an-exact-name",
+      "description": "An exact name does not cover a name under it.",
+      "trusted_approvers": [
+        "approval-server"
+      ],
+      "scope": {
+        "ref": {
+          "source": "pasu-proxy",
+          "id": "scope-1"
+        },
+        "issuer": "pasu-proxy",
+        "decision": {
+          "source": "pasu-proxy",
+          "id": "1-0"
+        },
+        "asked": false,
+        "request_key": null,
+        "run": {
+          "host": "host-1",
+          "boot": "boot-1",
+          "cgroup": 4101,
+          "generation": 1000
+        },
+        "policy": {
+          "digest": "policy-a",
+          "semantics_version": 1,
+          "rule": {
+            "file": 0,
+            "index": 0,
+            "name": "allow-read"
+          }
+        },
+        "valid": null,
+        "conditions": {
+          "tool": {
+            "state": "exact",
+            "value": "read_file"
+          },
+          "host": {
+            "state": "exact",
+            "value": "api.example.test"
+          },
+          "path": {
+            "state": "not_specified"
+          },
+          "period": {
+            "state": "not_specified"
+          },
+          "program": {
+            "state": "not_specified"
+          }
+        }
+      },
+      "approval": null,
+      "withdrawals": [],
+      "policy_at_execution": {
+        "state": "verified",
+        "digest": "policy-a"
+      },
+      "execution": {
+        "run": {
+          "host": "host-1",
+          "boot": "boot-1",
+          "cgroup": 4101,
+          "generation": 1000
+        },
+        "occurred": {
+          "clock": "unix",
+          "ns": 16,
+          "precision_ns": 1
+        },
+        "tool": "read_file",
+        "path": null,
+        "host": {
+          "value": "v2.api.example.test",
+          "named_by_guard": true
+        },
+        "program": null
+      },
+      "expected": "outside"
+    },
+    {
+      "name": "host-under-the-suffix",
+      "description": "A suffix covers a name under it.",
+      "trusted_approvers": [
+        "approval-server"
+      ],
+      "scope": {
+        "ref": {
+          "source": "pasu-proxy",
+          "id": "scope-1"
+        },
+        "issuer": "pasu-proxy",
+        "decision": {
+          "source": "pasu-proxy",
+          "id": "1-0"
+        },
+        "asked": false,
+        "request_key": null,
+        "run": {
+          "host": "host-1",
+          "boot": "boot-1",
+          "cgroup": 4101,
+          "generation": 1000
+        },
+        "policy": {
+          "digest": "policy-a",
+          "semantics_version": 1,
+          "rule": {
+            "file": 0,
+            "index": 0,
+            "name": "allow-read"
+          }
+        },
+        "valid": null,
+        "conditions": {
+          "tool": {
+            "state": "exact",
+            "value": "read_file"
+          },
+          "host": {
+            "state": "suffix",
+            "value": ".example.test"
+          },
+          "path": {
+            "state": "not_specified"
+          },
+          "period": {
+            "state": "not_specified"
+          },
+          "program": {
+            "state": "not_specified"
+          }
+        }
+      },
+      "approval": null,
+      "withdrawals": [],
+      "policy_at_execution": {
+        "state": "verified",
+        "digest": "policy-a"
+      },
+      "execution": {
+        "run": {
+          "host": "host-1",
+          "boot": "boot-1",
+          "cgroup": 4101,
+          "generation": 1000
+        },
+        "occurred": {
+          "clock": "unix",
+          "ns": 16,
+          "precision_ns": 1
+        },
+        "tool": "read_file",
+        "path": null,
+        "host": {
+          "value": "api.example.test",
+          "named_by_guard": true
+        },
+        "program": null
+      },
+      "expected": "inside"
+    },
+    {
+      "name": "host-is-the-suffix-domain",
+      "description": "A suffix covers the domain itself, as the rule engine reads it.",
+      "trusted_approvers": [
+        "approval-server"
+      ],
+      "scope": {
+        "ref": {
+          "source": "pasu-proxy",
+          "id": "scope-1"
+        },
+        "issuer": "pasu-proxy",
+        "decision": {
+          "source": "pasu-proxy",
+          "id": "1-0"
+        },
+        "asked": false,
+        "request_key": null,
+        "run": {
+          "host": "host-1",
+          "boot": "boot-1",
+          "cgroup": 4101,
+          "generation": 1000
+        },
+        "policy": {
+          "digest": "policy-a",
+          "semantics_version": 1,
+          "rule": {
+            "file": 0,
+            "index": 0,
+            "name": "allow-read"
+          }
+        },
+        "valid": null,
+        "conditions": {
+          "tool": {
+            "state": "exact",
+            "value": "read_file"
+          },
+          "host": {
+            "state": "suffix",
+            "value": ".example.test"
+          },
+          "path": {
+            "state": "not_specified"
+          },
+          "period": {
+            "state": "not_specified"
+          },
+          "program": {
+            "state": "not_specified"
+          }
+        }
+      },
+      "approval": null,
+      "withdrawals": [],
+      "policy_at_execution": {
+        "state": "verified",
+        "digest": "policy-a"
+      },
+      "execution": {
+        "run": {
+          "host": "host-1",
+          "boot": "boot-1",
+          "cgroup": 4101,
+          "generation": 1000
+        },
+        "occurred": {
+          "clock": "unix",
+          "ns": 16,
+          "precision_ns": 1
+        },
+        "tool": "read_file",
+        "path": null,
+        "host": {
+          "value": "example.test",
+          "named_by_guard": true
+        },
+        "program": null
+      },
+      "expected": "inside"
+    },
+    {
+      "name": "host-shares-letters-with-the-suffix",
+      "description": "badexample.test ends with the letters of example.test and is not under it.",
+      "trusted_approvers": [
+        "approval-server"
+      ],
+      "scope": {
+        "ref": {
+          "source": "pasu-proxy",
+          "id": "scope-1"
+        },
+        "issuer": "pasu-proxy",
+        "decision": {
+          "source": "pasu-proxy",
+          "id": "1-0"
+        },
+        "asked": false,
+        "request_key": null,
+        "run": {
+          "host": "host-1",
+          "boot": "boot-1",
+          "cgroup": 4101,
+          "generation": 1000
+        },
+        "policy": {
+          "digest": "policy-a",
+          "semantics_version": 1,
+          "rule": {
+            "file": 0,
+            "index": 0,
+            "name": "allow-read"
+          }
+        },
+        "valid": null,
+        "conditions": {
+          "tool": {
+            "state": "exact",
+            "value": "read_file"
+          },
+          "host": {
+            "state": "suffix",
+            "value": ".example.test"
+          },
+          "path": {
+            "state": "not_specified"
+          },
+          "period": {
+            "state": "not_specified"
+          },
+          "program": {
+            "state": "not_specified"
+          }
+        }
+      },
+      "approval": null,
+      "withdrawals": [],
+      "policy_at_execution": {
+        "state": "verified",
+        "digest": "policy-a"
+      },
+      "execution": {
+        "run": {
+          "host": "host-1",
+          "boot": "boot-1",
+          "cgroup": 4101,
+          "generation": 1000
+        },
+        "occurred": {
+          "clock": "unix",
+          "ns": 16,
+          "precision_ns": 1
+        },
+        "tool": "read_file",
+        "path": null,
+        "host": {
+          "value": "badexample.test",
+          "named_by_guard": true
+        },
+        "program": null
+      },
+      "expected": "outside"
+    },
+    {
+      "name": "host-not-observed",
+      "description": "The scope names a host and no connection was observed.",
+      "trusted_approvers": [
+        "approval-server"
+      ],
+      "scope": {
+        "ref": {
+          "source": "pasu-proxy",
+          "id": "scope-1"
+        },
+        "issuer": "pasu-proxy",
+        "decision": {
+          "source": "pasu-proxy",
+          "id": "1-0"
+        },
+        "asked": false,
+        "request_key": null,
+        "run": {
+          "host": "host-1",
+          "boot": "boot-1",
+          "cgroup": 4101,
+          "generation": 1000
+        },
+        "policy": {
+          "digest": "policy-a",
+          "semantics_version": 1,
+          "rule": {
+            "file": 0,
+            "index": 0,
+            "name": "allow-read"
+          }
+        },
+        "valid": null,
+        "conditions": {
+          "tool": {
+            "state": "exact",
+            "value": "read_file"
+          },
+          "host": {
+            "state": "exact",
+            "value": "api.example.test"
+          },
+          "path": {
+            "state": "not_specified"
+          },
+          "period": {
+            "state": "not_specified"
+          },
+          "program": {
+            "state": "not_specified"
+          }
+        }
+      },
+      "approval": null,
+      "withdrawals": [],
+      "policy_at_execution": {
+        "state": "verified",
+        "digest": "policy-a"
+      },
+      "execution": {
+        "run": {
+          "host": "host-1",
+          "boot": "boot-1",
+          "cgroup": 4101,
+          "generation": 1000
+        },
+        "occurred": {
+          "clock": "unix",
+          "ns": 16,
+          "precision_ns": 1
+        },
+        "tool": "read_file",
+        "path": null,
+        "host": null,
+        "program": null
+      },
+      "expected": "not_comparable"
+    },
+    {
+      "name": "host-name-not-recorded-by-the-guard",
+      "description": "An address was observed, and the name is an application's word for it.",
+      "trusted_approvers": [
+        "approval-server"
+      ],
+      "scope": {
+        "ref": {
+          "source": "pasu-proxy",
+          "id": "scope-1"
+        },
+        "issuer": "pasu-proxy",
+        "decision": {
+          "source": "pasu-proxy",
+          "id": "1-0"
+        },
+        "asked": false,
+        "request_key": null,
+        "run": {
+          "host": "host-1",
+          "boot": "boot-1",
+          "cgroup": 4101,
+          "generation": 1000
+        },
+        "policy": {
+          "digest": "policy-a",
+          "semantics_version": 1,
+          "rule": {
+            "file": 0,
+            "index": 0,
+            "name": "allow-read"
+          }
+        },
+        "valid": null,
+        "conditions": {
+          "tool": {
+            "state": "exact",
+            "value": "read_file"
+          },
+          "host": {
+            "state": "exact",
+            "value": "api.example.test"
+          },
+          "path": {
+            "state": "not_specified"
+          },
+          "period": {
+            "state": "not_specified"
+          },
+          "program": {
+            "state": "not_specified"
+          }
+        }
+      },
+      "approval": null,
+      "withdrawals": [],
+      "policy_at_execution": {
+        "state": "verified",
+        "digest": "policy-a"
+      },
+      "execution": {
+        "run": {
+          "host": "host-1",
+          "boot": "boot-1",
+          "cgroup": 4101,
+          "generation": 1000
+        },
+        "occurred": {
+          "clock": "unix",
+          "ns": 16,
+          "precision_ns": 1
+        },
+        "tool": "read_file",
+        "path": null,
+        "host": {
+          "value": "api.example.test",
+          "named_by_guard": false
+        },
+        "program": null
+      },
+      "expected": "not_comparable"
+    },
+    {
+      "name": "forbidden-host-and-none-observed",
+      "description": "Every host is forbidden and no connection was observed. That none was made is not shown.",
+      "trusted_approvers": [
+        "approval-server"
+      ],
+      "scope": {
+        "ref": {
+          "source": "pasu-proxy",
+          "id": "scope-1"
+        },
+        "issuer": "pasu-proxy",
+        "decision": {
+          "source": "pasu-proxy",
+          "id": "1-0"
+        },
+        "asked": false,
+        "request_key": null,
+        "run": {
+          "host": "host-1",
+          "boot": "boot-1",
+          "cgroup": 4101,
+          "generation": 1000
+        },
+        "policy": {
+          "digest": "policy-a",
+          "semantics_version": 1,
+          "rule": {
+            "file": 0,
+            "index": 0,
+            "name": "allow-read"
+          }
+        },
+        "valid": null,
+        "conditions": {
+          "tool": {
+            "state": "exact",
+            "value": "read_file"
+          },
+          "host": {
+            "state": "forbidden"
+          },
+          "path": {
+            "state": "not_specified"
+          },
+          "period": {
+            "state": "not_specified"
+          },
+          "program": {
+            "state": "not_specified"
+          }
+        }
+      },
+      "approval": null,
+      "withdrawals": [],
+      "policy_at_execution": {
+        "state": "verified",
+        "digest": "policy-a"
+      },
+      "execution": {
+        "run": {
+          "host": "host-1",
+          "boot": "boot-1",
+          "cgroup": 4101,
+          "generation": 1000
+        },
+        "occurred": {
+          "clock": "unix",
+          "ns": 16,
+          "precision_ns": 1
+        },
+        "tool": "read_file",
+        "path": null,
+        "host": null,
+        "program": null
+      },
+      "expected": "not_comparable"
+    },
+    {
+      "name": "program-is-the-one-named",
+      "description": "The scope names a program and a process start with that resolved path was observed.",
+      "trusted_approvers": [
+        "approval-server"
+      ],
+      "scope": {
+        "ref": {
+          "source": "pasu-proxy",
+          "id": "scope-1"
+        },
+        "issuer": "pasu-proxy",
+        "decision": {
+          "source": "pasu-proxy",
+          "id": "1-0"
+        },
+        "asked": false,
+        "request_key": null,
+        "run": {
+          "host": "host-1",
+          "boot": "boot-1",
+          "cgroup": 4101,
+          "generation": 1000
+        },
+        "policy": {
+          "digest": "policy-a",
+          "semantics_version": 1,
+          "rule": {
+            "file": 0,
+            "index": 0,
+            "name": "allow-read"
+          }
+        },
+        "valid": null,
+        "conditions": {
+          "tool": {
+            "state": "exact",
+            "value": "read_file"
+          },
+          "host": {
+            "state": "not_specified"
+          },
+          "path": {
+            "state": "not_specified"
+          },
+          "period": {
+            "state": "not_specified"
+          },
+          "program": {
+            "state": "exact",
+            "value": "/usr/bin/git",
+            "view": {
+              "host": "host-1",
+              "boot": "boot-1",
+              "mount_namespace": {
+                "id": 4026531841,
+                "start_ns": 900
+              },
+              "root": "/"
+            }
+          }
+        }
+      },
+      "approval": null,
+      "withdrawals": [],
+      "policy_at_execution": {
+        "state": "verified",
+        "digest": "policy-a"
+      },
+      "execution": {
+        "run": {
+          "host": "host-1",
+          "boot": "boot-1",
+          "cgroup": 4101,
+          "generation": 1000
+        },
+        "occurred": {
+          "clock": "unix",
+          "ns": 16,
+          "precision_ns": 1
+        },
+        "tool": "read_file",
+        "path": null,
+        "host": null,
+        "program": {
+          "value": "/usr/bin/git",
+          "resolved": true,
+          "view": {
+            "host": "host-1",
+            "boot": "boot-1",
+            "mount_namespace": {
+              "id": 4026531841,
+              "start_ns": 900
+            },
+            "root": "/"
+          }
         }
       },
       "expected": "inside"
+    },
+    {
+      "name": "program-is-another",
+      "description": "Another program was started.",
+      "trusted_approvers": [
+        "approval-server"
+      ],
+      "scope": {
+        "ref": {
+          "source": "pasu-proxy",
+          "id": "scope-1"
+        },
+        "issuer": "pasu-proxy",
+        "decision": {
+          "source": "pasu-proxy",
+          "id": "1-0"
+        },
+        "asked": false,
+        "request_key": null,
+        "run": {
+          "host": "host-1",
+          "boot": "boot-1",
+          "cgroup": 4101,
+          "generation": 1000
+        },
+        "policy": {
+          "digest": "policy-a",
+          "semantics_version": 1,
+          "rule": {
+            "file": 0,
+            "index": 0,
+            "name": "allow-read"
+          }
+        },
+        "valid": null,
+        "conditions": {
+          "tool": {
+            "state": "exact",
+            "value": "read_file"
+          },
+          "host": {
+            "state": "not_specified"
+          },
+          "path": {
+            "state": "not_specified"
+          },
+          "period": {
+            "state": "not_specified"
+          },
+          "program": {
+            "state": "exact",
+            "value": "/usr/bin/git",
+            "view": {
+              "host": "host-1",
+              "boot": "boot-1",
+              "mount_namespace": {
+                "id": 4026531841,
+                "start_ns": 900
+              },
+              "root": "/"
+            }
+          }
+        }
+      },
+      "approval": null,
+      "withdrawals": [],
+      "policy_at_execution": {
+        "state": "verified",
+        "digest": "policy-a"
+      },
+      "execution": {
+        "run": {
+          "host": "host-1",
+          "boot": "boot-1",
+          "cgroup": 4101,
+          "generation": 1000
+        },
+        "occurred": {
+          "clock": "unix",
+          "ns": 16,
+          "precision_ns": 1
+        },
+        "tool": "read_file",
+        "path": null,
+        "host": null,
+        "program": {
+          "value": "/usr/bin/curl",
+          "resolved": true,
+          "view": {
+            "host": "host-1",
+            "boot": "boot-1",
+            "mount_namespace": {
+              "id": 4026531841,
+              "start_ns": 900
+            },
+            "root": "/"
+          }
+        }
+      },
+      "expected": "outside"
+    },
+    {
+      "name": "program-not-observed",
+      "description": "The scope names a program and no process start was observed.",
+      "trusted_approvers": [
+        "approval-server"
+      ],
+      "scope": {
+        "ref": {
+          "source": "pasu-proxy",
+          "id": "scope-1"
+        },
+        "issuer": "pasu-proxy",
+        "decision": {
+          "source": "pasu-proxy",
+          "id": "1-0"
+        },
+        "asked": false,
+        "request_key": null,
+        "run": {
+          "host": "host-1",
+          "boot": "boot-1",
+          "cgroup": 4101,
+          "generation": 1000
+        },
+        "policy": {
+          "digest": "policy-a",
+          "semantics_version": 1,
+          "rule": {
+            "file": 0,
+            "index": 0,
+            "name": "allow-read"
+          }
+        },
+        "valid": null,
+        "conditions": {
+          "tool": {
+            "state": "exact",
+            "value": "read_file"
+          },
+          "host": {
+            "state": "not_specified"
+          },
+          "path": {
+            "state": "not_specified"
+          },
+          "period": {
+            "state": "not_specified"
+          },
+          "program": {
+            "state": "exact",
+            "value": "/usr/bin/git",
+            "view": {
+              "host": "host-1",
+              "boot": "boot-1",
+              "mount_namespace": {
+                "id": 4026531841,
+                "start_ns": 900
+              },
+              "root": "/"
+            }
+          }
+        }
+      },
+      "approval": null,
+      "withdrawals": [],
+      "policy_at_execution": {
+        "state": "verified",
+        "digest": "policy-a"
+      },
+      "execution": {
+        "run": {
+          "host": "host-1",
+          "boot": "boot-1",
+          "cgroup": 4101,
+          "generation": 1000
+        },
+        "occurred": {
+          "clock": "unix",
+          "ns": 16,
+          "precision_ns": 1
+        },
+        "tool": "read_file",
+        "path": null,
+        "host": null,
+        "program": null
+      },
+      "expected": "not_comparable"
+    },
+    {
+      "name": "program-of-another-view",
+      "description": "The same path in another filesystem root.",
+      "trusted_approvers": [
+        "approval-server"
+      ],
+      "scope": {
+        "ref": {
+          "source": "pasu-proxy",
+          "id": "scope-1"
+        },
+        "issuer": "pasu-proxy",
+        "decision": {
+          "source": "pasu-proxy",
+          "id": "1-0"
+        },
+        "asked": false,
+        "request_key": null,
+        "run": {
+          "host": "host-1",
+          "boot": "boot-1",
+          "cgroup": 4101,
+          "generation": 1000
+        },
+        "policy": {
+          "digest": "policy-a",
+          "semantics_version": 1,
+          "rule": {
+            "file": 0,
+            "index": 0,
+            "name": "allow-read"
+          }
+        },
+        "valid": null,
+        "conditions": {
+          "tool": {
+            "state": "exact",
+            "value": "read_file"
+          },
+          "host": {
+            "state": "not_specified"
+          },
+          "path": {
+            "state": "not_specified"
+          },
+          "period": {
+            "state": "not_specified"
+          },
+          "program": {
+            "state": "exact",
+            "value": "/usr/bin/git",
+            "view": {
+              "host": "host-1",
+              "boot": "boot-1",
+              "mount_namespace": {
+                "id": 4026531841,
+                "start_ns": 900
+              },
+              "root": "/"
+            }
+          }
+        }
+      },
+      "approval": null,
+      "withdrawals": [],
+      "policy_at_execution": {
+        "state": "verified",
+        "digest": "policy-a"
+      },
+      "execution": {
+        "run": {
+          "host": "host-1",
+          "boot": "boot-1",
+          "cgroup": 4101,
+          "generation": 1000
+        },
+        "occurred": {
+          "clock": "unix",
+          "ns": 16,
+          "precision_ns": 1
+        },
+        "tool": "read_file",
+        "path": null,
+        "host": null,
+        "program": {
+          "value": "/usr/bin/git",
+          "resolved": true,
+          "view": {
+            "host": "host-1",
+            "boot": "boot-1",
+            "mount_namespace": {
+              "id": 4026531841,
+              "start_ns": 900
+            },
+            "root": "/var/lib/container/rootfs"
+          }
+        }
+      },
+      "expected": "not_comparable"
     }
   ]
 }

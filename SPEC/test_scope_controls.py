@@ -32,10 +32,78 @@ def interval(time):
     return time["ns"], time["ns"] + time["precision_ns"]
 
 
-def under(prefix, path):
-    """A path is under a prefix by whole components, and never by letters."""
-    want, have = prefix.strip("/").split("/"), path.strip("/").split("/")
-    return have[: len(want)] == want
+def order(first, then):
+    """Whether `first` ended before `then` began, by their whole intervals."""
+    if first["clock"] != then["clock"]:
+        return "unknown"
+    (began, ended), (next_began, next_ended) = interval(first), interval(then)
+    if ended <= next_began:
+        return "before"
+    if next_ended <= began:
+        return "after"
+    return "overlap"
+
+
+def within(time, valid):
+    """Where an interval lies against the period `[from, until)`."""
+    if time["clock"] != valid["clock"]:
+        return "unknown"
+    began, ended = interval(time)
+    if ended <= valid["from"]:
+        return "early"
+    if began >= valid["until"]:
+        return "late"
+    if began < valid["from"] or ended > valid["until"]:
+        return "across"
+    return "inside"
+
+
+def components(path):
+    """The components of an absolute, resolved path, or nothing."""
+    if not path.startswith("/"):
+        return None
+    parts = [part for part in path.split("/") if part]
+    return None if {".", ".."} & set(parts) else parts
+
+
+def same_view(stated, seen):
+    """One host, boot, mount namespace lifetime and filesystem root, all
+    recorded on both sides."""
+    keys = ("host", "boot", "mount_namespace", "root")
+    whole = lambda view: isinstance(view, dict) and all(view.get(key) is not None for key in keys)
+    return whole(stated) and whole(seen) and all(stated[key] == seen[key] for key in keys)
+
+
+def located(stated, seen):
+    """A stated path against an observed one: both resolved, in one view."""
+    if seen is None or not seen["resolved"] or not same_view(stated["view"], seen["view"]):
+        return None, None
+    want, have = components(stated["value"]), components(seen["value"])
+    return (None, None) if want is None or have is None else (want, have)
+
+
+def holds(dimension, stated, run):
+    """One stated condition against what was observed: True, False, or None
+    when the two cannot be compared."""
+    state, seen = stated["state"], run[dimension]
+    if state == "not_supported":
+        return None
+    if state in ("unrestricted", "forbidden"):
+        # Nothing observed shows neither that it was done nor that it was not.
+        return None if seen is None else state == "unrestricted"
+    if dimension == "tool":
+        return seen == stated["value"]
+    if dimension == "host":
+        if seen is None or not seen["named_by_guard"]:
+            return None
+        name, value = seen["value"], stated["value"]
+        if state == "suffix":
+            return name == value[1:] or name.endswith(value)
+        return name == value
+    want, have = located(stated, seen)
+    if want is None:
+        return None
+    return have[: len(want)] == want if state == "prefix" else have == want
 
 
 def compare(case):
@@ -45,45 +113,59 @@ def compare(case):
     # Which scope it is, and whose: no trusted tie, no comparison.
     if scope["run"] is None or scope["run"] != run["run"]:
         return "not_comparable"
-    approval = case["approval"]
-    if scope["asked"] and (scope["request_key"] is None or approval is None):
-        return "not_comparable"
-    if case["policy_in_force_at_execution"] != scope["policy"]["digest"]:
-        return "policy_changed"
-    valid = scope["valid"]
-    began, ended = interval(run["occurred"])
-    if valid is not None:
-        if run["occurred"]["clock"] != valid["clock"]:
-            return "unknown"
-        if approval is not None:
-            if approval["at"]["clock"] != valid["clock"]:
-                return "unknown"
-            asked, answered = interval(approval["at"])
-            if asked < valid["from"] or answered > valid["until"]:
-                return "not_in_force"
-    for withdrawal in case["withdrawals"]:
-        # Only the one who answered withdraws, in a record of its own.
-        if approval is None or withdrawal["issuer"] != approval["issuer"]:
-            continue
-        if withdrawal["at"]["clock"] != run["occurred"]["clock"]:
-            return "unknown"
-        if interval(withdrawal["at"])[1] <= began:
-            return "withdrawn"
-    if valid is not None:
-        if began >= valid["until"]:
-            return "expired"
-        if began < valid["from"] or ended > valid["until"]:
-            return "on_boundary"
-    conditions = scope["conditions"]
-    if conditions["tool"]["state"] == "exact" and conditions["tool"]["value"] != run["tool"]:
-        return "outside"
-    stated = conditions["path"]
-    if stated["state"] == "prefix":
-        seen = run["path"]
-        if seen is None or not seen["resolved"] or seen["view"] != stated["view"]:
+    approval = case["approval"] if scope["asked"] else None
+    if scope["asked"]:
+        if scope["request_key"] is None or approval is None:
             return "not_comparable"
-        if not under(stated["value"], seen["value"]):
+        if approval["issuer"] not in case["trusted_approvers"]:
+            return "not_comparable"
+        # The answer is a record of its own and says what it answers.
+        if (approval["request_key"], approval["decision"]) != (scope["request_key"], scope["decision"]):
+            return "not_comparable"
+        tool = scope["conditions"]["tool"]
+        if tool["state"] == "exact" and approval["target"]["tool"] != tool["value"]:
+            return "not_comparable"
+        if approval["answer"] != "approved":
             return "outside"
+    policy = case["policy_at_execution"]
+    if policy is None or policy["state"] != "verified":
+        return "not_comparable"
+    if policy["digest"] != scope["policy"]["digest"]:
+        return "policy_changed"
+
+    found = set()
+    when, valid = run["occurred"], scope["valid"]
+    if approval is not None:
+        found.add({"before": "ok", "after": "not_in_force", "overlap": "on_boundary"}.get(order(approval["at"], when), "unknown"))
+        if valid is not None:
+            found.add({"inside": "ok", "across": "on_boundary", "unknown": "unknown"}.get(within(approval["at"], valid), "not_in_force"))
+    if valid is not None:
+        found.add({"inside": "ok", "early": "not_in_force", "late": "expired", "across": "on_boundary", "unknown": "unknown"}[within(when, valid)])
+    # Only the one who gave the scope withdraws it, and by naming it.
+    issuer = approval["issuer"] if approval is not None else scope["issuer"]
+    for withdrawal in case["withdrawals"]:
+        if withdrawal["issuer"] != issuer:
+            continue
+        if "scope" not in withdrawal:
+            return "not_comparable"
+        if withdrawal["scope"] != scope["ref"]:
+            continue
+        found.add({"before": "withdrawn", "after": "ok", "overlap": "on_boundary"}.get(order(withdrawal["at"], when), "unknown"))
+    # What is known to end the scope comes before what is not known.
+    for result in ("not_in_force", "expired", "withdrawn", "unknown", "on_boundary"):
+        if result in found:
+            return result
+
+    # Inside only when every stated condition was compared and held.
+    answers = [
+        holds(dimension, stated, run)
+        for dimension, stated in scope["conditions"].items()
+        if dimension != "period" and stated["state"] != "not_specified"
+    ]
+    if False in answers:
+        return "outside"
+    if None in answers or scope["conditions"]["period"]["state"] != "not_specified":
+        return "not_comparable"
     return "inside"
 
 
@@ -119,7 +201,8 @@ class PoliciesTest(unittest.TestCase):
             self.assertEqual(len(stated), len(listed), name)
             for (index, rule, key, value, action), want in zip(stated, listed):
                 self.assertEqual((want["index"], want["name"], want["action"]), (index, rule, action), name)
-                self.assertEqual(want["conditions"][key]["value"], value, name)
+                state = "suffix" if key == "host" and value.startswith(".") else "exact"
+                self.assertEqual(want["conditions"][key], {"state": state, "value": value}, name)
             (fallback,) = [r for r in policy["rules"] if r["index"] is None]
             self.assertEqual(fallback["action"], re.search(r"^default: (\w+)$", text, re.M).group(1), name)
 
@@ -186,6 +269,84 @@ class CasesTest(unittest.TestCase):
                 self.assertNotIn(f'"{word}', text, case["name"])
             if case["execution"] and case["execution"]["path"]:
                 self.assertEqual(set(case["execution"]["path"]), allowed, case["name"])
+
+    def named(self, name):
+        (case,) = [c for c in self.cases if c["name"] == name]
+        return case
+
+    def changed(self, name, change):
+        case = json.loads(json.dumps(self.named(name)))
+        change(case)
+        return compare(case)
+
+    def test_inside_is_lost_when_one_thing_it_rests_on_is_taken_away(self):
+        # Each change alone takes away one thing an approved and timely run
+        # rests on. None of them leaves it inside.
+        base = "approved-and-run-inside-the-period"
+        self.assertEqual(compare(self.named(base)), "inside")
+
+        def put(path, value):
+            def change(case):
+                *keys, last = path.split(".")
+                for key in keys:
+                    case = case[key]
+                case[last] = value
+
+            return change
+
+        occurred = self.named(base)["execution"]["occurred"]
+        issuer = self.named(base)["approval"]["issuer"]
+        changes = {
+            "run before the approval": (put("execution.occurred.ns", 12), "not_in_force"),
+            "another request key in the scope": (put("scope.request_key", "k2"), "not_comparable"),
+            "another request key in the answer": (put("approval.request_key", "k2"), "not_comparable"),
+            "an issuer not trusted": (put("approval.issuer", "not-trusted"), "not_comparable"),
+            "no approver trusted": (put("trusted_approvers", []), "not_comparable"),
+            "a withdrawal over the run that names no scope": (
+                put("withdrawals", [{"issuer": issuer, "at": dict(occurred)}]),
+                "not_comparable",
+            ),
+            "a withdrawal over the run": (
+                put("withdrawals", [{"issuer": issuer, "scope": self.named(base)["scope"]["ref"], "at": dict(occurred)}]),
+                "on_boundary",
+            ),
+            "a forbidden tool": (put("scope.conditions.tool", {"state": "forbidden"}), "outside"),
+            "a path condition not supported": (put("scope.conditions.path", {"state": "not_supported"}), "not_comparable"),
+            "a host stated and none observed": (
+                put("scope.conditions.host", {"state": "exact", "value": "api.example.test"}),
+                "not_comparable",
+            ),
+            "a period condition with no period": (put("scope.conditions.period", {"state": "not_supported"}), "not_comparable"),
+            "the end of the period": (put("execution.occurred.ns", 20), "expired"),
+            "another generation": (put("execution.run", {"host": "host-1", "boot": "boot-1", "cgroup": 4101, "generation": 1001}), "not_comparable"),
+            "no policy recorded at the run": (put("policy_at_execution", None), "not_comparable"),
+        }
+        for title, (change, want) in changes.items():
+            self.assertEqual(self.changed(base, change), want, title)
+
+    def test_a_scope_a_rule_gave_alone_is_not_tied_to_an_answer(self):
+        # An answer beside a decision that asked no one is not read at all.
+        name = "rule-allows-with-no-approval"
+
+        def answered(case):
+            case["approval"] = {"issuer": "nobody", "decision": {}, "request_key": "x", "target": {"tool": "x"}, "answer": "denied", "at": {"clock": "boot", "ns": 99, "precision_ns": 1}}
+
+        self.assertEqual(self.changed(name, answered), "inside")
+
+    def test_the_root_holds_every_resolved_path_of_its_view(self):
+        self.assertEqual(components("/"), [])
+        self.assertEqual(components("//srv//data/"), ["srv", "data"])
+        self.assertIsNone(components("srv/data"))
+        self.assertIsNone(components("/srv/../etc"))
+
+    def test_every_case_states_who_is_trusted_and_what_the_policy_was(self):
+        for case in self.cases:
+            self.assertIn("trusted_approvers", case, case["name"])
+            self.assertIn("policy_at_execution", case, case["name"])
+            self.assertEqual(set(case["scope"]["ref"]), {"source", "id"}, case["name"])
+            self.assertEqual(case["scope"]["policy"]["semantics_version"], 1, case["name"])
+            for withdrawal in case["withdrawals"]:
+                self.assertLessEqual(set(withdrawal), {"issuer", "scope", "at"}, case["name"])
 
 
 if __name__ == "__main__":
