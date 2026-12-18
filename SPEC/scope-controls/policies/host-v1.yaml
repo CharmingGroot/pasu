@@ -1,0 +1,5 @@
+rules:
+  - name: allow-llm
+    match: { host: "api.example.test" }
+    action: allow
+default: deny
