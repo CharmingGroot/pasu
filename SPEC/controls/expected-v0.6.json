@@ -73,6 +73,22 @@
         "calls": 1,
         "reading": "axes"
       }
+    },
+    "observed-record-from-a-source-not-named": {
+      "other.collector/boot-1:open:3500:700": {
+        "run": "candidate",
+        "cause": "candidate",
+        "calls": 2,
+        "reading": "quality"
+      }
+    },
+    "application-record-with-host-fields": {
+      "app.net/boot-1:open:3500:700": {
+        "run": "candidate",
+        "cause": "candidate",
+        "calls": 2,
+        "reading": "quality"
+      }
     }
   }
 }

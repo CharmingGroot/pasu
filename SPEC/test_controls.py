@@ -150,7 +150,7 @@ class VersionFourControlsTest(unittest.TestCase):
     def test_every_control_has_an_input_an_answer_and_its_levels(self):
         self.assertEqual(set(self.inputs), set(self.answers))
         self.assertEqual(set(self.inputs), set(self.fixed["controls"]))
-        self.assertGreaterEqual(len(self.inputs), 6)
+        self.assertGreaterEqual(len(self.inputs), 8)
 
     def test_the_levels_are_those_of_the_answers(self):
         for name, answer in self.answers.items():
@@ -193,6 +193,10 @@ class VersionFourControlsTest(unittest.TestCase):
                 )
                 reading = self.fixed["controls"][name][key]["reading"]
                 self.assertEqual(reading, "axes" if apart else "quality", f"{name} {key}")
+                # A record of version 4 from a source that was not named
+                # confirms no membership, whatever it states.
+                if r["version"] == 4 and r["source"] not in hosts:
+                    self.assertNotEqual(self.fixed["controls"][name][key]["run"], "confirmed", f"{name} {key}")
                 if axes is not None:
                     # No record claims more as a whole than its parts.
                     self.assertLessEqual(rank[r["quality"]], min(rank[axes["run"]], rank[axes["target"]]), name)

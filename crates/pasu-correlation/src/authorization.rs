@@ -15,9 +15,13 @@
 use std::collections::BTreeSet;
 use std::net::IpAddr;
 
+/// The reason of a result that is not reported because some input was not
+/// read, or was left out at a limit.
+pub const INPUT_INCOMPLETE: &str = "input_incomplete";
+
 use pasu_events::{
-    components, Authorization, Condition, Event, EvidenceQuality, Kind, Period, Quality,
-    ResponseKind, ScopeLevel, StatedView, Target, Time, TOOL_CALL,
+    components, Authorization, Condition, Conditions, Event, EvidenceQuality, Kind, Period,
+    Quality, ResponseKind, ScopeLevel, StatedView, Target, Time, Verdict, TOOL_CALL,
 };
 
 use crate::approval::{Approval, Outcome};
@@ -241,15 +245,52 @@ fn not_comparable(reason: &'static str) -> Found {
     }
 }
 
-fn compare(
-    record: &Event,
-    scope: &Authorization,
-    records: &[&Event],
-    trust: Trust<'_>,
-    seen: &Seen<'_>,
-    approvals: &[Approval],
-) -> Found {
+fn call_of(event: &Event) -> Option<&str> {
+    event
+        .cause
+        .as_ref()
+        .filter(|cause| cause.source == TOOL_CALL)
+        .map(|cause| cause.id.as_str())
+}
+
+/// The conditions of one scope against what ran: every stated one, each
+/// held, did not hold, or could not be compared.
+fn conditions(stated: &Conditions, ran: Option<&str>, worker: &Tied<'_>) -> Vec<Option<bool>> {
+    let is_stated = |condition: &Condition| *condition != Condition::NotSpecified;
+    [
+        is_stated(&stated.tool).then(|| tool_holds(&stated.tool, ran)),
+        is_stated(&stated.host).then(|| holds(&stated.host, Kind::ConnectAttempt, worker)),
+        is_stated(&stated.path).then(|| holds(&stated.path, Kind::FileAccess, worker)),
+        is_stated(&stated.program).then(|| holds(&stated.program, Kind::ProcessStart, worker)),
+        // A period is compared as `valid`. One stated here as a condition
+        // is one this version cannot compare.
+        is_stated(&stated.period).then_some(None),
+    ]
+    .into_iter()
+    .flatten()
+    .collect()
+}
+
+/// Everything one comparison reads.
+struct Input<'a, 'e> {
+    records: &'a [&'e Event],
+    /// Every reading of an identity that two different records share.
+    conflicted: &'a [&'e Event],
+    trust: Trust<'a>,
+    seen: &'a Seen<'e>,
+    approvals: &'a [Approval],
+    truncated: bool,
+}
+
+fn compare(record: &Event, scope: &Authorization, input: &Input<'_, '_>) -> Found {
     use ScopeResult::*;
+    let Input {
+        records,
+        trust,
+        seen,
+        approvals,
+        ..
+    } = *input;
     if !trust.authorizers.contains(&record.source.as_str()) {
         return not_comparable("issuer_not_named");
     }
@@ -261,18 +302,55 @@ fn compare(
         return not_comparable("run_not_recorded");
     };
     let run_id = run_id.0.as_str();
-    let judged = records.iter().find(|event| {
-        event.kind == Kind::Decision
-            && event.source == record.source
-            && event.source == decision.source
-            && event.id == decision.id
-    });
-    let Some(call) = judged
-        .and_then(|event| event.cause.as_ref())
-        .filter(|cause| cause.source == TOOL_CALL)
-        .map(|cause| cause.id.as_str())
-    else {
+    let is_decision = |event: &Event, id: &str| {
+        event.kind == Kind::Decision && event.source == record.source && event.id == id
+    };
+    let judged = records
+        .iter()
+        .copied()
+        .find(|event| event.source == decision.source && is_decision(event, &decision.id));
+    let Some((judged, call)) = judged.and_then(|event| Some((event, call_of(event)?))) else {
         return not_comparable("decision_names_no_call");
+    };
+    // The decision and the scope say the same of whether anyone was asked.
+    let asks = judged.verdict == Some(Verdict::Ask) && judged.approval.is_some();
+    let alone = judged.approval.is_none() && judged.verdict != Some(Verdict::Ask);
+    if scope.asked != asks || (!scope.asked && !alone) {
+        return not_comparable("decision_and_scope_disagree");
+    }
+
+    // What casts doubt on a result that rests on nothing having been
+    // recorded: that the scope was kept, or that the request never ran.
+    let touches = |event: &Event| {
+        let lifetime = matches!(event.kind, Kind::RunStart | Kind::RunEnd)
+            && (trust.launchers.contains(&event.source.as_str())
+                || trust.brokers.contains(&event.source.as_str()));
+        let issuers = event.source == record.source
+            && (event.kind == Kind::AuthorizationRevoked
+                || event.authorization.is_some()
+                || (event.kind == Kind::Decision && call_of(event).is_none_or(|id| id == call)));
+        lifetime || issuers
+    };
+    let doubt = |worker: Option<&Tied<'_>>| -> Option<&'static str> {
+        let lost = |worker: &Tied<'_>| {
+            seen.gaps.iter().any(|gap| {
+                let (began, ended) = interval(&gap.occurred);
+                gap.occurred.clock == pasu_events::Clock::Boot
+                    && began < worker.ended.unwrap_or(u64::MAX)
+                    && worker.began < ended
+            })
+        };
+        if input.truncated {
+            Some(INPUT_INCOMPLETE)
+        } else if input.conflicted.iter().any(|event| touches(event)) {
+            Some("record_in_conflict")
+        } else if seen.incomplete.contains(run_id) {
+            Some("run_incomplete")
+        } else if worker.is_some_and(lost) {
+            Some("records_lost")
+        } else {
+            None
+        }
     };
 
     // The request that ran is the one that was judged: a broker's worker
@@ -286,19 +364,29 @@ fn compare(
         return not_comparable("more_than_one_execution");
     }
     let Some(worker) = worker else {
-        // Something ran that is tied to nothing, or the call ran in another
-        // run: that the request did not run is then not shown.
+        // That a request never ran is said only of a closed run that a
+        // named broker recorded whole. Something that ran and is tied to
+        // nothing, the call in another run, a broker's record with a part
+        // missing and a run with no end each leave it not shown.
+        if trust.brokers.is_empty() {
+            return not_comparable("no_broker_named");
+        }
+        if seen.broken.contains(run_id) {
+            return not_comparable("broker_record_incomplete");
+        }
         let elsewhere = seen.workers.iter().any(|worker| worker.call.id == call);
         let untied = seen.loose.contains(run_id)
             || seen.workers.iter().any(|worker| worker.call.run == run_id);
-        return if elsewhere || untied {
-            not_comparable("execution_not_tied")
-        } else {
-            Found {
+        if elsewhere || untied {
+            return not_comparable("execution_not_tied");
+        }
+        return match doubt(None) {
+            Some(reason) => not_comparable(reason),
+            None => Found {
                 result: NotExecuted,
                 reason: "no_execution",
                 ..not_comparable("")
-            }
+            },
         };
     };
     let execution = Some(Key::of(worker.start));
@@ -331,10 +419,18 @@ fn compare(
             .ask
             .as_ref()
             .is_some_and(|ask| ask.source == decision.source && ask.id == decision.id);
-        let Some(answered) = approval.answer.as_ref().filter(|_| asked_here) else {
+        let answered = approval
+            .answer
+            .as_ref()
+            .filter(|_| asked_here)
+            .and_then(|key| records.iter().copied().find(|event| Key::of(event) == *key));
+        let Some(answered) = answered else {
             return stop(NotComparable, "no_answer");
         };
-        let same_request = approval.target.as_ref() == Some(requested)
+        // Each of the three states the target itself. A target only one
+        // of the request and the answer names is not one both agreed on.
+        let same_request = judged.target.as_ref() == Some(requested)
+            && answered.target.as_ref() == Some(requested)
             && matches!(requested, Target::Tool(name) if Some(name.as_str()) == ran);
         if !same_request {
             return stop(NotComparable, "another_request");
@@ -343,51 +439,77 @@ fn compare(
         {
             return stop(Outside, "refused");
         }
-        answer = records
-            .iter()
-            .find(|event| Key::of(event) == *answered)
-            .copied();
+        answer = Some(answered);
     }
     let answered = answer.map(Key::of);
     let stop = |result, reason| Found {
         answer: answered.clone(),
         ..stop(result, reason)
     };
-
-    // The policy in force at the run, by the issuer's records of the run.
-    let when = &worker.start.occurred;
-    let mut in_force: Option<&Event> = None;
-    let mut unplaced = Vec::new();
-    for other in records.iter().filter(|event| {
-        event.source == record.source
-            && event.authorization.as_ref().is_some_and(|other| {
-                other.level == ScopeLevel::Run && other.run.as_ref() == Some(run)
-            })
+    // One worker is the run of one decision. Another decision of the
+    // issuer for the same call, or another scope for the same decision, is
+    // tied to the worker by the identifier alone, and so is this one.
+    let exchange =
+        |event: &Event| event.id == judged.id || answer.is_some_and(|answer| answer.id == event.id);
+    if records.iter().any(|event| {
+        event.kind == Kind::Decision
+            && event.source == record.source
+            && call_of(event) == Some(call)
+            && !exchange(event)
     }) {
-        match order(&other.occurred, when) {
-            Order::Before if in_force.is_none_or(|held| held.occurred.ns < other.occurred.ns) => {
-                in_force = Some(other);
-            }
-            Order::Before | Order::After => {}
-            Order::Overlap | Order::Unknown => unplaced.push(*other),
-        }
+        return stop(NotComparable, "call_judged_more_than_once");
     }
-    let policy_of = |event: &Event| event.authorization.as_ref().map(|a| a.policy.files.clone());
-    let Some(held) = in_force else {
+    if records.iter().any(|event| {
+        event.source == record.source
+            && event.id != record.id
+            && event
+                .authorization
+                .as_ref()
+                .is_some_and(|other| other.decision.as_ref() == Some(decision))
+    }) {
+        return stop(NotComparable, "decision_scoped_more_than_once");
+    }
+    // A decision that denies allows nothing, whatever the scope states.
+    if !scope.asked && judged.verdict != Some(Verdict::Allow) {
+        return stop(Outside, "decision_denied");
+    }
+
+    // The policy in force at the run, by the issuer's records of the run:
+    // the one statement known to be the latest before the request ran.
+    let when = &worker.start.occurred;
+    let stated: Vec<(&Event, &Authorization)> = records
+        .iter()
+        .filter(|event| event.source == record.source)
+        .filter_map(|event| Some((*event, event.authorization.as_ref()?)))
+        .filter(|(_, other)| other.level == ScopeLevel::Run && other.run.as_ref() == Some(run))
+        .collect();
+    let before = |event: &Event| order(&event.occurred, when) == Order::Before;
+    let held = stated
+        .iter()
+        .filter(|(event, _)| before(event))
+        .max_by_key(|(event, _)| (interval(&event.occurred).1, &event.id));
+    let Some(&(held, held_scope)) = held else {
         return stop(NotComparable, "policy_not_verified");
     };
-    if unplaced
-        .iter()
-        .any(|event| policy_of(event) != policy_of(held))
-    {
+    // Another statement that says something else, and that is not known to
+    // have come before the one taken or after the run, leaves the policy in
+    // force unknown. Which of two sorts first decides nothing.
+    let settled = |other: &Event, said: &Authorization| {
+        said == held_scope
+            || order(&other.occurred, &held.occurred) == Order::Before
+            || order(when, &other.occurred) == Order::Before
+    };
+    if !stated.iter().all(|(other, said)| settled(other, said)) {
         return stop(NotComparable, "policy_not_verified");
     }
-    if policy_of(held) != Some(scope.policy.files.clone()) {
+    let same_policy = held_scope.policy.files == scope.policy.files
+        && held_scope.policy.semantics_version == scope.policy.semantics_version;
+    if !same_policy {
         return stop(PolicyChanged, "policy_changed");
     }
 
-    // Order in time. What is known to end the scope is reported before
-    // what is not known.
+    // Order in time, for the call scope and for the scope of its run. What
+    // is known to end a scope is reported before what is not known.
     let mut found = BTreeSet::new();
     if let Some(answer) = answer {
         found.insert(match order(&answer.occurred, when) {
@@ -405,7 +527,7 @@ fn compare(
             });
         }
     }
-    if let Some(valid) = &scope.valid {
+    for valid in [&scope.valid, &held_scope.valid].into_iter().flatten() {
         found.insert(match within(when, valid) {
             Place::Inside => Inside,
             Place::Early => NotInForce,
@@ -414,15 +536,14 @@ fn compare(
             Place::Unknown => Unknown,
         });
     }
-    // Only the issuer of the scope withdraws it, and by naming it.
+    // Only the issuer of a scope withdraws it, and by naming it.
     let mut withdrawals = Vec::new();
     for withdrawal in records.iter().filter(|event| {
         event.kind == Kind::AuthorizationRevoked
             && event.source == record.source
-            && event
-                .revokes
-                .as_ref()
-                .is_some_and(|scope| scope.source == record.source && scope.id == record.id)
+            && event.revokes.as_ref().is_some_and(|named| {
+                named.source == record.source && (named.id == record.id || named.id == held.id)
+            })
     }) {
         withdrawals.push(Key::of(withdrawal));
         found.insert(match order(&withdrawal.occurred, when) {
@@ -449,32 +570,39 @@ fn compare(
         }
     }
 
-    // Inside only when every stated condition was compared and held.
-    let conditions = &scope.conditions;
-    let stated = |condition: &Condition| *condition != Condition::NotSpecified;
-    let answers = [
-        stated(&conditions.tool).then(|| tool_holds(&conditions.tool, ran)),
-        stated(&conditions.host).then(|| holds(&conditions.host, Kind::ConnectAttempt, worker)),
-        stated(&conditions.path).then(|| holds(&conditions.path, Kind::FileAccess, worker)),
-        stated(&conditions.program).then(|| holds(&conditions.program, Kind::ProcessStart, worker)),
-    ];
-    if answers.contains(&Some(Some(false))) {
+    // Inside only when every condition the call scope and the scope of its
+    // run state was compared and held. A call scope never widens its run's.
+    let mut answers = conditions(&scope.conditions, ran, worker);
+    answers.extend(conditions(&held_scope.conditions, ran, worker));
+    if answers.contains(&Some(false)) {
         return stop(Outside, "condition_not_met");
     }
-    if answers.contains(&Some(None)) || stated(&conditions.period) {
+    if answers.contains(&None) {
         return stop(NotComparable, "condition_not_compared");
     }
-    stop(Inside, "every_condition_held")
+    match doubt(Some(worker)) {
+        Some(reason) => stop(NotComparable, reason),
+        None => stop(Inside, "every_condition_held"),
+    }
 }
 
 /// Every call scope among `records`, ordered by its record.
 pub(crate) fn build(
     records: &[&Event],
+    conflicted: &[&Event],
     trust: Trust<'_>,
     seen: &Seen<'_>,
     approvals: &[Approval],
     truncated: bool,
 ) -> Vec<Authorized> {
+    let input = Input {
+        records,
+        conflicted,
+        trust,
+        seen,
+        approvals,
+        truncated,
+    };
     let mut out: Vec<Authorized> = records
         .iter()
         .filter_map(|record| {
@@ -482,13 +610,7 @@ pub(crate) fn build(
             (scope.level == ScopeLevel::Call).then_some((record, scope))
         })
         .map(|(record, scope)| {
-            let mut found = compare(record, scope, records, trust, seen, approvals);
-            // Records were left out: one of them may end the scope, or be
-            // the run that is missing.
-            if truncated && matches!(found.result, ScopeResult::Inside | ScopeResult::NotExecuted) {
-                found.result = ScopeResult::NotComparable;
-                found.reason = "input_incomplete";
-            }
+            let found = compare(record, scope, &input);
             Authorized {
                 scope: Key::of(record),
                 decision: scope.decision.as_ref().map(|decision| Key {

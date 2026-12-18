@@ -237,7 +237,7 @@ pub struct StatedView {
 /// What a scope states for one dimension. Only what the policy states:
 /// nothing is taken from a tool's name.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "state", rename_all = "snake_case", deny_unknown_fields)]
+#[serde(try_from = "StatedCondition", into = "StatedCondition")]
 pub enum Condition {
     /// The policy says nothing of this dimension.
     NotSpecified,
@@ -250,7 +250,6 @@ pub enum Condition {
     /// One value. A program path carries the view it is stated for.
     Exact {
         value: String,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
         view: Option<StatedView>,
     },
     /// A host name and every name under it, written `.example.test`.
@@ -258,9 +257,65 @@ pub enum Condition {
     /// A path and everything under it, by whole components.
     Prefix {
         value: String,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
         view: Option<StatedView>,
     },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum State {
+    NotSpecified,
+    Unrestricted,
+    Forbidden,
+    NotSupported,
+    Exact,
+    Suffix,
+    Prefix,
+}
+
+/// A condition as it is written. Every state is read through this one
+/// form, so a field a state does not have is refused for each of them: a
+/// state with no value is `{"state": ...}` and nothing more.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StatedCondition {
+    state: State,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    value: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    view: Option<StatedView>,
+}
+
+impl TryFrom<StatedCondition> for Condition {
+    type Error = &'static str;
+
+    fn try_from(stated: StatedCondition) -> Result<Self, Self::Error> {
+        Ok(match (stated.state, stated.value, stated.view) {
+            (State::NotSpecified, None, None) => Self::NotSpecified,
+            (State::Unrestricted, None, None) => Self::Unrestricted,
+            (State::Forbidden, None, None) => Self::Forbidden,
+            (State::NotSupported, None, None) => Self::NotSupported,
+            (State::Exact, Some(value), view) => Self::Exact { value, view },
+            (State::Suffix, Some(value), None) => Self::Suffix { value },
+            (State::Prefix, Some(value), view) => Self::Prefix { value, view },
+            _ => return Err("a condition with a field its state does not have"),
+        })
+    }
+}
+
+impl From<Condition> for StatedCondition {
+    fn from(condition: Condition) -> Self {
+        let (state, value, view) = match condition {
+            Condition::NotSpecified => (State::NotSpecified, None, None),
+            Condition::Unrestricted => (State::Unrestricted, None, None),
+            Condition::Forbidden => (State::Forbidden, None, None),
+            Condition::NotSupported => (State::NotSupported, None, None),
+            Condition::Exact { value, view } => (State::Exact, Some(value), view),
+            Condition::Suffix { value } => (State::Suffix, Some(value), None),
+            Condition::Prefix { value, view } => (State::Prefix, Some(value), view),
+        };
+        Self { state, value, view }
+    }
 }
 
 /// Every dimension, each with a state of its own.

@@ -283,22 +283,35 @@ it rests on these, and on nothing else:
 | Part | Record |
 | --- | --- |
 | The scope and its issuer | An `authorization_scope` of level `call`. The issuer is its source, which must be named with `--authorization-source` |
-| The decision | The `decision` record the scope names, of the same source. Its `cause` names the call |
-| The answer | The approval of [events](events.md#reading-approvals-back) for the scope's request key: one request and one answer of the issuer's source that agree. The request is the scope's decision |
+| The decision | The `decision` record the scope names, of the same source. Its `cause` names the call. A decision that asked belongs to a scope that says an approval was asked for, and one the rules made alone to a scope that says none was. A decision that denies allows nothing: when its request ran the result is outside |
+| The answer | The approval of [events](events.md#reading-approvals-back) for the scope's request key: one request and one answer of the issuer's source that agree. The request is the scope's decision. The request and the answer each state the target themselves: one that only the other names is not one both agreed on |
 | The run of the scope | A lifetime a launcher recorded for the scope's host, boot, cgroup and generation |
-| The request that ran | One worker a trusted broker recorded for the same call in that run. Its start record names the tool and gives the time |
+| The request that ran | One worker a trusted broker recorded for the same call in that run. Its start record names the tool and gives the time. The shared call identifier finds the worker and proves nothing more: when another decision of the issuer carries the same call, or another scope names the same decision, none of them is compared |
 | What it did | Host records confirmed inside that worker. A path or a program is resolved, and a host is a name, only on a record of a named host collector whose target evidence is `observed`. An address is no name |
-| The policy at the run | The latest `authorization_scope` of level `run` that the issuer recorded for that run before the request ran |
-| A withdrawal | An `authorization_revoked` of the issuer that names the scope |
+| The policy at the run | The `authorization_scope` of level `run` that the issuer recorded for that run and that is known to be the latest before the request ran. Another statement that says something else, and is not known to have come before it or after the run, leaves the policy unknown: how two record identifiers sort decides nothing |
+| The scope of the run | That same record. Its conditions, its period and its withdrawal are compared together with those of the call scope, and both must hold: a call scope never widens the scope of its run |
+| A withdrawal | An `authorization_revoked` of the issuer that names the call scope or the scope of its run |
 
-A request did not run only when the run holds no worker and no host record
-outside one, and no worker anywhere names the call. Otherwise something ran
-that is tied to nothing, and the result is not comparable.
+A request did not run only when a broker was named, the run is closed, the
+run holds no worker and no host record outside one, no broker record of the
+run has a part missing, and no worker anywhere names the call. Otherwise
+something may have run that is tied to nothing, and the result is not
+comparable. With no broker named nothing is said of what ran.
+
+A scope is inside, and a request never ran, only where nothing that was
+recorded is in doubt. Each of these leaves the result not comparable, with
+its reason: a run with no end record, records lost over the worker, two
+different records under one identity where either may be a withdrawal, a
+scope, a decision for the call or a lifetime, and input left out at a limit.
+Two records in conflict that touch none of these take nothing away. A result
+that rests on a record that was read, such as an expiry, a withdrawal or a
+refusal, stands.
 
 Where some input was not read, a scope is not reported as inside and a
 request not as one that never ran: the withdrawal, or the run, may be among
 what was refused. The result is then not comparable, with the reason
-`input_incomplete`.
+`input_incomplete`. The text, the JSON and the analysis a caller of the
+library holds say the same.
 
 A guard records the time of a decision on the unix clock and a launcher
 records a run on the boot clock. Until a trusted record relates the two, an

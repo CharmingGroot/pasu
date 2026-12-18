@@ -50,7 +50,9 @@ All notable changes to pasu are documented here. The format follows
   under `LEGACY_RULES`, `pasu-correlation/2`, as before. `Trust` gains
   `hosts` and `authorizers`, `Membership` gains `axes` and `Analysis` gains
   `authorizations`. `pasu-analyze replay` takes `--host-source` and
-  `--authorization-source`, both empty by default.
+  `--authorization-source`, both empty by default. It now refuses
+  `app.otlp` as a `--launcher` or a `--broker` for every kind of input, and
+  no longer only when an OTLP/JSON file is read.
   ([#168](https://github.com/CharmingGroot/pasu/issues/168),
   [#193](https://github.com/CharmingGroot/pasu/issues/193))
 

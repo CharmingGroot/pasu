@@ -787,3 +787,68 @@ fn earlier_versions_read_as_they_did_beside_version_four() {
         Err(Error::UnsupportedVersion(5))
     );
 }
+
+/// A state with no value is that state and nothing more. A field it does
+/// not have is refused for every state, and what is read is written back
+/// as it was.
+#[test]
+fn a_condition_holds_only_the_fields_of_its_state() {
+    let c = "authorization.conditions";
+    for state in [
+        "not_specified",
+        "not_supported",
+        "forbidden",
+        "unrestricted",
+    ] {
+        let plain = put(
+            scope_record(),
+            &format!("{c}.tool"),
+            json!({"state": state}),
+        );
+        assert_eq!(
+            serde_json::to_value(read(plain.clone())).unwrap(),
+            plain,
+            "{state}"
+        );
+        for (field, value) in [
+            ("unwanted", json!("unexpected-value")),
+            ("value", json!("read_file")),
+            ("view", view()),
+        ] {
+            let mut stated = json!({"state": state});
+            stated[field] = value;
+            let bad = put(scope_record(), &format!("{c}.tool"), stated);
+            assert_eq!(
+                Event::decode(&bad.to_string()),
+                Err(Error::Malformed),
+                "{state} {field}"
+            );
+        }
+    }
+    // A state with a value needs it, and takes no field beside its own.
+    for stated in [
+        json!({"state":"exact"}),
+        json!({"state":"exact","value":"read_file","unwanted":1}),
+        json!({"state":"exact","value":7}),
+    ] {
+        assert!(
+            refused(&put(scope_record(), &format!("{c}.tool"), stated.clone())),
+            "{stated}"
+        );
+    }
+    assert!(refused(&put(
+        scope_record(),
+        &format!("{c}.host"),
+        json!({"state":"suffix","value":".example.test","view":view()})
+    )));
+    assert!(refused(&put(
+        scope_record(),
+        &format!("{c}.path"),
+        json!({"state":"prefix"})
+    )));
+    read(put(
+        scope_record(),
+        &format!("{c}.host"),
+        json!({"state":"suffix","value":".example.test"}),
+    ));
+}

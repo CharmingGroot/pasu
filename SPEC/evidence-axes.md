@@ -70,6 +70,12 @@ An axis on a record from an application, an SDK, a gateway or a sandbox is a
 claim like its run identifier, and is not used: a missing host fact is never
 filled from what a guest says of itself.
 
+The same holds for the record as a whole. A record of version 4 from a
+source that was not named as a host collector confirms nothing, whatever
+quality and whatever axes it states: its membership is a candidate at most,
+it is the cause of nothing that is confirmed, and no scope is compared with
+it. Records of versions 1 to 3 are read as they always were.
+
 A source is a string in the record, and a record can state any string.
 Which sources are host collectors is named by the one who runs the
 analysis, as the broker and the launcher are named in v0.5. The string alone
@@ -86,7 +92,7 @@ that is the weaker of the two. In every other case the v0.5 rule holds:
 | A record of contract version 1 to 3 | The one quality, as in v0.5. Its reading does not change |
 | A new record with no `evidence_quality` | The one quality |
 | A new record with one axis missing | Refused as invalid |
-| Axes on a record of a source not named as a host collector | Ignored. The one quality |
+| Axes on a record of a source not named as a host collector | Ignored. The one quality, and never better than `partial` |
 
 The overall quality is compared with the axes before either is used. With
 `observed` above `partial` above `unknown`:
@@ -170,15 +176,16 @@ Taken from the review of this page on the issue:
   `pasu-correlation/2` keeps giving the v0.5 levels, and a stored result
   says which rules made it.
 
-No event contract and no lock file changes before the points below are
-decided.
+The reader of version 4 is that change. No package is added and no
+dependency changes.
 
 ## What is shown, and what is not
 
 Shown by this page and its data: the v0.5 levels of the eleven controls for
 records of version 2, and that they are tied to the rules identifier.
 
-Shown since the reader: the six controls of [`controls/v4`](controls/v4),
+Shown since the reader: the eight controls of [`controls/v4`](controls/v4),
+two of them a record with observed axes from a source that was not named,
 replayed by `pasu-correlation`, with an earlier record beside a record of
 version 4 in one run, and the eleven controls of v0.5 replayed under their
 own rules with a host collector named.

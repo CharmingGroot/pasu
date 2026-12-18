@@ -98,6 +98,10 @@ is an explicit workspace selection. Its wire version is independent of SemVer.
   | `suffix` | `host` | `value` that starts with a dot |
   | `prefix` | `path` | `value`, an absolute path with no `.` or `..`, and optionally `view` |
 
+  A condition holds the fields of its state and no other. A state with no
+  value is `{"state": ...}` alone: any field beside it is refused, as an
+  unknown field is anywhere else.
+
   A `view` of a condition holds `host`, `boot`, `mount_namespace` with `id`
   and `start_ns`, and `root`, all of them. The overall `quality` of a record
   with `evidence_quality` is never above either axis.

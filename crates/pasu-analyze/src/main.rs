@@ -259,16 +259,16 @@ fn main() -> anyhow::Result<()> {
         !opt.events.is_empty() || !opt.journal.is_empty() || !opt.otlp_json.is_empty(),
         "nothing to read: pass --events, --journal or --otlp-json"
     );
-    // What an application exported is never a launcher's or a broker's word.
+    // What an application exported is never a launcher's, a broker's, a
+    // host collector's or a guard's word, whatever kind of input is read: a
+    // line of a record file can state that source as easily as an export.
     anyhow::ensure!(
-        opt.otlp_json.is_empty()
-            || !opt
-                .launcher
-                .iter()
-                .chain(&opt.broker)
-                .chain(&opt.host_source)
-                .chain(&opt.authorization_source)
-                .any(|source| source == OTLP_SOURCE),
+        !opt.launcher
+            .iter()
+            .chain(&opt.broker)
+            .chain(&opt.host_source)
+            .chain(&opt.authorization_source)
+            .any(|source| source == OTLP_SOURCE),
         "{OTLP_SOURCE} is the source of OTLP/JSON input and cannot be a --launcher, a --broker, \
          a --host-source or an --authorization-source"
     );
@@ -306,6 +306,13 @@ fn main() -> anyhow::Result<()> {
         },
         Limits { records: opt.limit },
     );
+    // Said once, in the analysis itself, so the text, the JSON and a caller
+    // of the library read the same result.
+    let analysis = if input.whole() {
+        analysis
+    } else {
+        analysis.with_unread_input()
+    };
     match opt.format {
         Format::Json => println!(
             "{}",

@@ -199,6 +199,22 @@ pub struct Gap {
 }
 
 impl Analysis {
+    /// The same analysis for input that was not read whole: a line was
+    /// refused or a row was evicted before it was read. What was not read
+    /// may be a withdrawal, a change of policy or the run itself, so no
+    /// scope is then reported as kept and no request as one that never ran.
+    /// Every other result stands: it rests on records that were read.
+    #[must_use]
+    pub fn with_unread_input(mut self) -> Self {
+        for found in &mut self.authorizations {
+            if matches!(found.result, ScopeResult::Inside | ScopeResult::NotExecuted) {
+                found.result = ScopeResult::NotComparable;
+                found.reason = authorization::INPUT_INCOMPLETE;
+            }
+        }
+        self
+    }
+
     /// Whether nothing was left out, lost or refused.
     #[must_use]
     pub fn complete(&self) -> bool {
@@ -227,6 +243,12 @@ pub fn analyze(records: &[Event], trust: Trust<'_>, limits: Limits) -> Analysis 
             }
         }
     }
+    // Every reading of an identity that two different records share. None
+    // of them is used, and what any of them says may still matter.
+    let conflicted: Vec<&Event> = records
+        .iter()
+        .filter(|event| unique.get(&Key::of(event)) == Some(&None))
+        .collect();
     let mut usable = Vec::new();
     for (key, event) in unique {
         match event {
@@ -247,7 +269,8 @@ pub fn analyze(records: &[Event], trust: Trust<'_>, limits: Limits) -> Analysis 
     notes.extend(more);
     let (approvals, more) = approval::build(&usable);
     notes.extend(more);
-    let authorizations = authorization::build(&usable, trust, &seen, &approvals, truncated);
+    let authorizations =
+        authorization::build(&usable, &conflicted, trust, &seen, &approvals, truncated);
     drop(seen);
     let rules = if usable
         .iter()
