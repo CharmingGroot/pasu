@@ -5,7 +5,9 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use pasu_events::{attribute, Attribution, Clock, Event, Kind, Run, TOOL_CALL};
+use pasu_events::{
+    attribute, Attribution, Clock, Event, EvidenceQuality, Kind, Quality, Run, Scope, TOOL_CALL,
+};
 
 use crate::topology::Graph;
 use crate::{Key, Level, Note, Trust};
@@ -52,6 +54,59 @@ pub struct Membership {
     pub record: Key,
     pub level: Level,
     pub reason: Reason,
+    /// The run and target evidence, when they were read apart: a record of
+    /// version 4 from a named host collector. None for every other record,
+    /// whose one quality decided as it always did.
+    pub axes: Option<EvidenceQuality>,
+}
+
+/// A worker a broker recorded for one call, with what was seen inside it.
+pub(crate) struct Tied<'a> {
+    pub call: Call,
+    /// The broker's start record.
+    pub start: &'a Event,
+    /// The scope of the run the worker belongs to.
+    pub run: Scope,
+    /// Host records confirmed inside the worker, with whether their axes
+    /// were read apart.
+    pub inside: Vec<(&'a Event, Option<EvidenceQuality>)>,
+    /// The worker's lifetime on the boot clock. No end is a worker that
+    /// was not known to have ended.
+    pub began: u64,
+    pub ended: Option<u64>,
+}
+
+/// What the launcher and broker records tie together.
+pub(crate) struct Seen<'a> {
+    pub workers: Vec<Tied<'a>>,
+    /// The scope of every recorded run.
+    pub runs: Vec<(String, Scope)>,
+    /// Runs that hold a host record inside no worker.
+    pub loose: BTreeSet<String>,
+    /// Runs a broker named in a record that makes no usable worker: a start
+    /// with no end where one is needed, an end with no start, a lifetime
+    /// that contradicts the launcher.
+    pub broken: BTreeSet<String>,
+    /// Runs that are not complete: no end record, or records lost inside.
+    pub incomplete: BTreeSet<String>,
+    /// Every record of a loss.
+    pub gaps: Vec<&'a Event>,
+}
+
+/// Whether a record of version 4 comes from a source that was not named as
+/// a host collector. Such a record confirms nothing, whatever quality it
+/// states: the name of a source in a record is no proof of who wrote it.
+fn unnamed(event: &Event, hosts: &[&str]) -> bool {
+    event.version >= pasu_events::AUTHORIZATION_VERSION && !hosts.contains(&event.source.as_str())
+}
+
+/// The axes of a record, when they are read apart: version 4, a named host
+/// collector, and an overall quality that is the weaker axis. A record
+/// whose overall quality says less than its axes is read by that quality.
+pub(crate) fn axes(event: &Event, hosts: &[&str]) -> Option<EvidenceQuality> {
+    event
+        .evidence_quality
+        .filter(|axes| hosts.contains(&event.source.as_str()) && axes.weaker() == event.quality)
 }
 
 /// Records that carry the same call identifier. A reference, never a cause.
@@ -185,7 +240,10 @@ fn lowered(attribution: Attribution<'_>, gap: Option<&Key>) -> (Level, Reason, O
     }
 }
 
-pub(crate) fn build(records: &[&Event], trust: Trust<'_>) -> (Vec<Incident>, Vec<Key>, Vec<Note>) {
+pub(crate) fn build<'a>(
+    records: &[&'a Event],
+    trust: Trust<'_>,
+) -> (Vec<Incident>, Vec<Key>, Vec<Note>, Seen<'a>) {
     let mut notes = Vec::new();
     let mut runs: Vec<Run> = lifetimes(records, trust.launchers, &mut notes)
         .into_iter()
@@ -204,10 +262,12 @@ pub(crate) fn build(records: &[&Event], trust: Trust<'_>) -> (Vec<Incident>, Vec
 
     // Workers: a broker lifetime that names a recorded run and one call, and
     // that the launcher's record of that run does not contradict.
-    struct Worker {
+    struct Worker<'a> {
         lifetime: Run,
         call: Call,
         start: Key,
+        start_event: &'a Event,
+        run: Scope,
         /// False when the run has no end record: the worker is then inside
         /// nothing that is known to have ended, and confirms nothing.
         bounded: bool,
@@ -247,12 +307,14 @@ pub(crate) fn build(records: &[&Event], trust: Trust<'_>) -> (Vec<Incident>, Vec
             lifetime,
             call,
             start: Key::of(start),
+            start_event: start,
+            run: parent.scope.clone(),
             bounded,
         });
     }
     let worker_lifetimes: Vec<Run> = workers.iter().map(|w| w.lifetime.clone()).collect();
 
-    let gaps: Vec<&Event> = records
+    let gaps: Vec<&'a Event> = records
         .iter()
         .copied()
         .filter(|e| e.kind == Kind::Gap)
@@ -306,9 +368,28 @@ pub(crate) fn build(records: &[&Event], trust: Trust<'_>) -> (Vec<Incident>, Vec
     }
     let mut per_run: BTreeMap<String, Vec<Found<'_>>> = BTreeMap::new();
     let mut unattributed = Vec::new();
+    let mut inside: BTreeMap<Key, Vec<(&'a Event, Option<EvidenceQuality>)>> = BTreeMap::new();
+    let mut loose = BTreeSet::new();
     for event in records.iter().copied().filter(|e| is_host_record(e)) {
         let record = Key::of(event);
         let gap = gap_over(event);
+        // Which run a process was in rests on the run evidence. What it
+        // aimed at is another matter and lowers nothing here.
+        let apart = axes(event, trust.hosts);
+        let read_as = match apart {
+            Some(axes) => Some(axes.run),
+            None if unnamed(event, trust.hosts) && event.quality == Quality::Observed => {
+                Some(Quality::Partial)
+            }
+            None => None,
+        }
+        .map(|quality| Event {
+            quality,
+            evidence_quality: None,
+            ..event.clone()
+        });
+        let original = event;
+        let event = read_as.as_ref().unwrap_or(event);
         let worker = match attribute(event, &worker_lifetimes) {
             Attribution::Confirmed(id) => workers.iter().find(|w| w.lifetime.id == id),
             _ => None,
@@ -367,10 +448,22 @@ pub(crate) fn build(records: &[&Event], trust: Trust<'_>) -> (Vec<Incident>, Vec
             let (level, reason, run) = lowered(attribute(event, &runs), gap.as_ref());
             (level, reason, run, None)
         };
+        let event = original;
         let Some(run) = run else {
             unattributed.push(record);
             continue;
         };
+        match (&reason, worker) {
+            (Reason::Worker(start), Some(_)) => {
+                inside
+                    .entry(start.clone())
+                    .or_default()
+                    .push((event, apart));
+            }
+            _ => {
+                loose.insert(run.clone());
+            }
+        }
         let cause = match cause {
             // A cause is stated for what a process did, not for its start.
             _ if !is_action(event) => None,
@@ -425,6 +518,7 @@ pub(crate) fn build(records: &[&Event], trust: Trust<'_>) -> (Vec<Incident>, Vec
                 record,
                 level,
                 reason,
+                axes: apart,
             },
             cause,
         });
@@ -435,7 +529,7 @@ pub(crate) fn build(records: &[&Event], trust: Trust<'_>) -> (Vec<Incident>, Vec
         .copied()
         .filter(|e| e.kind == Kind::Decision)
         .collect();
-    let incidents = runs
+    let incidents: Vec<Incident> = runs
         .iter()
         .map(|run| {
             let found = per_run.remove(&run.id).unwrap_or_default();
@@ -475,5 +569,47 @@ pub(crate) fn build(records: &[&Event], trust: Trust<'_>) -> (Vec<Incident>, Vec
         })
         .collect();
     unattributed.sort();
-    (incidents, unattributed, notes)
+    // Broker records that are part of no worker, by the run they name.
+    let broker = |event: &Event| {
+        trust.brokers.contains(&event.source.as_str())
+            && matches!(event.kind, Kind::RunStart | Kind::RunEnd)
+    };
+    let part_of_a_worker = |event: &Event| {
+        workers.iter().any(|worker| {
+            worker.start_event.source == event.source
+                && Some(&worker.lifetime.scope) == event.scope.as_ref()
+        })
+    };
+    let broken = records
+        .iter()
+        .filter(|event| broker(event) && !part_of_a_worker(event))
+        .filter_map(|event| event.claimed_run.clone())
+        .collect();
+    let incomplete = incidents
+        .iter()
+        .filter(|incident: &&Incident| !incident.complete)
+        .map(|incident| incident.run.clone())
+        .collect();
+    let seen = Seen {
+        broken,
+        incomplete,
+        gaps,
+        runs: runs
+            .iter()
+            .map(|run| (run.id.clone(), run.scope.clone()))
+            .collect(),
+        workers: workers
+            .into_iter()
+            .map(|worker| Tied {
+                inside: inside.remove(&worker.start).unwrap_or_default(),
+                began: worker.lifetime.start_ns,
+                ended: worker.lifetime.end_ns,
+                call: worker.call,
+                start: worker.start_event,
+                run: worker.run,
+            })
+            .collect(),
+        loose,
+    };
+    (incidents, unattributed, notes, seen)
 }

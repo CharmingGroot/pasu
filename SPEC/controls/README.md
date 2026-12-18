@@ -29,6 +29,13 @@ cargo test --locked -p pasu-observe --test controls
 cargo test --locked -p pasu-correlation --test controls
 ```
 
+[`v4/`](v4) holds controls with records of contract version 4, where a
+named host collector states [run and target evidence](../evidence-axes.md)
+apart. `expected-v0.5.json` fixes the levels of the controls above under
+`pasu-correlation/2`, and `expected-v0.6.json` those of `v4/` under
+`pasu-correlation/3`. `cargo test --locked -p pasu-correlation --test axes`
+replays both.
+
 `scorer.rs` is included by both tests. In `pasu-observe` it scores the rules
 of the specification written out plainly, which confirm 11 run memberships and
 misattribute no call, and an analysis that names the nearest approval in

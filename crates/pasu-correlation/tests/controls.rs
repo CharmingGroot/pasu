@@ -15,6 +15,8 @@ include!("../../../SPEC/controls/scorer.rs");
 const TRUST: Trust<'static> = Trust {
     launchers: &["pasu.run"],
     brokers: &["pasu.broker"],
+    hosts: &[],
+    authorizers: &[],
 };
 
 fn run(records: &[Event]) -> Analysis {
@@ -103,7 +105,7 @@ fn the_result_does_not_depend_on_order_duplicates_or_paging() {
 fn every_relation_names_its_evidence_and_the_rules() {
     for control in controls() {
         let analysis = run(&control.records);
-        assert_eq!(analysis.rules, pasu_correlation::RULES);
+        assert_eq!(analysis.rules, pasu_correlation::LEGACY_RULES);
         let known: BTreeSet<String> = control
             .records
             .iter()
@@ -209,6 +211,7 @@ fn an_untrusted_source_defines_no_lifetime() {
         Trust {
             launchers: &["pasu.run"],
             brokers: &[],
+            ..Trust::default()
         },
         Limits::default(),
     );

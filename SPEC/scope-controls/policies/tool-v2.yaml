@@ -1,0 +1,8 @@
+rules:
+  - name: allow-read
+    match: { tool: read_file }
+    action: ask
+  - name: confirm-export
+    match: { tool: export_report }
+    action: deny
+default: deny

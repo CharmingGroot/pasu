@@ -191,6 +191,20 @@ its output for the shared-worker control. The launcher source is trusted by
 default and a broker source only when named. The operator authenticates the
 files before naming a source.
 
+Two more kinds of source are named for records of contract version 4, and
+neither has a default. `--host-source` names a host collector whose
+[run and target evidence](evidence-axes.md) are read apart.
+`--authorization-source` names a guard whose [scopes](approval-scope.md),
+answers and withdrawals are compared with what ran. Without it, the axes of a source are ignored, its scopes are listed and
+compared with nothing, and a host record of version 4 from it confirms no
+membership and no cause. The source of OTLP/JSON input is an application's
+and cannot be named for any of the four, whatever input is read. Naming a
+source does not check who wrote a file: it says the operator authenticated
+the path the records came by. Records of versions 1 to 3 alone are
+analyzed under `pasu-correlation/2`. Once a record of version 4 is among the
+input the result states `pasu-correlation/3`, and every earlier record in it
+is still read as before.
+
 ```sh
 pasu-analyze replay --events run.jsonl --journal journal.db --format json
 ```

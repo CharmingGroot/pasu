@@ -1,0 +1,109 @@
+{
+  "rules": "pasu-correlation/2",
+  "readable_contract_versions": [
+    1,
+    2,
+    3
+  ],
+  "control_contract_versions": [
+    2
+  ],
+  "controls": {
+    "approved-and-not-executed": {},
+    "call-identifier-reused-across-runs": {
+      "pasu.ebpf/boot-1:connect:3500:700": {
+        "run": "confirmed",
+        "cause": "candidate",
+        "calls": 1
+      },
+      "pasu.ebpf/boot-1:connect:3600:800": {
+        "run": "confirmed",
+        "cause": "candidate",
+        "calls": 1
+      }
+    },
+    "forged-application-run": {
+      "pasu.ebpf/boot-1:connect:3500:700": {
+        "run": "confirmed",
+        "cause": "candidate",
+        "calls": 1
+      },
+      "pasu.ebpf/boot-1:connect:3600:800": {
+        "run": "confirmed",
+        "cause": "none",
+        "calls": 0
+      }
+    },
+    "gap-over-the-action": {
+      "pasu.ebpf/boot-1:connect:3500:700": {
+        "run": "candidate",
+        "cause": "candidate",
+        "calls": 1
+      }
+    },
+    "incomparable-clocks": {
+      "pasu.ebpf/boot-1:connect:3500:700": {
+        "run": "confirmed",
+        "cause": "candidate",
+        "calls": 2
+      }
+    },
+    "positive-dedicated-workers": {
+      "pasu.ebpf/boot-1:connect:3500:710": {
+        "run": "confirmed",
+        "cause": "confirmed",
+        "calls": 1
+      },
+      "pasu.ebpf/boot-1:connect:3500:720": {
+        "run": "confirmed",
+        "cause": "confirmed",
+        "calls": 1
+      }
+    },
+    "positive-two-runs-one-destination": {
+      "pasu.ebpf/boot-1:connect:3500:700": {
+        "run": "confirmed",
+        "cause": "candidate",
+        "calls": 1
+      },
+      "pasu.ebpf/boot-1:connect:3500:800": {
+        "run": "confirmed",
+        "cause": "candidate",
+        "calls": 1
+      }
+    },
+    "process-identifier-reused": {
+      "pasu.ebpf/boot-1:connect:3000:700": {
+        "run": "confirmed",
+        "cause": "candidate",
+        "calls": 1
+      },
+      "pasu.ebpf/boot-1:connect:7000:700": {
+        "run": "confirmed",
+        "cause": "candidate",
+        "calls": 1
+      }
+    },
+    "run-without-an-end-record": {
+      "pasu.ebpf/boot-1:connect:3500:700": {
+        "run": "candidate",
+        "cause": "candidate",
+        "calls": 1
+      }
+    },
+    "shared-worker": {
+      "pasu.ebpf/boot-1:open:3500:700": {
+        "run": "candidate",
+        "cause": "candidate",
+        "calls": 2
+      }
+    },
+    "single-call-with-background-task": {
+      "pasu.ebpf/boot-1:open:3500:700": {
+        "run": "candidate",
+        "cause": "candidate",
+        "calls": 1
+      }
+    }
+  }
+}
