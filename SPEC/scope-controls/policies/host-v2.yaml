@@ -1,0 +1,5 @@
+rules:
+  - name: allow-llm
+    match: { host: ".example.test" }
+    action: allow
+default: allow
