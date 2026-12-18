@@ -218,7 +218,10 @@ def build():
 
 
 if __name__ == "__main__":
-    text = json.dumps(build(), indent=1) + "\n"
+    built = build()
+    # One case on a line: the file is read by a program and compared whole.
+    rows = ",\n".join(json.dumps(case, separators=(",", ":")) for case in built["cases"])
+    text = '{"note":%s,"cases":[\n%s\n]}\n' % (json.dumps(built["note"]), rows)
     if sys.argv[1:] == ["--write"]:
         (ROOT / "wire.json").write_text(text)
     else:
