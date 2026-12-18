@@ -52,8 +52,16 @@ all of these are in the answer itself and agree:
 - it came by a path, and from an issuer, that the one who runs the analysis
   named as trusted for approvals,
 - the decision record and the request key it answers are the scope's,
-- the target it names is the one that was asked for,
+- the target it names is the one the request asked for,
 - it says approved.
+
+The request that was asked for is recorded with the scope, apart from the
+conditions of the policy. A policy may allow every tool. A person's answer
+is still for one request, so the request asked for, the one answered and
+the one that ran are compared with each other whatever the policy states.
+Where the tool that ran was not recorded, or is another one, the run is not
+tied to the answer and the result is not comparable. It is not reported as
+a departure: nothing shows that the approved request is the one that ran.
 
 This is the request binding and the conflict rule of
 [approval](approval.md), used again and not restated. A missing key, a
@@ -61,9 +69,10 @@ missing answer, another key, another decision, another target and an issuer
 that was not named leave the scope not comparable. A refusal that was
 followed by a run is outside.
 
-A decision and a request that ran are tied by a trusted record of the run
-and generation they belong to. Where there is none, or they differ, the
-result is not comparable. A call identifier seen in two runs carries no
+A decision and a request that ran are tied by trusted records: of the run
+and generation they belong to, and of the decision the request ran under.
+Where either is missing, or they differ, the result is not comparable. The
+same tool name and a near time are no tie. A call identifier seen in two runs carries no
 scope from one to the other. Nothing else stands in for this tie: an answer
 and a run that only look alike are not compared.
 
@@ -75,6 +84,7 @@ so one policy is recorded once for many decisions.
 | Field | Meaning |
 | --- | --- |
 | Reference | The record's own `(source, id)`, which a decision, an answer and a withdrawal name |
+| Requested | Where an approval was asked for: the target of the request, apart from the conditions below |
 | Issuer | The guard source that judged, and for an `ask` the approval server that answered |
 | Decision | The decision record, by `(source, id)` |
 | Request key | Only where an approval was asked for: the key of [approval](approval.md), unique for a guard source |
@@ -130,6 +140,7 @@ over.
 | Unrestricted or forbidden | Nothing | Not comparable. That nothing was seen does not show that nothing was done |
 | Not supported | Anything | Not comparable |
 | An exact tool | The tool of the request | Holds when the names are the same |
+| An exact tool | No tool recorded | Not comparable. A missing observation is no departure |
 | An exact host | A name the guard recorded for the connection | Holds for that name, and for no name under it |
 | A host suffix `.example.test` | A name the guard recorded | Holds for `example.test` and for a name that ends with `.example.test`. `badexample.test` does not |
 | A host | An address alone, or a name only an application states | Not comparable |
@@ -144,9 +155,10 @@ comparable.
 
 Two paths are of the same view only when a trusted Linux collector recorded,
 for both, the same host, the same boot, the same mount namespace by its
-identifier and its start, and the same filesystem root. An identifier seen
-again with another start, another root and a view that was not recorded are
-each not comparable. A path that is inside says the name is under the
+identifier and its start, and the same filesystem root. Each part must be
+there on both sides: a part missing on both is not a part that is the same.
+An identifier seen again with another start, another root and a view that
+was not recorded whole are each not comparable. A path that is inside says the name is under the
 prefix. It does not say which file object was reached.
 
 A comparison that is not possible is its own result. It is neither a
@@ -198,8 +210,8 @@ that scope by its reference.
 | Withdrawal | Result |
 | --- | --- |
 | From another source | Nothing is withdrawn |
-| Of another scope | Nothing is withdrawn for this one |
-| From the issuer, naming no scope | Not comparable: what it withdrew is not known |
+| Of another scope, by a whole `(source, id)` | Nothing is withdrawn for this one |
+| From the issuer, with no reference, a null one, or one that lacks its source or its identifier | Not comparable: what it withdrew is not known |
 | Ended at or before the run began | Withdrawn |
 | Began at or after the run ended | The run is compared as before |
 | Overlaps the run | On the boundary |

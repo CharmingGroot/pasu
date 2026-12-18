@@ -66,12 +66,26 @@ def components(path):
     return None if {".", ".."} & set(parts) else parts
 
 
+def reference(value):
+    """A whole `(source, id)`, or nothing."""
+    whole = isinstance(value, dict) and all(isinstance(value.get(key), str) and value[key] for key in ("source", "id"))
+    return (value["source"], value["id"]) if whole else None
+
+
+def whole_view(view):
+    """A view with every part recorded. A part that is missing on both
+    sides is not a part that is the same on both sides."""
+    if not isinstance(view, dict) or any(view.get(key) is None for key in ("host", "boot", "root")):
+        return False
+    namespace = view.get("mount_namespace")
+    return isinstance(namespace, dict) and all(isinstance(namespace.get(key), int) for key in ("id", "start_ns"))
+
+
 def same_view(stated, seen):
     """One host, boot, mount namespace lifetime and filesystem root, all
     recorded on both sides."""
     keys = ("host", "boot", "mount_namespace", "root")
-    whole = lambda view: isinstance(view, dict) and all(view.get(key) is not None for key in keys)
-    return whole(stated) and whole(seen) and all(stated[key] == seen[key] for key in keys)
+    return whole_view(stated) and whole_view(seen) and all(stated[key] == seen[key] for key in keys)
 
 
 def located(stated, seen):
@@ -91,10 +105,12 @@ def holds(dimension, stated, run):
     if state in ("unrestricted", "forbidden"):
         # Nothing observed shows neither that it was done nor that it was not.
         return None if seen is None else state == "unrestricted"
+    if seen is None:
+        return None
     if dimension == "tool":
         return seen == stated["value"]
     if dimension == "host":
-        if seen is None or not seen["named_by_guard"]:
+        if not seen["named_by_guard"]:
             return None
         name, value = seen["value"], stated["value"]
         if state == "suffix":
@@ -113,6 +129,10 @@ def compare(case):
     # Which scope it is, and whose: no trusted tie, no comparison.
     if scope["run"] is None or scope["run"] != run["run"]:
         return "not_comparable"
+    # The request that ran is the one that was judged, by a trusted record
+    # and not by a tool name or a near time.
+    if reference(scope["decision"]) is None or reference(run["decision"]) != reference(scope["decision"]):
+        return "not_comparable"
     approval = case["approval"] if scope["asked"] else None
     if scope["asked"]:
         if scope["request_key"] is None or approval is None:
@@ -120,10 +140,12 @@ def compare(case):
         if approval["issuer"] not in case["trusted_approvers"]:
             return "not_comparable"
         # The answer is a record of its own and says what it answers.
-        if (approval["request_key"], approval["decision"]) != (scope["request_key"], scope["decision"]):
+        if (approval["request_key"], reference(approval["decision"])) != (scope["request_key"], reference(scope["decision"])):
             return "not_comparable"
-        tool = scope["conditions"]["tool"]
-        if tool["state"] == "exact" and approval["target"]["tool"] != tool["value"]:
+        # A person answers one request, whatever else the policy allows:
+        # the request asked for, the one answered and the one that ran.
+        requested = scope["requested"]["tool"]
+        if requested is None or approval["target"]["tool"] != requested or run["tool"] != requested:
             return "not_comparable"
         if approval["answer"] != "approved":
             return "outside"
@@ -146,9 +168,10 @@ def compare(case):
     for withdrawal in case["withdrawals"]:
         if withdrawal["issuer"] != issuer:
             continue
-        if "scope" not in withdrawal:
+        withdrawn = reference(withdrawal.get("scope"))
+        if withdrawn is None:
             return "not_comparable"
-        if withdrawal["scope"] != scope["ref"]:
+        if withdrawn != reference(scope["ref"]):
             continue
         found.add({"before": "withdrawn", "after": "ok", "overlap": "on_boundary"}.get(order(withdrawal["at"], when), "unknown"))
     # What is known to end the scope comes before what is not known.
@@ -311,6 +334,24 @@ class CasesTest(unittest.TestCase):
                 "on_boundary",
             ),
             "a forbidden tool": (put("scope.conditions.tool", {"state": "forbidden"}), "outside"),
+            "every tool allowed and another ran": (
+                lambda case: (put("scope.conditions.tool", {"state": "unrestricted"})(case), put("execution.tool", "write_file")(case)),
+                "not_comparable",
+            ),
+            "no tool condition and another ran": (
+                lambda case: (put("scope.conditions.tool", {"state": "not_specified"})(case), put("execution.tool", "write_file")(case)),
+                "not_comparable",
+            ),
+            "no tool condition and none observed": (
+                lambda case: (put("scope.conditions.tool", {"state": "not_specified"})(case), put("execution.tool", None)(case)),
+                "not_comparable",
+            ),
+            "no tool observed": (put("execution.tool", None), "not_comparable"),
+            "the run tied to no decision": (put("execution.decision", None), "not_comparable"),
+            "the request asked for not recorded": (put("scope.requested", {"tool": None}), "not_comparable"),
+            "a withdrawal with a null scope": (put("withdrawals", [{"issuer": issuer, "scope": None, "at": dict(occurred)}]), "not_comparable"),
+            "a withdrawal with an empty scope": (put("withdrawals", [{"issuer": issuer, "scope": {}, "at": dict(occurred)}]), "not_comparable"),
+            "a withdrawal with half a scope": (put("withdrawals", [{"issuer": issuer, "scope": {"id": "scope-1"}, "at": dict(occurred)}]), "not_comparable"),
             "a path condition not supported": (put("scope.conditions.path", {"state": "not_supported"}), "not_comparable"),
             "a host stated and none observed": (
                 put("scope.conditions.host", {"state": "exact", "value": "api.example.test"}),
@@ -333,6 +374,34 @@ class CasesTest(unittest.TestCase):
 
         self.assertEqual(self.changed(name, answered), "inside")
 
+    def test_a_view_with_a_part_missing_on_both_sides_is_no_view(self):
+        for name, dimension in (("path-under-the-prefix", "path"), ("program-is-the-one-named", "program")):
+            self.assertEqual(compare(self.named(name)), "inside")
+            for part in ("host", "boot", "root", "mount_namespace"):
+
+                def drop(case, part=part):
+                    for side in (case["scope"]["conditions"], case["execution"]):
+                        side[dimension]["view"].pop(part)
+
+                self.assertEqual(self.changed(name, drop), "not_comparable", f"{name} {part}")
+            for field in ("id", "start_ns"):
+                for missing in ("gone", "null", "text"):
+
+                    def drop(case, field=field, missing=missing):
+                        for side in (case["scope"]["conditions"], case["execution"]):
+                            namespace = side[dimension]["view"]["mount_namespace"]
+                            if missing == "gone":
+                                namespace.pop(field)
+                            else:
+                                namespace[field] = None if missing == "null" else "x"
+
+                    self.assertEqual(self.changed(name, drop), "not_comparable", f"{name} {field} {missing}")
+
+    def test_a_reference_is_a_source_and_an_identifier_and_both(self):
+        self.assertEqual(reference({"source": "a", "id": "b"}), ("a", "b"))
+        for value in (None, {}, {"id": "b"}, {"source": "a"}, {"source": "", "id": "b"}, {"source": "a", "id": None}, "a/b"):
+            self.assertIsNone(reference(value), value)
+
     def test_the_root_holds_every_resolved_path_of_its_view(self):
         self.assertEqual(components("/"), [])
         self.assertEqual(components("//srv//data/"), ["srv", "data"])
@@ -344,6 +413,7 @@ class CasesTest(unittest.TestCase):
             self.assertIn("trusted_approvers", case, case["name"])
             self.assertIn("policy_at_execution", case, case["name"])
             self.assertEqual(set(case["scope"]["ref"]), {"source", "id"}, case["name"])
+            self.assertEqual(set(case["scope"]["requested"]), {"tool"}, case["name"])
             self.assertEqual(case["scope"]["policy"]["semantics_version"], 1, case["name"])
             for withdrawal in case["withdrawals"]:
                 self.assertLessEqual(set(withdrawal), {"issuer", "scope", "at"}, case["name"])
