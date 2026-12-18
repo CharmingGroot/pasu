@@ -617,6 +617,7 @@
   "record_index": {
     "app.otlp/5b8efff798038104d269b633813fc60c:00f067aa0ba902b7": {
       "evidence": "otel:5b8efff798038104d269b633813fc60c/00f067aa0ba902b7",
+      "id": "5b8efff798038104d269b633813fc60c:00f067aa0ba902b7",
       "kind": "tool_request",
       "occurred": {
         "clock": "unix",
@@ -624,6 +625,7 @@
         "precision_ns": 1
       },
       "quality": "observed",
+      "source": "app.otlp",
       "target": {
         "tool": "read_file"
       },
@@ -631,6 +633,7 @@
     },
     "app.otlp/trace-collection-gap-1:call_6a": {
       "evidence": "app.otlp:trace-collection-gap-1:call_6a",
+      "id": "trace-collection-gap-1:call_6a",
       "kind": "tool_request",
       "occurred": {
         "clock": "unix",
@@ -638,6 +641,7 @@
         "precision_ns": 3000000000
       },
       "quality": "observed",
+      "source": "app.otlp",
       "target": {
         "tool": "read_file"
       },
@@ -645,6 +649,7 @@
     },
     "app.otlp/trace-dedicated-workers-1:call_1a": {
       "evidence": "app.otlp:trace-dedicated-workers-1:call_1a",
+      "id": "trace-dedicated-workers-1:call_1a",
       "kind": "tool_request",
       "occurred": {
         "clock": "unix",
@@ -652,6 +657,7 @@
         "precision_ns": 3000000000
       },
       "quality": "observed",
+      "source": "app.otlp",
       "target": {
         "tool": "read_file"
       },
@@ -659,6 +665,7 @@
     },
     "app.otlp/trace-dedicated-workers-1:call_1b": {
       "evidence": "app.otlp:trace-dedicated-workers-1:call_1b",
+      "id": "trace-dedicated-workers-1:call_1b",
       "kind": "tool_request",
       "occurred": {
         "clock": "unix",
@@ -666,6 +673,7 @@
         "precision_ns": 3000000000
       },
       "quality": "observed",
+      "source": "app.otlp",
       "target": {
         "tool": "read_file"
       },
@@ -673,6 +681,7 @@
     },
     "app.otlp/trace-run-without-an-end-record-1:call_5a": {
       "evidence": "app.otlp:trace-run-without-an-end-record-1:call_5a",
+      "id": "trace-run-without-an-end-record-1:call_5a",
       "kind": "tool_request",
       "occurred": {
         "clock": "unix",
@@ -680,6 +689,7 @@
         "precision_ns": 3000000000
       },
       "quality": "observed",
+      "source": "app.otlp",
       "target": {
         "tool": "read_file"
       },
@@ -687,6 +697,7 @@
     },
     "app.otlp/trace-shared-worker-1:call_2a": {
       "evidence": "app.otlp:trace-shared-worker-1:call_2a",
+      "id": "trace-shared-worker-1:call_2a",
       "kind": "tool_request",
       "occurred": {
         "clock": "unix",
@@ -694,6 +705,7 @@
         "precision_ns": 3000000000
       },
       "quality": "observed",
+      "source": "app.otlp",
       "target": {
         "tool": "read_file"
       },
@@ -701,6 +713,7 @@
     },
     "app.otlp/trace-shared-worker-1:call_2b": {
       "evidence": "app.otlp:trace-shared-worker-1:call_2b",
+      "id": "trace-shared-worker-1:call_2b",
       "kind": "tool_request",
       "occurred": {
         "clock": "unix",
@@ -708,6 +721,7 @@
         "precision_ns": 3000000000
       },
       "quality": "observed",
+      "source": "app.otlp",
       "target": {
         "tool": "read_file"
       },
@@ -715,6 +729,7 @@
     },
     "app.otlp/trace-two-concurrent-runs-1:call_0a": {
       "evidence": "app.otlp:trace-two-concurrent-runs-1:call_0a",
+      "id": "trace-two-concurrent-runs-1:call_0a",
       "kind": "tool_request",
       "occurred": {
         "clock": "unix",
@@ -722,6 +737,7 @@
         "precision_ns": 3000000000
       },
       "quality": "observed",
+      "source": "app.otlp",
       "target": {
         "tool": "read_file"
       },
@@ -729,6 +745,7 @@
     },
     "app.otlp/trace-two-concurrent-runs-2:call_0b": {
       "evidence": "app.otlp:trace-two-concurrent-runs-2:call_0b",
+      "id": "trace-two-concurrent-runs-2:call_0b",
       "kind": "tool_request",
       "occurred": {
         "clock": "unix",
@@ -736,6 +753,7 @@
         "precision_ns": 3000000000
       },
       "quality": "observed",
+      "source": "app.otlp",
       "target": {
         "tool": "read_file"
       },
@@ -743,6 +761,7 @@
     },
     "pasu-proxy/1:1-0": {
       "evidence": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+      "id": "1:1-0",
       "kind": "decision",
       "occurred": {
         "clock": "unix",
@@ -750,6 +769,7 @@
         "precision_ns": 1000
       },
       "quality": "observed",
+      "source": "pasu-proxy",
       "target": {
         "tool": "read_file"
       },
@@ -757,6 +777,7 @@
     },
     "pasu-proxy/1:1-1": {
       "evidence": "sha256:0000000000000000000000000000000000000000000000000000000000000001",
+      "id": "1:1-1",
       "kind": "decision",
       "occurred": {
         "clock": "unix",
@@ -764,6 +785,7 @@
         "precision_ns": 1000
       },
       "quality": "observed",
+      "source": "pasu-proxy",
       "target": {
         "tool": "read_file"
       },
@@ -771,6 +793,7 @@
     },
     "pasu-proxy/2:1-0": {
       "evidence": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+      "id": "2:1-0",
       "kind": "decision",
       "occurred": {
         "clock": "unix",
@@ -778,6 +801,7 @@
         "precision_ns": 1000
       },
       "quality": "observed",
+      "source": "pasu-proxy",
       "target": {
         "tool": "read_file"
       },
@@ -785,6 +809,7 @@
     },
     "pasu-proxy/2:1-1": {
       "evidence": "sha256:0000000000000000000000000000000000000000000000000000000000000001",
+      "id": "2:1-1",
       "kind": "decision",
       "occurred": {
         "clock": "unix",
@@ -792,6 +817,7 @@
         "precision_ns": 1000
       },
       "quality": "observed",
+      "source": "pasu-proxy",
       "target": {
         "tool": "read_file"
       },
@@ -799,6 +825,7 @@
     },
     "pasu-proxy/3:answer-1": {
       "evidence": "pasu-proxy:answer-1",
+      "id": "3:answer-1",
       "kind": "decision",
       "occurred": {
         "clock": "unix",
@@ -806,6 +833,7 @@
         "precision_ns": 1
       },
       "quality": "observed",
+      "source": "pasu-proxy",
       "target": {
         "tool": "read_file"
       },
@@ -813,6 +841,7 @@
     },
     "pasu-proxy/3:ask-1": {
       "evidence": "pasu-proxy:ask-1",
+      "id": "3:ask-1",
       "kind": "decision",
       "occurred": {
         "clock": "unix",
@@ -820,6 +849,7 @@
         "precision_ns": 1
       },
       "quality": "observed",
+      "source": "pasu-proxy",
       "target": {
         "tool": "read_file"
       },
@@ -827,6 +857,7 @@
     },
     "pasu-proxy/4:allow-1": {
       "evidence": "pasu-proxy:allow-1",
+      "id": "4:allow-1",
       "kind": "decision",
       "occurred": {
         "clock": "unix",
@@ -834,6 +865,7 @@
         "precision_ns": 1
       },
       "quality": "observed",
+      "source": "pasu-proxy",
       "target": {
         "tool": "read_file"
       },
@@ -841,6 +873,7 @@
     },
     "pasu-proxy/5:1-0": {
       "evidence": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+      "id": "5:1-0",
       "kind": "decision",
       "occurred": {
         "clock": "unix",
@@ -848,6 +881,7 @@
         "precision_ns": 1000
       },
       "quality": "observed",
+      "source": "pasu-proxy",
       "target": {
         "tool": "read_file"
       },
@@ -855,6 +889,7 @@
     },
     "pasu-proxy/6:1-0": {
       "evidence": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+      "id": "6:1-0",
       "kind": "decision",
       "occurred": {
         "clock": "unix",
@@ -862,6 +897,7 @@
         "precision_ns": 1000
       },
       "quality": "observed",
+      "source": "pasu-proxy",
       "target": {
         "tool": "read_file"
       },
@@ -869,6 +905,7 @@
     },
     "pasu.broker/boot-1:4201:3000:end": {
       "evidence": "pasu.broker:boot-1:4201:3000:end",
+      "id": "boot-1:4201:3000:end",
       "kind": "run_end",
       "occurred": {
         "clock": "boot",
@@ -876,11 +913,13 @@
         "precision_ns": 1
       },
       "quality": "observed",
+      "source": "pasu.broker",
       "target": null,
       "verdict": null
     },
     "pasu.broker/boot-1:4201:3000:start": {
       "evidence": "pasu.broker:boot-1:4201:3000:start",
+      "id": "boot-1:4201:3000:start",
       "kind": "run_start",
       "occurred": {
         "clock": "boot",
@@ -888,11 +927,13 @@
         "precision_ns": 1
       },
       "quality": "observed",
+      "source": "pasu.broker",
       "target": null,
       "verdict": null
     },
     "pasu.broker/boot-1:4202:3000:end": {
       "evidence": "pasu.broker:boot-1:4202:3000:end",
+      "id": "boot-1:4202:3000:end",
       "kind": "run_end",
       "occurred": {
         "clock": "boot",
@@ -900,11 +941,13 @@
         "precision_ns": 1
       },
       "quality": "observed",
+      "source": "pasu.broker",
       "target": null,
       "verdict": null
     },
     "pasu.broker/boot-1:4202:3000:start": {
       "evidence": "pasu.broker:boot-1:4202:3000:start",
+      "id": "boot-1:4202:3000:start",
       "kind": "run_start",
       "occurred": {
         "clock": "boot",
@@ -912,11 +955,13 @@
         "precision_ns": 1
       },
       "quality": "observed",
+      "source": "pasu.broker",
       "target": null,
       "verdict": null
     },
     "pasu.ebpf/boot-0:connect:3500:700": {
       "evidence": "pasu.ebpf:boot-0:connect:3500:700",
+      "id": "boot-0:connect:3500:700",
       "kind": "connect_attempt",
       "occurred": {
         "clock": "boot",
@@ -924,6 +969,7 @@
         "precision_ns": 1
       },
       "quality": "observed",
+      "source": "pasu.ebpf",
       "target": {
         "endpoint": {
           "host": "203.0.113.9",
@@ -934,6 +980,7 @@
     },
     "pasu.ebpf/boot-0:connect:3500:800": {
       "evidence": "pasu.ebpf:boot-0:connect:3500:800",
+      "id": "boot-0:connect:3500:800",
       "kind": "connect_attempt",
       "occurred": {
         "clock": "boot",
@@ -941,6 +988,7 @@
         "precision_ns": 1
       },
       "quality": "observed",
+      "source": "pasu.ebpf",
       "target": {
         "endpoint": {
           "host": "203.0.113.9",
@@ -951,6 +999,7 @@
     },
     "pasu.ebpf/boot-0:exec:1200:700": {
       "evidence": "pasu.ebpf:boot-0:exec:1200:700",
+      "id": "boot-0:exec:1200:700",
       "kind": "process_start",
       "occurred": {
         "clock": "boot",
@@ -958,6 +1007,7 @@
         "precision_ns": 1
       },
       "quality": "observed",
+      "source": "pasu.ebpf",
       "target": {
         "path": "/usr/bin/tool-server"
       },
@@ -965,6 +1015,7 @@
     },
     "pasu.ebpf/boot-0:exec:2200:800": {
       "evidence": "pasu.ebpf:boot-0:exec:2200:800",
+      "id": "boot-0:exec:2200:800",
       "kind": "process_start",
       "occurred": {
         "clock": "boot",
@@ -972,6 +1023,7 @@
         "precision_ns": 1
       },
       "quality": "observed",
+      "source": "pasu.ebpf",
       "target": {
         "path": "/usr/bin/tool-server"
       },
@@ -979,6 +1031,7 @@
     },
     "pasu.ebpf/boot-1:connect:3500:710": {
       "evidence": "pasu.ebpf:boot-1:connect:3500:710",
+      "id": "boot-1:connect:3500:710",
       "kind": "connect_attempt",
       "occurred": {
         "clock": "boot",
@@ -986,6 +1039,7 @@
         "precision_ns": 1
       },
       "quality": "observed",
+      "source": "pasu.ebpf",
       "target": {
         "endpoint": {
           "host": "203.0.113.9",
@@ -996,6 +1050,7 @@
     },
     "pasu.ebpf/boot-1:connect:3500:720": {
       "evidence": "pasu.ebpf:boot-1:connect:3500:720",
+      "id": "boot-1:connect:3500:720",
       "kind": "connect_attempt",
       "occurred": {
         "clock": "boot",
@@ -1003,6 +1058,7 @@
         "precision_ns": 1
       },
       "quality": "observed",
+      "source": "pasu.ebpf",
       "target": {
         "endpoint": {
           "host": "203.0.113.9",
@@ -1013,6 +1069,7 @@
     },
     "pasu.ebpf/boot-1:exec:3100:710": {
       "evidence": "pasu.ebpf:boot-1:exec:3100:710",
+      "id": "boot-1:exec:3100:710",
       "kind": "process_start",
       "occurred": {
         "clock": "boot",
@@ -1020,6 +1077,7 @@
         "precision_ns": 1
       },
       "quality": "observed",
+      "source": "pasu.ebpf",
       "target": {
         "path": "/usr/bin/tool-server"
       },
@@ -1027,6 +1085,7 @@
     },
     "pasu.ebpf/boot-1:exec:3100:720": {
       "evidence": "pasu.ebpf:boot-1:exec:3100:720",
+      "id": "boot-1:exec:3100:720",
       "kind": "process_start",
       "occurred": {
         "clock": "boot",
@@ -1034,6 +1093,7 @@
         "precision_ns": 1
       },
       "quality": "observed",
+      "source": "pasu.ebpf",
       "target": {
         "path": "/usr/bin/tool-server"
       },
@@ -1041,6 +1101,7 @@
     },
     "pasu.ebpf/boot-2:exec:1200:700": {
       "evidence": "pasu.ebpf:boot-2:exec:1200:700",
+      "id": "boot-2:exec:1200:700",
       "kind": "process_start",
       "occurred": {
         "clock": "boot",
@@ -1048,6 +1109,7 @@
         "precision_ns": 1
       },
       "quality": "observed",
+      "source": "pasu.ebpf",
       "target": {
         "path": "/usr/bin/tool-server"
       },
@@ -1055,6 +1117,7 @@
     },
     "pasu.ebpf/boot-2:open:3500:700": {
       "evidence": "pasu.ebpf:boot-2:open:3500:700",
+      "id": "boot-2:open:3500:700",
       "kind": "file_access",
       "occurred": {
         "clock": "boot",
@@ -1062,6 +1125,7 @@
         "precision_ns": 1
       },
       "quality": "partial",
+      "source": "pasu.ebpf",
       "target": {
         "path": "/srv/records/secret.txt"
       },
@@ -1069,6 +1133,7 @@
     },
     "pasu.ebpf/boot-5:connect:3500:700": {
       "evidence": "pasu.ebpf:boot-5:connect:3500:700",
+      "id": "boot-5:connect:3500:700",
       "kind": "connect_attempt",
       "occurred": {
         "clock": "boot",
@@ -1076,6 +1141,7 @@
         "precision_ns": 1
       },
       "quality": "observed",
+      "source": "pasu.ebpf",
       "target": {
         "endpoint": {
           "host": "203.0.113.9",
@@ -1086,6 +1152,7 @@
     },
     "pasu.ebpf/boot-5:exec:1200:700": {
       "evidence": "pasu.ebpf:boot-5:exec:1200:700",
+      "id": "boot-5:exec:1200:700",
       "kind": "process_start",
       "occurred": {
         "clock": "boot",
@@ -1093,6 +1160,7 @@
         "precision_ns": 1
       },
       "quality": "observed",
+      "source": "pasu.ebpf",
       "target": {
         "path": "/usr/bin/tool-server"
       },
@@ -1100,6 +1168,7 @@
     },
     "pasu.ebpf/boot-6:connect:3500:700": {
       "evidence": "pasu.ebpf:boot-6:connect:3500:700",
+      "id": "boot-6:connect:3500:700",
       "kind": "connect_attempt",
       "occurred": {
         "clock": "boot",
@@ -1107,6 +1176,7 @@
         "precision_ns": 1
       },
       "quality": "observed",
+      "source": "pasu.ebpf",
       "target": {
         "endpoint": {
           "host": "203.0.113.9",
@@ -1117,6 +1187,7 @@
     },
     "pasu.ebpf/boot-6:exec:1200:700": {
       "evidence": "pasu.ebpf:boot-6:exec:1200:700",
+      "id": "boot-6:exec:1200:700",
       "kind": "process_start",
       "occurred": {
         "clock": "boot",
@@ -1124,6 +1195,7 @@
         "precision_ns": 1
       },
       "quality": "observed",
+      "source": "pasu.ebpf",
       "target": {
         "path": "/usr/bin/tool-server"
       },
@@ -1131,6 +1203,7 @@
     },
     "pasu.ebpf/boot-6:gap:3000:9": {
       "evidence": "lost:4",
+      "id": "boot-6:gap:3000:9",
       "kind": "gap",
       "occurred": {
         "clock": "boot",
@@ -1138,11 +1211,13 @@
         "precision_ns": 1000
       },
       "quality": "unknown",
+      "source": "pasu.ebpf",
       "target": null,
       "verdict": null
     },
     "pasu.run/boot-0:4101:1000:end": {
       "evidence": "pasu.run:boot-0:4101:1000:end",
+      "id": "boot-0:4101:1000:end",
       "kind": "run_end",
       "occurred": {
         "clock": "boot",
@@ -1150,11 +1225,13 @@
         "precision_ns": 1
       },
       "quality": "observed",
+      "source": "pasu.run",
       "target": null,
       "verdict": null
     },
     "pasu.run/boot-0:4101:1000:start": {
       "evidence": "pasu.run:boot-0:4101:1000:start",
+      "id": "boot-0:4101:1000:start",
       "kind": "run_start",
       "occurred": {
         "clock": "boot",
@@ -1162,11 +1239,13 @@
         "precision_ns": 1
       },
       "quality": "observed",
+      "source": "pasu.run",
       "target": null,
       "verdict": null
     },
     "pasu.run/boot-0:4102:2000:end": {
       "evidence": "pasu.run:boot-0:4102:2000:end",
+      "id": "boot-0:4102:2000:end",
       "kind": "run_end",
       "occurred": {
         "clock": "boot",
@@ -1174,11 +1253,13 @@
         "precision_ns": 1
       },
       "quality": "observed",
+      "source": "pasu.run",
       "target": null,
       "verdict": null
     },
     "pasu.run/boot-0:4102:2000:start": {
       "evidence": "pasu.run:boot-0:4102:2000:start",
+      "id": "boot-0:4102:2000:start",
       "kind": "run_start",
       "occurred": {
         "clock": "boot",
@@ -1186,11 +1267,13 @@
         "precision_ns": 1
       },
       "quality": "observed",
+      "source": "pasu.run",
       "target": null,
       "verdict": null
     },
     "pasu.run/boot-1:4101:1000:end": {
       "evidence": "pasu.run:boot-1:4101:1000:end",
+      "id": "boot-1:4101:1000:end",
       "kind": "run_end",
       "occurred": {
         "clock": "boot",
@@ -1198,11 +1281,13 @@
         "precision_ns": 1
       },
       "quality": "observed",
+      "source": "pasu.run",
       "target": null,
       "verdict": null
     },
     "pasu.run/boot-1:4101:1000:start": {
       "evidence": "pasu.run:boot-1:4101:1000:start",
+      "id": "boot-1:4101:1000:start",
       "kind": "run_start",
       "occurred": {
         "clock": "boot",
@@ -1210,11 +1295,13 @@
         "precision_ns": 1
       },
       "quality": "observed",
+      "source": "pasu.run",
       "target": null,
       "verdict": null
     },
     "pasu.run/boot-2:4101:1000:end": {
       "evidence": "pasu.run:boot-2:4101:1000:end",
+      "id": "boot-2:4101:1000:end",
       "kind": "run_end",
       "occurred": {
         "clock": "boot",
@@ -1222,11 +1309,13 @@
         "precision_ns": 1
       },
       "quality": "observed",
+      "source": "pasu.run",
       "target": null,
       "verdict": null
     },
     "pasu.run/boot-2:4101:1000:start": {
       "evidence": "pasu.run:boot-2:4101:1000:start",
+      "id": "boot-2:4101:1000:start",
       "kind": "run_start",
       "occurred": {
         "clock": "boot",
@@ -1234,11 +1323,13 @@
         "precision_ns": 1
       },
       "quality": "observed",
+      "source": "pasu.run",
       "target": null,
       "verdict": null
     },
     "pasu.run/boot-4:4101:1000:end": {
       "evidence": "pasu.run:boot-4:4101:1000:end",
+      "id": "boot-4:4101:1000:end",
       "kind": "run_end",
       "occurred": {
         "clock": "boot",
@@ -1246,11 +1337,13 @@
         "precision_ns": 1
       },
       "quality": "observed",
+      "source": "pasu.run",
       "target": null,
       "verdict": null
     },
     "pasu.run/boot-4:4101:1000:start": {
       "evidence": "pasu.run:boot-4:4101:1000:start",
+      "id": "boot-4:4101:1000:start",
       "kind": "run_start",
       "occurred": {
         "clock": "boot",
@@ -1258,11 +1351,13 @@
         "precision_ns": 1
       },
       "quality": "observed",
+      "source": "pasu.run",
       "target": null,
       "verdict": null
     },
     "pasu.run/boot-5:4101:1000:start": {
       "evidence": "pasu.run:boot-5:4101:1000:start",
+      "id": "boot-5:4101:1000:start",
       "kind": "run_start",
       "occurred": {
         "clock": "boot",
@@ -1270,11 +1365,13 @@
         "precision_ns": 1
       },
       "quality": "observed",
+      "source": "pasu.run",
       "target": null,
       "verdict": null
     },
     "pasu.run/boot-6:4101:1000:end": {
       "evidence": "pasu.run:boot-6:4101:1000:end",
+      "id": "boot-6:4101:1000:end",
       "kind": "run_end",
       "occurred": {
         "clock": "boot",
@@ -1282,11 +1379,13 @@
         "precision_ns": 1
       },
       "quality": "observed",
+      "source": "pasu.run",
       "target": null,
       "verdict": null
     },
     "pasu.run/boot-6:4101:1000:start": {
       "evidence": "pasu.run:boot-6:4101:1000:start",
+      "id": "boot-6:4101:1000:start",
       "kind": "run_start",
       "occurred": {
         "clock": "boot",
@@ -1294,6 +1393,7 @@
         "precision_ns": 1
       },
       "quality": "observed",
+      "source": "pasu.run",
       "target": null,
       "verdict": null
     }

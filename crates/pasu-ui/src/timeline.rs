@@ -5,7 +5,7 @@
 //! text of an identifier, and changes no decision and no policy: it has no
 //! form and no route that writes.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
 use axum::extract::{Query, State};
@@ -182,6 +182,29 @@ fn text<'a>(value: &'a Value, key: &str) -> &'a str {
     value[key].as_str().unwrap_or_default()
 }
 
+/// The keys of a run that name more than one of its records. A key is one
+/// string, and two records with different sources and identifiers can
+/// spell the same one. For such a key the report cannot say which
+/// membership and which cause belong to which record, so none is taken.
+///
+/// Each list is looked through once on its own: a key once among the
+/// memberships and once among the causes is one record.
+fn shared_keys(incident: &Value) -> HashSet<&str> {
+    let mut shared = HashSet::new();
+    for (list, field) in [("memberships", "record"), ("causes", "action")] {
+        let mut seen = HashSet::new();
+        for key in items(incident, list)
+            .iter()
+            .filter_map(|entry| entry[field].as_str())
+        {
+            if !seen.insert(key) {
+                shared.insert(key);
+            }
+        }
+    }
+    shared
+}
+
 /// What the list shows of one run.
 struct Row<'a> {
     run: &'a str,
@@ -193,7 +216,7 @@ struct Row<'a> {
 }
 
 fn rows(report: &Value) -> Vec<Row<'_>> {
-    let open: Vec<&str> = items(report, "notes")
+    let open: HashSet<&str> = items(report, "notes")
         .iter()
         .filter(|note| note["kind"] == "open_run")
         .map(|note| text(note, "run"))
@@ -205,10 +228,17 @@ fn rows(report: &Value) -> Vec<Row<'_>> {
             let run = text(incident, "run");
             Row {
                 run,
-                ended: !open.contains(&run),
+                ended: !open.contains(run),
                 complete: incident["complete"] == true,
                 actions: causes.len(),
-                confirmed: causes.iter().filter(|c| c["level"] == "confirmed").count(),
+                confirmed: {
+                    let shared = shared_keys(incident);
+                    causes
+                        .iter()
+                        .filter(|c| c["level"] == "confirmed")
+                        .filter(|c| !shared.contains(text(c, "action")))
+                        .count()
+                },
             }
         })
         .collect()
@@ -289,37 +319,147 @@ fn level(value: &Value) -> String {
     }
 }
 
-fn integrity(report: &Value) -> String {
-    let checks = items(report, "integrity");
-    if checks.is_empty() {
-        return "<p class=sub><strong>Integrity: not verified.</strong> This report was replayed \
-                from record lines with no check of the file. Nothing here says the records are \
-                the ones that were written.</p>"
-            .to_string();
+/// What one journal's check covers, of the rows this report replayed.
+struct Check {
+    rows: u64,
+    /// Rows the chain holds and that verify.
+    chained: u64,
+    /// Rows written before the chain existed. No check covers them.
+    unchained: u64,
+    verified: bool,
+    finding: String,
+}
+
+impl Check {
+    /// `None` when the entry does not say what it covers, or says things
+    /// that cannot all be true: such an entry is no check of anything.
+    fn read(entry: &Value) -> Option<Self> {
+        let check = Self {
+            rows: entry["rows"].as_u64()?,
+            chained: entry["records"].as_u64()?,
+            unchained: entry["unchained"].as_u64()?,
+            verified: entry["verified"].as_bool()?,
+            finding: entry["finding"]["kind"].as_str()?.to_string(),
+        };
+        // A verdict and a finding that say the same, and counts that fit in
+        // the rows they are counts of.
+        let agrees = check.verified == (check.finding == "intact");
+        let fits = check
+            .chained
+            .checked_add(check.unchained)
+            .is_some_and(|counted| counted <= check.rows);
+        (agrees && fits).then_some(check)
     }
-    let lines: String =
-        checks
-            .iter()
-            .map(|check| {
-                let rows = check["rows"].as_u64().unwrap_or(0);
-                // The check and the rows came from one read of the journal, so
-                // it is a check of exactly what this report shows.
-                if check["verified"] == true {
-                    format!(
-                    "<li><strong>Integrity: matches itself</strong> over the {rows} row(s) this \
-                     report replayed. Not anchored outside the file: a rewrite of the whole \
-                     file cannot be ruled out.</li>"
-                )
-                } else {
-                    format!(
-                    "<li><strong>Integrity: does not verify</strong> ({}) over the {rows} row(s) \
-                     this report replayed.</li>",
-                    escape(check["finding"]["kind"].as_str().unwrap_or("unknown finding"))
-                )
-                }
-            })
-            .collect();
-    format!("<ul class=list>{lines}</ul>")
+
+    /// Whether every row this journal gave is in a chain that verifies.
+    fn whole(&self) -> bool {
+        self.verified && self.unchained == 0 && self.chained == self.rows
+    }
+
+    fn line(&self) -> String {
+        let rows = self.rows;
+        let before = if self.unchained == 0 {
+            String::new()
+        } else {
+            format!(
+                " {} row(s) were written before the chain and are not verified.",
+                self.unchained
+            )
+        };
+        if self.finding == "no_chain" {
+            return format!(
+                "<li>{rows} row(s) replayed from a journal that holds no chain: not verified.</li>"
+            );
+        }
+        if !self.verified {
+            return format!(
+                "<li>{rows} row(s) replayed. The chain does not verify ({}): {} row(s) before \
+                 it match.{before}</li>",
+                escape(&self.finding),
+                self.chained
+            );
+        }
+        if self.whole() {
+            return format!(
+                "<li>{rows} row(s) replayed, and all {rows} row(s) are in the chain and match.</li>"
+            );
+        }
+        format!(
+            "<li>{rows} row(s) replayed. {} row(s) in the chain match.{before}</li>",
+            self.chained
+        )
+    }
+}
+
+/// What the report's checks cover, and what they do not. A check is of the
+/// rows one journal chained: it says nothing of rows from before the chain,
+/// of another journal, or of record lines and export files.
+fn integrity(report: &Value) -> String {
+    const UNVERIFIED: &str = "<p class=sub><strong>Integrity: not verified.</strong> ";
+    let entries = items(report, "integrity");
+    if entries.is_empty() {
+        return format!(
+            "{UNVERIFIED}This report was replayed from record lines with no check of the file. \
+             Nothing here says the records are the ones that were written.</p>"
+        );
+    }
+    const UNKNOWN: &str = "<p class=sub><strong>Integrity: range of the check unknown.</strong> \
+         The report names a check, and what it says of the rows the check covers is missing, \
+         disagrees with itself or cannot be added up. Nothing is taken as verified.</p>";
+    let Some(checks) = entries.iter().map(Check::read).collect::<Option<Vec<_>>>() else {
+        return UNKNOWN.to_string();
+    };
+    // What came from inputs that have no check at all. Every count must be
+    // there and the sums must exist: a missing count is not a zero.
+    let input = &report["input"];
+    let count = |key: &str| input[key].as_u64();
+    let read = count("records")
+        .zip(count("legacy"))
+        .zip(count("rejected"))
+        .and_then(|((records, legacy), rejected)| {
+            records.checked_add(legacy)?.checked_add(rejected)
+        });
+    let from_journals = checks
+        .iter()
+        .try_fold(0u64, |sum, check| sum.checked_add(check.rows));
+    // More journal rows than everything read is a contradiction, not "none
+    // left unchecked".
+    let Some(unchecked) = read
+        .zip(from_journals)
+        .and_then(|(read, journals)| read.checked_sub(journals))
+    else {
+        return UNKNOWN.to_string();
+    };
+    let mut lines: String = checks.iter().map(Check::line).collect();
+    if unchecked > 0 {
+        lines.push_str(&format!(
+            "<li>{unchecked} record(s) came from inputs with no check and are not verified.</li>"
+        ));
+    }
+    if input["otlp"].is_object() {
+        lines.push_str("<li>OTLP/JSON input has no check and is not verified.</li>");
+    }
+    let whole = unchecked == 0 && !input["otlp"].is_object() && checks.iter().all(Check::whole);
+    let broken = checks
+        .iter()
+        .any(|check| !check.verified && check.finding != "no_chain");
+    let any = checks
+        .iter()
+        .any(|check| check.verified && check.chained > 0);
+    let state = if broken {
+        "does not verify"
+    } else if whole {
+        "matches itself"
+    } else if any {
+        "partly checked"
+    } else {
+        "not verified"
+    };
+    format!(
+        "<p class=sub><strong>Integrity: {state}.</strong> A check is of the rows its journal \
+         chained, read together with them. No anchor outside the files was compared, so a \
+         rewrite of a whole file cannot be ruled out.</p><ul class=list>{lines}</ul>"
+    )
 }
 
 fn result(report: &Value) -> String {
@@ -536,16 +676,107 @@ fn beside(report: &Value) -> String {
     out
 }
 
-/// A time as its record holds it: the clock, the start and the precision.
-fn when(occurred: &Value) -> String {
-    match (occurred["clock"].as_str(), occurred["ns"].as_u64()) {
-        (Some(clock), Some(ns)) => format!(
-            "{} {ns} ns ±{}",
-            escape(clock),
-            occurred["precision_ns"].as_u64().unwrap_or(0)
-        ),
-        _ => "time not recorded".to_string(),
+/// A record a relation rests on: its key, where it came from and how it was
+/// obtained.
+fn witness(index: &Value, key: &str) -> String {
+    let entry = &index[key];
+    if !entry.is_object() {
+        return format!(
+            "<span class=mono>{}</span> <span class=muted>· not in this report's index</span>",
+            escape(key)
+        );
     }
+    // What the report states. A key is one string and either part may hold
+    // a slash, so the source is never cut out of it.
+    let source = entry["source"].as_str().unwrap_or("not stated");
+    let quality = entry["quality"].as_str().unwrap_or("not recorded");
+    format!(
+        "<span class=mono>{}</span> <span class=muted>· source {} · quality {} · {}</span>",
+        escape(key),
+        escape(source),
+        escape(quality),
+        when(&entry["occurred"]),
+    )
+}
+
+/// Why a candidate was set aside, in words.
+fn set_aside(why: &str) -> String {
+    match why {
+        "other_run" => "belongs to another run".to_string(),
+        "unrecorded_run" => "its run was not recorded".to_string(),
+        "outside_worker" => "outside the worker that acted".to_string(),
+        other => escape(other),
+    }
+}
+
+/// What one relation rests on, closed until it is asked for.
+fn relation(index: &Value, action: &str, member: Option<&Value>, cause: &Value) -> String {
+    let rule = |reason: &Value| escape(reason["rule"].as_str().unwrap_or("none"));
+    let from = |reason: &Value| match reason["record"].as_str() {
+        Some(key) => format!(", from {}", witness(index, key)),
+        None => String::new(),
+    };
+    let membership = member.map_or_else(
+        || "<li>No record places this action in the run.</li>".to_string(),
+        |m| {
+            format!(
+                "<li>In this run by rule {}{}</li>",
+                rule(&m["reason"]),
+                from(&m["reason"])
+            )
+        },
+    );
+    let calls = items(cause, "calls").len();
+    let records: String = items(cause, "evidence")
+        .iter()
+        .filter_map(Value::as_str)
+        .map(|key| format!("<li>{}</li>", witness(index, key)))
+        .collect();
+    let stays = match (calls, records.is_empty()) {
+        (0, true) => "<li>No candidate stays.</li>".to_string(),
+        (0, false) => format!("<li>No candidate stays. Records looked at:<ul>{records}</ul></li>"),
+        (n, _) => format!("<li>Candidates that stay: {n}<ul>{records}</ul></li>"),
+    };
+    let excluded = items(cause, "excluded");
+    let aside = if excluded.is_empty() {
+        "<li>Nothing was set aside.</li>".to_string()
+    } else {
+        let lines: String = excluded
+            .iter()
+            .map(|e| {
+                format!(
+                    "<li><span class=mono>{}</span>: {}</li>",
+                    escape(text(e, "call")),
+                    set_aside(text(e, "why"))
+                )
+            })
+            .collect();
+        format!("<li>Set aside: {}<ul>{lines}</ul></li>", excluded.len())
+    };
+    format!(
+        "<details><summary>Evidence and alternatives</summary><ul class=evidence>\
+         <li>Action record {}</li>{membership}<li>Cause by rule {}{}</li>{stays}{aside}</ul>\
+         </details>",
+        witness(index, action),
+        rule(&cause["reason"]),
+        from(&cause["reason"]),
+    )
+}
+
+/// A time as its record holds it: the clock and the interval
+/// `[ns, ns + precision_ns)`. A value that is no such interval is not shown
+/// as a time at all.
+fn when(occurred: &Value) -> String {
+    let interval = || {
+        let clock = occurred["clock"]
+            .as_str()
+            .filter(|clock| !clock.is_empty())?;
+        let start = occurred["ns"].as_u64()?;
+        let precision = occurred["precision_ns"].as_u64().filter(|ns| *ns > 0)?;
+        let end = start.checked_add(precision)?;
+        Some(format!("{} [{start}, {end}) ns", escape(clock)))
+    };
+    interval().unwrap_or_else(|| "time not usable".to_string())
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -626,12 +857,32 @@ fn detail_body(report: &Value, chosen: &Chosen) -> String {
             );
         }
     }
+    let shared = shared_keys(incident);
+    // A key that is not shared names one membership at most.
+    let members: HashMap<&str, &Value> = items(incident, "memberships")
+        .iter()
+        .filter_map(|m| Some((m["record"].as_str()?, m)))
+        .collect();
     for cause in items(incident, "causes") {
         let key = text(cause, "action");
-        let membership = items(incident, "memberships")
-            .iter()
-            .find(|m| m["record"] == key)
-            .map_or(Value::Null, |m| m["level"].clone());
+        if shared.contains(key) {
+            // Shown, so that nothing recorded is hidden, and with no level:
+            // the first membership of the key is not this record's.
+            place(
+                key,
+                format!(
+                    "<span class=chip>record</span> <span class=mono>{}</span><br>in this run: \
+                     not determined · cause: not determined<br><span class=muted>This record \
+                     shares its key with another record of the run, so the report does not \
+                     say which membership and which evidence are its own.</span>",
+                    escape(key)
+                ),
+            );
+            continue;
+        }
+        let member = members.get(key).copied();
+        let membership = member.map_or(Value::Null, |m| m["level"].clone());
+        let more = relation(index, key, member, cause);
         let calls: Vec<String> = items(cause, "calls")
             .iter()
             .filter_map(Value::as_str)
@@ -652,7 +903,7 @@ fn detail_body(report: &Value, chosen: &Chosen) -> String {
             key,
             format!(
                 "<span class=chip>{}</span> <span class=mono>{}</span><br>in this run: {} · \
-                 cause: {} {calls}<br><span class=muted>rule {} · evidence {}</span>",
+                 cause: {} {calls}<br><span class=muted>rule {} · evidence {}</span>{more}",
                 escape(kind),
                 escape(key),
                 level(&membership),
@@ -743,6 +994,75 @@ mod tests {
             }
             panic!("{count} reads did not begin");
         }
+    }
+
+    /// A key is shared when one list names it twice. The same key once in
+    /// each list is one record with its membership and its cause.
+    #[test]
+    fn a_key_is_shared_only_when_one_list_names_it_twice() {
+        let incident = serde_json::json!({
+            "memberships": [{"record": "once"}, {"record": "twice-here"}, {"record": "twice-here"}],
+            "causes": [{"action": "once"}, {"action": "twice-there"}, {"action": "x"},
+                {"action": "twice-there"}, {"action": "twice-there"}],
+        });
+        let mut shared: Vec<&str> = shared_keys(&incident).into_iter().collect();
+        shared.sort_unstable();
+        assert_eq!(shared, ["twice-here", "twice-there"]);
+    }
+
+    /// A report with many records in one run and many open runs. The list
+    /// and the detail look each key up once, so the work grows with the
+    /// number of records and not with its square.
+    #[test]
+    fn a_large_run_is_shown_without_comparing_every_record_with_every_other() {
+        const RECORDS: usize = 30_000;
+        let key = |n: usize| format!("lab/sensor/{n:06}");
+        let memberships: Vec<Value> = (0..RECORDS)
+            .map(|n| {
+                serde_json::json!({"record": key(n), "level": "confirmed",
+                "reason": {"rule": "contained"}})
+            })
+            .collect();
+        let causes: Vec<Value> = (0..RECORDS)
+            .rev()
+            .map(|n| {
+                serde_json::json!({"action": key(n), "level": "confirmed", "calls": [],
+                "evidence": [], "reason": {"rule": "none"}, "excluded": []})
+            })
+            .collect();
+        let mut incidents = vec![serde_json::json!({"run": "big", "complete": true,
+            "references": [], "memberships": memberships, "causes": causes})];
+        let mut notes = Vec::new();
+        for n in 0..RECORDS {
+            incidents.push(serde_json::json!({"run": format!("run-{n:06}"), "causes": []}));
+            notes.push(serde_json::json!({"kind": "open_run", "run": format!("run-{n:06}")}));
+        }
+        let report = serde_json::json!({"incidents": incidents, "notes": notes,
+            "record_index": {}});
+
+        let began = std::time::Instant::now();
+        let listed = rows(&report);
+        let shown = detail_body(
+            &report,
+            &Chosen {
+                id: "big".to_string(),
+                back: String::new(),
+            },
+        );
+        let took = began.elapsed();
+
+        let big = listed.iter().find(|row| row.run == "big").unwrap();
+        assert_eq!(
+            (big.actions, big.confirmed, big.ended),
+            (RECORDS, RECORDS, true)
+        );
+        assert_eq!(listed.iter().filter(|row| !row.ended).count(), RECORDS);
+        assert_eq!(shown.matches("<details>").count(), RECORDS);
+        assert!(!shown.contains("not determined"));
+        assert!(
+            took < std::time::Duration::from_secs(5),
+            "the list and the detail took {took:?}"
+        );
     }
 
     /// Lets the held reads go when the test ends, however it ends: a held

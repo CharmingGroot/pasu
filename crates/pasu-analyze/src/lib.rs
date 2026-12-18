@@ -616,6 +616,8 @@ fn record_index(records: &[Event]) -> Value {
         .filter_map(|(key, event)| Some((key, event.filter(|e| e.validate().is_ok())?)))
         .map(|(key, event)| {
             let entry = json!({
+                "source": event.source,
+                "id": event.id,
                 "kind": event.kind,
                 "occurred": event.occurred,
                 "quality": event.quality,

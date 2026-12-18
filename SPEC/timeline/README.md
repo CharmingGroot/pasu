@@ -86,22 +86,70 @@ again, and it takes no time from the text of an identifier.
   clocks are shown in sections of their own and are not compared. A key two
   differing records share has no entry.
 
+## What a relation rests on
+
+Each action of a run opens to its evidence, closed until asked for and
+opened with the keyboard like any disclosure:
+
+- the action's own record, with its source, quality and time,
+- the rule that places it in the run and the record that rule used,
+- the rule of the cause and the record it used,
+- every candidate that stays, each with the record that names it,
+- every candidate that was set aside, with the reason in words: it belongs
+  to another run, its run was not recorded, or it lies outside the worker
+  that acted. A reason this console does not know is shown as it is.
+
+The source of a record is the `source` its entry in `record_index` states. A
+key is one string in which either part may hold a slash, so no source is cut
+out of a key: a report that states none shows `source not stated`. A record
+that is not in `record_index` is said to be missing, and a quality the report
+does not give is `not recorded`. Two records whose keys are the same string
+have no entry, so neither is shown as the other. When a run holds two records
+under one key, each is shown with membership and cause `not determined` and
+without its evidence: the report does not say which is whose, and the first
+one found is not taken. The list counts no cause of such a record as
+confirmed. A report that names records by source and identifier apart is
+followed in [#120](https://github.com/CharmingGroot/pasu/issues/120).
+
 ## Integrity of what is shown
 
 Every scene here is replayed from record lines alone, with no check of the
 file. The screen says so.
 
+A check is of the rows one journal chained, read together with them. It is
+shown for those rows and for no others.
+
 | What the report holds | Shown |
 | --- | --- |
 | No check: a replay of record lines | `not verified` |
-| A journal's chain check, read together with the rows replayed, intact | `matches itself` over those rows, and `not anchored outside the file` |
-| The same check, not intact | `does not verify`, with the finding |
+| A journal's chain check, intact, with every replayed row in the chain and no other input | `matches itself`, over all rows |
+| The same with rows written before the chain | `partly checked`: the rows replayed, the rows in the chain that match, and the rows from before the chain as not verified |
+| A journal that holds no chain | `not verified`, with the rows replayed |
+| A chain that does not verify | `does not verify`, with the finding and the rows before the break that match |
+| A journal beside record lines or an OTLP/JSON file | `partly checked`: the journal's rows as above, and the other input as not verified |
+| A check whose counts are missing, disagree or cannot be added up | `range of the check unknown`, and nothing is taken as verified |
 
-The report carries a check only when it was made in the same read as the
-rows it shows, so the check is of exactly those rows. A check made apart,
-such as `verify --events` with an anchor, is not in the report: the screen
-does not show `anchored` or `comparison held` until a report carries the
-range such a check covered.
+A whole match is said only when every count it rests on is in the report and
+they agree: the rows replayed, the rows in the chain and the rows from before
+it for each journal, and the records, audit lines and rejected lines of the
+input. A count that is missing is not a zero. A verdict that disagrees with
+its finding, more rows counted than were replayed, more journal rows than
+were read, and a sum past the last number are each a report that cannot be
+relied on for this, on the list and on a run's page alike.
+
+Each journal has a line of its own, and one journal's check says nothing of
+another's rows. No anchor is compared in a replay, so every page says that a
+rewrite of a whole file cannot be ruled out. `anchored` and `comparison held`
+are not shown until a report carries the range such a check covered.
+
+## Times
+
+A time is shown as the interval its record holds, on its clock:
+`boot [6003000, 6004000) ns` for `ns` 6003000 and `precision_ns` 1000. A
+value with no clock, no start, a precision of zero or none, or an end past
+the last number is shown as `time not usable` and never as a moment. Gaps,
+requests, decisions and actions are shown the same way. Times of different
+clocks stay in sections of their own.
 
 A screen does not read the whole of a live store again and again to keep
 this current. It shows the check it was given and when that check was made.
