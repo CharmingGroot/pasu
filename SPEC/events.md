@@ -62,11 +62,62 @@ is an explicit workspace selection. Its wire version is independent of SemVer.
   never share a key from one source. `actor_id` names a credential, not a
   person. An `ask` with no answer was cancelled, interrupted or lost: the
   record does not say which. The application constructor strips `approval`.
-- Readers accept versions 1 to 3 and refuse later ones. Read and written
+- Version 4 adds what was allowed and how well a host observation is known,
+  decided in [#168](https://github.com/CharmingGroot/pasu/issues/168) and
+  [#193](https://github.com/CharmingGroot/pasu/issues/193). It is read and
+  replayed. No guard and no collector writes it yet.
+
+  | Addition | On | Meaning |
+  | --- | --- | --- |
+  | Kind `authorization_scope` with `authorization` | A record of its own | What a guard allowed, for a run or for one call. See [the scope](approval-scope.md) |
+  | Kind `authorization_revoked` with `revokes` | A record of its own | The issuer withdrew the scope it names by `(source, id)` |
+  | `evidence_quality` | A host observation | `run` and `target`, each `observed`, `partial` or `unknown`. See [the axes](evidence-axes.md) |
+  | `view` | A host observation | The mount namespace, by identifier and start, and the filesystem root a path was resolved in |
+
+  The issuer of a scope and of a withdrawal is the source of the record, and
+  the record's `(source, id)` is the reference others name. Both are whole
+  statements: `observed`, with no scope of a process, no verdict, no target
+  and no claimed run.
+
+  | `authorization` | Rule |
+  | --- | --- |
+  | `level` | `run` or `call` |
+  | `run` | Host, boot, cgroup and generation, all four. Required for a run scope. A call scope may leave it out and is then compared with nothing |
+  | `decision` | The decision record, by `(source, id)`. Required for a call scope and absent on a run scope |
+  | `asked`, `request_id`, `requested` | Whether an approval was asked for, its request key, and the target of the request. The last two only where `asked` is true |
+  | `policy` | `semantics_version` 1, one to 64 `files` each with `layer` `default` or `user` and a `digest`, and `rule` with `file`, `index` and `name`, absent when the fallback judged |
+  | `conditions` | `tool`, `host`, `path`, `period` and `program`, all five, each with a `state` |
+  | `valid` | `clock`, `from_ns` and `until_ns`, with the start before the end |
+
+  | `state` | Allowed for | Carries |
+  | --- | --- | --- |
+  | `not_specified`, `not_supported` | Every dimension | Nothing |
+  | `unrestricted`, `forbidden` | Every dimension but `period` | Nothing |
+  | `exact` | `tool`, `host` | `value` |
+  | `exact` | `program` | `value`, an absolute path, and optionally `view` |
+  | `suffix` | `host` | `value` that starts with a dot |
+  | `prefix` | `path` | `value`, an absolute path with no `.` or `..`, and optionally `view` |
+
+  A `view` of a condition holds `host`, `boot`, `mount_namespace` with `id`
+  and `start_ns`, and `root`, all of them. The overall `quality` of a record
+  with `evidence_quality` is never above either axis.
+
+  What is not whole is refused where it is read, like any other invalid
+  record: a reference with an empty or missing part, a run with one of its
+  four parts missing, a view with a part missing or of another type, one axis
+  alone, an overall quality above an axis, a field of version 4 on a record
+  of an earlier version or on another kind. A refused line is counted as
+  rejected, the replay is not complete, and nothing is taken from it: not a
+  run, not a time and not a withdrawal. What a valid record may leave out is
+  read as absent, and the comparison reports it as not comparable.
+
+  The application constructor refuses a scope and a withdrawal, and strips
+  `evidence_quality` and `view` with the rest of the host identity.
+- Readers accept versions 1 to 4 and refuse later ones. Read and written
   again, a record of any version is the same JSON value with no field of a
-  later version added. To move a consumer, deploy a reader of version 3
-  before any guard that asks for approval writes to the store it reads: a
-  version 2 reader refuses the whole record, not the one field.
+  later version added. To move a consumer, deploy a reader of the newer
+  version before any writer of it reaches the store it reads: an earlier
+  reader refuses the whole record, not the one field.
 - A record states one fact and no cause. `cause` and a shared call identifier
   are references. [Evidence levels](observation.md#evidence-levels) lists what
   each kind establishes and which relations a reader may confirm.

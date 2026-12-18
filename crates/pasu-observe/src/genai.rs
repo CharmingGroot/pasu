@@ -162,6 +162,10 @@ fn tool_request(
             id: call.to_string(),
         }),
         approval: None,
+        evidence_quality: None,
+        view: None,
+        authorization: None,
+        revokes: None,
     };
     event.validate().ok().map(|()| event)
 }

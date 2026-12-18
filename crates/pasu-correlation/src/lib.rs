@@ -17,6 +17,7 @@
 //! duplicates or on how they were paged.
 
 pub mod approval;
+pub mod authorization;
 pub mod incident;
 pub mod topology;
 
@@ -25,12 +26,18 @@ use std::collections::BTreeMap;
 use pasu_events::{Event, Kind, Quality, Target, Time};
 
 pub use approval::{Approval, Disagreement, Outcome};
+pub use authorization::{Authorized, ScopeResult};
 pub use incident::{Call, Cause, CauseLevel, Excluded, Incident, Membership, Reason, Reference};
 pub use topology::{Edge, Graph, ProcessId};
 
-/// Version of the rules [`analyze`] applies. Stored with every result, so a
-/// relation can be traced to the rules that produced it.
-pub const RULES: &str = "pasu-correlation/2";
+/// Version of the rules [`analyze`] applies to records of contract versions
+/// 1 to 3 alone. Stored with every result, so a relation can be traced to
+/// the rules that produced it.
+pub const LEGACY_RULES: &str = "pasu-correlation/2";
+/// Version of the rules [`analyze`] applies when a record of contract
+/// version 4 is among the input. A record of an earlier version is read as
+/// it was under [`LEGACY_RULES`]: nothing it says is raised.
+pub const RULES: &str = "pasu-correlation/3";
 
 /// A record, by the identity the event contract gives it.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -72,6 +79,14 @@ pub struct Trust<'a> {
     /// Sources whose start and end records define the lifetime of a worker
     /// started for one tool call.
     pub brokers: &'a [&'a str],
+    /// Host collectors whose run and target evidence are read apart. Empty
+    /// unless the one who runs the analysis names them: a source string
+    /// alone gives a record no trust.
+    pub hosts: &'a [&'a str],
+    /// Sources whose authorization scopes, answers and withdrawals are
+    /// compared. A scope from any other source is listed and compared with
+    /// nothing.
+    pub authorizers: &'a [&'a str],
 }
 
 /// Bounds on one analysis.
@@ -129,7 +144,8 @@ pub enum Note {
 /// The relations found in one set of records.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Analysis {
-    /// [`RULES`] at the time of the analysis.
+    /// [`RULES`] when a record of version 4 was read, and [`LEGACY_RULES`]
+    /// otherwise.
     pub rules: &'static str,
     /// One incident per run, ordered by run identifier.
     pub incidents: Vec<Incident>,
@@ -138,6 +154,9 @@ pub struct Analysis {
     /// Every request for approval, ordered by source and request key. A
     /// decision names no run, so these stand beside the incidents.
     pub approvals: Vec<Approval>,
+    /// Every call scope, ordered by its record, with what the records say
+    /// of the request it was given for.
+    pub authorizations: Vec<Authorized>,
     /// Tool requests that name no call, ordered by key. Each is listed once
     /// and linked to nothing.
     pub unlinked: Vec<Unlinked>,
@@ -224,10 +243,20 @@ pub fn analyze(records: &[Event], trust: Trust<'_>, limits: Limits) -> Analysis 
         });
         usable.truncate(limits.records);
     }
-    let (mut incidents, unattributed, more) = incident::build(&usable, trust);
+    let (mut incidents, unattributed, more, seen) = incident::build(&usable, trust);
     notes.extend(more);
     let (approvals, more) = approval::build(&usable);
     notes.extend(more);
+    let authorizations = authorization::build(&usable, trust, &seen, &approvals, truncated);
+    drop(seen);
+    let rules = if usable
+        .iter()
+        .any(|event| event.version >= pasu_events::AUTHORIZATION_VERSION)
+    {
+        RULES
+    } else {
+        LEGACY_RULES
+    };
     if truncated {
         for incident in &mut incidents {
             incident.complete = false;
@@ -263,10 +292,11 @@ pub fn analyze(records: &[Event], trust: Trust<'_>, limits: Limits) -> Analysis 
         })
         .collect();
     Analysis {
-        rules: RULES,
+        rules,
         incidents,
         unattributed,
         approvals,
+        authorizations,
         unlinked,
         gaps,
         notes,

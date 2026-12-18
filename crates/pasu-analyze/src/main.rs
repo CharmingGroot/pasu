@@ -89,6 +89,16 @@ struct Replay {
     /// None by default.
     #[clap(long, value_name = "SOURCE")]
     broker: Vec<String>,
+    /// A host collector whose run evidence and target evidence are read
+    /// apart, for records of contract version 4. None by default: a source
+    /// name in a record gives it no trust. Name one only for input whose
+    /// path to this program you authenticated as that collector's.
+    #[clap(long, value_name = "SOURCE")]
+    host_source: Vec<String>,
+    /// A guard source whose authorization scopes, answers and withdrawals
+    /// are compared with what ran. None by default.
+    #[clap(long, value_name = "SOURCE")]
+    authorization_source: Vec<String>,
     /// The most records analyzed. The rest are reported as left out.
     #[clap(long, default_value_t = 100_000)]
     limit: usize,
@@ -256,8 +266,11 @@ fn main() -> anyhow::Result<()> {
                 .launcher
                 .iter()
                 .chain(&opt.broker)
+                .chain(&opt.host_source)
+                .chain(&opt.authorization_source)
                 .any(|source| source == OTLP_SOURCE),
-        "{OTLP_SOURCE} is the source of OTLP/JSON input and cannot be a --launcher or a --broker"
+        "{OTLP_SOURCE} is the source of OTLP/JSON input and cannot be a --launcher, a --broker, \
+         a --host-source or an --authorization-source"
     );
     // Checked before any input is opened: one time is given for every file.
     let collected = opt
@@ -277,11 +290,19 @@ fn main() -> anyhow::Result<()> {
     }
     let launchers: Vec<&str> = opt.launcher.iter().map(String::as_str).collect();
     let brokers: Vec<&str> = opt.broker.iter().map(String::as_str).collect();
+    let hosts: Vec<&str> = opt.host_source.iter().map(String::as_str).collect();
+    let authorizers: Vec<&str> = opt
+        .authorization_source
+        .iter()
+        .map(String::as_str)
+        .collect();
     let analysis = analyze(
         &input.records,
         Trust {
             launchers: &launchers,
             brokers: &brokers,
+            hosts: &hosts,
+            authorizers: &authorizers,
         },
         Limits { records: opt.limit },
     );

@@ -1,9 +1,11 @@
 # Run evidence and target evidence
 
-**Proposed.** Nothing on this page is implemented. It is the design for
-[#193](https://github.com/CharmingGroot/pasu/issues/193), written before any
-code, and its open points are listed at the end. Until they are decided, the
-[evidence levels](observation.md#evidence-levels) of v0.5 are the contract.
+**Read and replayed, not yet written.** The design for
+[#193](https://github.com/CharmingGroot/pasu/issues/193). `pasu-events` reads the axes
+as part of [contract version 4](events.md), and `pasu-correlation` applies
+them under the rules `pasu-correlation/3`. No collector writes them yet. For
+records of versions 1 to 3 the
+[evidence levels](observation.md#evidence-levels) of v0.5 are unchanged.
 
 ## What v0.5 does, and what it costs
 
@@ -176,18 +178,30 @@ decided.
 Shown by this page and its data: the v0.5 levels of the eleven controls for
 records of version 2, and that they are tied to the rules identifier.
 
-Not shown, and left to step 2 and later: a producer of the new records, a
-reader of them, a measurement on Linux, and a replay of records of each
-earlier version.
+Shown since the reader: the six controls of [`controls/v4`](controls/v4),
+replayed by `pasu-correlation`, with an earlier record beside a record of
+version 4 in one run, and the eleven controls of v0.5 replayed under their
+own rules with a host collector named.
 
-## Open points
+Not shown: a producer of the new records, a measurement on Linux, and a
+replay of records of versions 1 and 3.
 
-These are decided on the issue before step 2 starts.
+## Decisions
 
-1. **The rules identifier.** Its name, and whether the analysis keeps both
-   rules selectable or applies the new ones to records of version 4 only.
-2. **Naming host collectors.** How the one who runs the analysis names them:
-   an option beside `--broker`, or a fixed list of the sources of
-   `pasu-observe`.
-3. **A record refused for its axes.** Whether it is counted with the
-   rejected rows of the input or reported as a gap of the run.
+Recorded on the [issue](https://github.com/CharmingGroot/pasu/issues/193) and used above:
+
+1. The rules are `pasu-correlation/3` and there is no option to choose.
+   Records of versions 1 to 3 alone are analyzed under `pasu-correlation/2`.
+   A replay that holds a record of version 4 states `/3`, and every earlier
+   record in it keeps the reading it had: nothing it says is raised. A
+   membership states whether its axes were read apart.
+2. Host collectors are named with `--host-source`, which may be given more
+   than once and has no default. Naming one rests on the path the input came
+   by: a record of the same source name from an application is not raised.
+3. A record that is not whole, or whose overall quality is above an axis, is
+   refused where it is read and counted once as rejected. The replay is then
+   not complete. Nothing the refused line says places a gap in a run.
+
+[`controls/expected-v0.6.json`](controls/expected-v0.6.json) holds the levels of the
+controls in [`controls/v4`](controls/v4) under `pasu-correlation/3`, with
+whether each action was read by its axes or by its one quality.

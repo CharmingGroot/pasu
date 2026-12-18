@@ -133,7 +133,7 @@ fn input_that_was_not_read_is_told_apart_from_no_answer() {
             json!({"request_id":"request","response_kind":"expired"}),
         ),
         // A version this reader does not know.
-        with(allow(), |v| v["version"] = json!(4)),
+        with(allow(), |v| v["version"] = json!(5)),
         // Refused for naming nobody, and naming somebody.
         decision(
             "a",

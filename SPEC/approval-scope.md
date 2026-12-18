@@ -1,8 +1,10 @@
 # The scope in force when a call was approved
 
-**Proposed.** Nothing on this page is implemented. It is the design for
-[#168](https://github.com/CharmingGroot/pasu/issues/168), written before any code, with
-the decisions taken on the issue listed at the end. Until a reader exists, a
+**Read and replayed, not yet written.** The design for
+[#168](https://github.com/CharmingGroot/pasu/issues/168), with the decisions taken on
+the issue listed at the end. `pasu-events` reads the scope and its withdrawal
+as part of [contract version 4](events.md), and `pasu-analyze replay` prints
+the result for each call scope. No guard writes these records yet: a
 decision record says a verdict and, since [approval](approval.md), who
 answered.
 
@@ -273,6 +275,41 @@ its expected result, and `test_scope_controls.py` checks them with a
 reference comparison. The reference is there to keep the cases and this
 page together. It reads no event contract and is no part of a guard.
 
+## How the records are read
+
+The comparison above is stated for a scope, an answer and a run. In records
+it rests on these, and on nothing else:
+
+| Part | Record |
+| --- | --- |
+| The scope and its issuer | An `authorization_scope` of level `call`. The issuer is its source, which must be named with `--authorization-source` |
+| The decision | The `decision` record the scope names, of the same source. Its `cause` names the call |
+| The answer | The approval of [events](events.md#reading-approvals-back) for the scope's request key: one request and one answer of the issuer's source that agree. The request is the scope's decision |
+| The run of the scope | A lifetime a launcher recorded for the scope's host, boot, cgroup and generation |
+| The request that ran | One worker a trusted broker recorded for the same call in that run. Its start record names the tool and gives the time |
+| What it did | Host records confirmed inside that worker. A path or a program is resolved, and a host is a name, only on a record of a named host collector whose target evidence is `observed`. An address is no name |
+| The policy at the run | The latest `authorization_scope` of level `run` that the issuer recorded for that run before the request ran |
+| A withdrawal | An `authorization_revoked` of the issuer that names the scope |
+
+A request did not run only when the run holds no worker and no host record
+outside one, and no worker anywhere names the call. Otherwise something ran
+that is tied to nothing, and the result is not comparable.
+
+Where some input was not read, a scope is not reported as inside and a
+request not as one that never ran: the withdrawal, or the run, may be among
+what was refused. The result is then not comparable, with the reason
+`input_incomplete`.
+
+A guard records the time of a decision on the unix clock and a launcher
+records a run on the boot clock. Until a trusted record relates the two, an
+answer or a period on the unix clock cannot be ordered against a run, and
+the result is unknown. The cases are replayed with every time of a case on
+one clock.
+
+[`scope-controls/wire.json`](scope-controls/wire.json) holds every case as such
+records, written by `scope_wire.py`, and `pasu-analyze` replays them. A case
+with a record the reader refuses says so in `wire`.
+
 ## What never enters a record
 
 No prompt, no argument text, no credential and no response body. A scope
@@ -288,8 +325,8 @@ work.
    dimensions are `not_specified` in every expected scope, and the path,
    period and child program cases use a scope written by hand. No policy
    syntax is added for them.
-2. The record form and its reader. The four-field audit line and the
-   independence of the two contracts
+2. The record form and its reader. Done: contract version 4. The four-field
+   audit line and the independence of the two contracts
    ([#115](https://github.com/CharmingGroot/pasu/issues/115)) stay as they are.
 3. The guard or its audit adapter ties each decision to the scope record.
 4. Replay of one incident before and after the policy changed, giving the
@@ -306,9 +343,8 @@ form belongs to `pasu-events`, the reading of a rule's conditions and its
 place to `pasu-rules`, and the tie between a decision and its scope to the
 audit adapter.
 
-No event contract and no lock file changes with this page. The reader of
-version 4 is one change for both designs and follows the review of these
-cases.
+The reader of version 4 is one change for both designs. No package is
+added and no dependency changes, so the lock files are as they were.
 
 ## What is shown, and what is not
 
@@ -316,9 +352,13 @@ Shown: that the synthetic policies are read by `pasu-rules`, the expected
 scope of each of their rules, and the expected result of each case under the
 reference comparison.
 
-Not shown, and left to step 2 and later: a scope record written by a guard,
-its reader, a replay of a real run, a withdrawal record, and a change of
-policy during a run.
+Shown since the reader: every case replayed by `pasu-analyze` from records
+of contract version 4, with the result and its reason, and the records of a
+case that the reader refuses.
+
+Not shown: a scope or a withdrawal written by a guard, a replay of a real
+run, a change of policy during a run on a real host, and the view of a path
+as a Linux collector records it.
 
 ## Decisions
 

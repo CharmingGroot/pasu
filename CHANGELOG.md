@@ -40,6 +40,20 @@ All notable changes to pasu are documented here. The format follows
   rules are now `pasu-correlation/2` and `Analysis` gains `approvals`.
   ([#159](https://github.com/CharmingGroot/pasu/issues/159))
 
+- **`pasu-events` reads contract version 4.** `Event` gains
+  `evidence_quality`, `view`, `authorization` and `revokes`, and `Kind` gains
+  `AuthorizationScope` and `AuthorizationRevoked`. Code that builds an
+  `Event` with a struct literal must set the fields, and a `match` on `Kind`
+  needs the two kinds. Nothing writes version 4 yet.
+  `pasu_correlation::RULES` is now `pasu-correlation/3` and applies once a
+  record of version 4 is read. Records of versions 1 to 3 alone are analyzed
+  under `LEGACY_RULES`, `pasu-correlation/2`, as before. `Trust` gains
+  `hosts` and `authorizers`, `Membership` gains `axes` and `Analysis` gains
+  `authorizations`. `pasu-analyze replay` takes `--host-source` and
+  `--authorization-source`, both empty by default.
+  ([#168](https://github.com/CharmingGroot/pasu/issues/168),
+  [#193](https://github.com/CharmingGroot/pasu/issues/193))
+
 - **`pasu_core::AuditRecord` gains `call`.** Code that builds an
   `AuditRecord` with a struct literal must set it; `AuditRecord::new` is
   unchanged. The field is not serialized, so the four-field JSON line is the

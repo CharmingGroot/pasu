@@ -191,6 +191,17 @@ its output for the shared-worker control. The launcher source is trusted by
 default and a broker source only when named. The operator authenticates the
 files before naming a source.
 
+Two more kinds of source are named for records of contract version 4, and
+neither has a default. `--host-source` names a host collector whose
+[run and target evidence](evidence-axes.md) are read apart.
+`--authorization-source` names a guard whose [scopes](approval-scope.md),
+answers and withdrawals are compared with what ran. A source that is not
+named is read as it always was: its axes are ignored and its scopes are
+listed and compared with nothing. Records of versions 1 to 3 alone are
+analyzed under `pasu-correlation/2`. Once a record of version 4 is among the
+input the result states `pasu-correlation/3`, and every earlier record in it
+is still read as before.
+
 ```sh
 pasu-analyze replay --events run.jsonl --journal journal.db --format json
 ```

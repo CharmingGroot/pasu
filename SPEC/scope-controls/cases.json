@@ -1,5 +1,5 @@
 {
-  "note": "Synthetic. Times are small numbers on a named clock, [from, until) and [ns, ns + precision_ns). No record here is of an event contract. A path, host and program condition beyond what a policy states today is written by hand.",
+  "note": "Synthetic. Times are small numbers on a named clock, [from, until) and [ns, ns + precision_ns). No record here is of an event contract. A path, host and program condition beyond what a policy states today is written by hand. `wire` is stated where a record of the case is one the reader of version 4 refuses: how many, and what is then reported for the scope.",
   "cases": [
     {
       "name": "rule-allows-with-no-approval",
@@ -2977,7 +2977,11 @@
         "host": null,
         "program": null
       },
-      "expected": "not_comparable"
+      "expected": "not_comparable",
+      "wire": {
+        "rejected": 1,
+        "result": "not_comparable"
+      }
     },
     {
       "name": "withdrawal-clock-not-comparable",
@@ -7476,7 +7480,11 @@
         "host": null,
         "program": null
       },
-      "expected": "not_comparable"
+      "expected": "not_comparable",
+      "wire": {
+        "rejected": 1,
+        "result": "not_comparable"
+      }
     },
     {
       "name": "withdrawal-with-an-empty-scope",
@@ -7591,7 +7599,11 @@
         "host": null,
         "program": null
       },
-      "expected": "not_comparable"
+      "expected": "not_comparable",
+      "wire": {
+        "rejected": 1,
+        "result": "not_comparable"
+      }
     },
     {
       "name": "withdrawal-with-an-identifier-and-no-source",
@@ -7708,7 +7720,11 @@
         "host": null,
         "program": null
       },
-      "expected": "not_comparable"
+      "expected": "not_comparable",
+      "wire": {
+        "rejected": 1,
+        "result": "not_comparable"
+      }
     },
     {
       "name": "withdrawal-with-a-source-and-no-identifier",
@@ -7825,7 +7841,11 @@
         "host": null,
         "program": null
       },
-      "expected": "not_comparable"
+      "expected": "not_comparable",
+      "wire": {
+        "rejected": 1,
+        "result": "not_comparable"
+      }
     },
     {
       "name": "path-with-no-namespace-identifier-on-either-side",
@@ -7930,7 +7950,11 @@
         "host": null,
         "program": null
       },
-      "expected": "not_comparable"
+      "expected": "not_comparable",
+      "wire": {
+        "rejected": 2,
+        "result": "scope_refused"
+      }
     },
     {
       "name": "program-with-no-namespace-identifier-on-either-side",
@@ -8035,7 +8059,11 @@
           }
         }
       },
-      "expected": "not_comparable"
+      "expected": "not_comparable",
+      "wire": {
+        "rejected": 2,
+        "result": "scope_refused"
+      }
     },
     {
       "name": "path-with-no-namespace-start-on-either-side",
@@ -8140,7 +8168,11 @@
         "host": null,
         "program": null
       },
-      "expected": "not_comparable"
+      "expected": "not_comparable",
+      "wire": {
+        "rejected": 2,
+        "result": "scope_refused"
+      }
     },
     {
       "name": "program-with-no-namespace-start-on-either-side",
@@ -8245,7 +8277,11 @@
           }
         }
       },
-      "expected": "not_comparable"
+      "expected": "not_comparable",
+      "wire": {
+        "rejected": 2,
+        "result": "scope_refused"
+      }
     },
     {
       "name": "path-with-no-namespace-on-either-side",
@@ -8346,7 +8382,11 @@
         "host": null,
         "program": null
       },
-      "expected": "not_comparable"
+      "expected": "not_comparable",
+      "wire": {
+        "rejected": 2,
+        "result": "scope_refused"
+      }
     },
     {
       "name": "expired-and-withdrawn",

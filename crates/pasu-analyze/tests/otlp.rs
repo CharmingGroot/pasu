@@ -374,11 +374,17 @@ fn the_collection_time_is_given_and_never_guessed() {
 fn the_otlp_source_cannot_be_trusted_as_a_launcher_or_a_broker() {
     let dir = tempfile::tempdir().unwrap();
     let file = write(dir.path(), "trace.json", &export(None, vec![]));
-    for flag in ["--launcher", "--broker"] {
+    // Nor a host collector's, nor a guard's that states what was allowed.
+    for flag in [
+        "--launcher",
+        "--broker",
+        "--host-source",
+        "--authorization-source",
+    ] {
         let (ok, _, stderr) = otlp(&[&file], &[flag, "app.otlp"]);
         assert!(!ok, "{flag}");
         assert!(
-            stderr.contains("cannot be a --launcher or a --broker"),
+            stderr.contains("cannot be a --launcher, a --broker"),
             "{stderr}"
         );
     }
@@ -766,6 +772,7 @@ fn the_order_of_the_inputs_changes_nothing() {
         let trust = Trust {
             launchers: &[],
             brokers: &[],
+            ..Trust::default()
         };
         let analysis = analyze(&input.records, trust, Limits { records: 10_000 });
         let mut out = report(&input, &analysis);

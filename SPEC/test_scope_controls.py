@@ -8,6 +8,7 @@ import hashlib
 import json
 import pathlib
 import re
+import sys
 import unittest
 
 ROOT = pathlib.Path(__file__).parent / "scope-controls"
@@ -417,6 +418,48 @@ class CasesTest(unittest.TestCase):
             self.assertEqual(case["scope"]["policy"]["semantics_version"], 1, case["name"])
             for withdrawal in case["withdrawals"]:
                 self.assertLessEqual(set(withdrawal), {"issuer", "scope", "at"}, case["name"])
+
+
+class WireTest(unittest.TestCase):
+    """The cases as records of contract version 4. The replay of them is
+    checked by `pasu-analyze`."""
+
+    @classmethod
+    def setUpClass(cls):
+        sys.path.insert(0, str(pathlib.Path(__file__).parent))
+        import scope_wire
+
+        cls.built = scope_wire.build()
+        cls.kept = json.loads((ROOT / "wire.json").read_text())
+        cls.cases = json.loads((ROOT / "cases.json").read_text())["cases"]
+
+    def test_the_records_in_the_tree_are_the_ones_the_cases_give(self):
+        self.assertEqual(self.kept, self.built, "run python3 -B SPEC/scope_wire.py --write")
+
+    def test_every_case_has_its_records_and_its_expected_result(self):
+        self.assertEqual([c["name"] for c in self.kept["cases"]], [c["name"] for c in self.cases])
+        for wire, case in zip(self.kept["cases"], self.cases):
+            refused = case.get("wire")
+            if refused is None:
+                self.assertEqual((wire["expected"], wire["rejected"]), (case["expected"], 0), case["name"])
+                continue
+            # A case with a record the reader refuses says how many, and
+            # is never one that was inside.
+            self.assertGreater(refused["rejected"], 0, case["name"])
+            self.assertIn(refused["result"], ("not_comparable", "scope_refused"), case["name"])
+            self.assertEqual(case["expected"], "not_comparable", case["name"])
+
+    def test_no_record_holds_text_of_a_call(self):
+        text = json.dumps(self.kept)
+        for word in ("prompt", "argument", "credential", "token", "body"):
+            self.assertNotIn(f'"{word}', text)
+
+    def test_only_the_named_sources_are_trusted(self):
+        for wire in self.kept["cases"]:
+            for role, sources in wire["trust"].items():
+                self.assertLessEqual(len(sources), 1, wire["name"])
+                for source in sources:
+                    self.assertNotIn(source, ("app.otlp", "app.net", "unverified.guard", "another-server"), f'{wire["name"]} {role}')
 
 
 if __name__ == "__main__":
