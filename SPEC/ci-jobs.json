@@ -4,9 +4,7 @@
     "check": "formatting and the SPEC checks run on every pull request"
   },
   "docs": [
-    "AGENTS.md",
     "CHANGELOG.md",
-    "CLAUDE.md",
     "CODE_OF_CONDUCT.md",
     "CONTRIBUTING.md",
     "README.en.md",
