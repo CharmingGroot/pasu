@@ -1,0 +1,29 @@
+# Rules for `pasu-analyze replay --rules`. See SPEC/run-rules.md.
+rules:
+  # The process that opened a watched file, or one it started, connects.
+  - id: open-then-connect
+    version: 1
+    events:
+      - { as: open, kind: file_access }
+      - { as: connect, kind: connect_attempt }
+    relate: [{ same: entity, of: [open, connect] }]
+    time: [{ from: open, to: connect, max: 30s }]
+    emit: { kind: opened_and_connected, entity: connect }
+
+  - id: open-then-child-connects
+    version: 1
+    events:
+      - { as: open, kind: file_access }
+      - { as: connect, kind: connect_attempt }
+    relate: [{ linked: spawned, from: open, to: connect, hops: 5 }]
+    time: [{ from: open, to: connect, max: 30s }]
+    emit: { kind: opened_and_connected, entity: connect }
+
+  - id: many-destinations
+    version: 1
+    events:
+      - as: connect
+        kind: connect_attempt
+        count: { gte: 20, distinct: host }
+        span: 1m
+    emit: { kind: many_destinations, entity: connect }

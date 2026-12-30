@@ -12,7 +12,15 @@ description = "Replay stored pasu records read-only and print per-run relations 
 name = "pasu-analyze"
 path = "src/main.rs"
 
+[features]
+# Evaluates an operator's chainette rules over each run. Needs Rust 1.89,
+# above the MSRV of the workspace, so it is off by default.
+rules = ["dep:chainette", "dep:yaml_serde"]
+
 [dependencies]
+# Pinned: a rule result names the engine that produced it.
+chainette = { version = "=0.6.0", optional = true, features = ["yaml"] }
+yaml_serde = { workspace = true, optional = true }
 pasu-events.workspace = true
 pasu-correlation.workspace = true
 pasu-journal.workspace = true
@@ -25,3 +33,7 @@ serde_json.workspace = true
 [dev-dependencies]
 sqlite = { version = "0.37.4", features = ["bundled"] }
 tempfile = "3"
+
+[[test]]
+name = "rules"
+required-features = ["rules"]
