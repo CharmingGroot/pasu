@@ -31,12 +31,45 @@ describes the format. The engine is pinned to 0.6.0, and the report names it.
 - Only host records the analysis placed in the run are used, on the boot
   clock. Tool requests, decisions and approvals are on another clock or name
   no process, and are not compared with them.
-- A rule cannot compare a path or a host with a fixed text. Classifying
-  records by such values before the rules is the next step of #228.
+- A rule cannot compare a path or a host with a fixed text. A
+  [classification](#classification) can, and gives the record a tag.
 - A rule file is read before any input. A faulty one, a file over 1 MiB, a
   link other than `spawned` or a group ends the program with an error.
 - `valid` is an error as well. The records are on the boot clock, so a period
   of dates would leave a rule without a match and without a notice.
+
+## Classification
+
+`--classify` takes one [moldette](https://github.com/CharmingGroot/moldette)
+configuration, which gives records tags and values before the rules:
+
+```sh
+cargo run -p pasu-analyze --features rules -- \
+  replay --events run.jsonl \
+  --classify SPEC/examples/run-classification.yaml \
+  --rules SPEC/examples/run-labelled-rules.yaml
+```
+
+It reads one JSON object per record with `kind`, and `path` or `host` and
+`port`, as the table above describes them.
+
+| Schema field | Result |
+| --- | --- |
+| `tag` | A tag, or one for each item when the field is a list |
+| Any other | A value of that name: `int` and `float` as a number, `string`, `bool` and `ip` as a text |
+
+- A classification only adds. The names `kind`, `entity`, `path`, `host`,
+  `port` and `call` are refused, so no configuration can replace what the
+  analysis gave or hide a record from a rule.
+- A record without a tag is classified. One the configuration cannot read, or
+  that lacks a required field, is counted in `unclassified`, keeps its kind
+  and makes the matches of the run candidates.
+- `backtrack_steps`, lists other than `tag` and `timestamp` fields are errors.
+- A pattern compares the path as it was recorded. A relative path, a link or
+  `..` can name a file that no pattern describes, so a missing tag is no
+  evidence that the file was not opened.
+- The engine is pinned to 0.28.0. `moldette check` and `moldette explain`
+  test a configuration outside of pasu.
 
 ## Levels
 
@@ -50,6 +83,7 @@ A match is `matched` or `candidate`. It is a candidate for any reason in `why`:
 | `records_not_used` | Records in conflict or refused by the contract. Which run they were about is not known. |
 | `records_left_out` | Members without a process or on another clock |
 | `input_incomplete` | Part of the input was not read |
+| `records_not_classified` | The classification could not read a record of the run |
 | `order_not_resolved` | Two of its records could have occurred in either order |
 
 The engine compares whole milliseconds, so two records of one millisecond are
@@ -67,8 +101,10 @@ cause, so it is always a candidate, and one without a record has an empty list.
 | Key | Content |
 | --- | --- |
 | `engine`, `rules` | The engine and every rule with its version |
+| `classifier` | The classification engine with the name and version of the schema, or null |
 | `disabled` | Rules with `enabled: false`. They were not evaluated. |
 | `runs[].evaluated`, `candidates`, `left_out` | Members given to the engine, how many of them are candidates, and members it was not given |
+| `runs[].unclassified`, `tags` | Records the classification could not read, and how many records have each tag |
 | `runs[].findings` | Every event a rule created: the rule, its version, the process, the records of each pattern, `used` when another rule took it, `level` and `why` |
 | `runs[].groups` | What `cause` rules put together |
 | `runs[].pending` | Matches in a run with no end that a later record could prevent |

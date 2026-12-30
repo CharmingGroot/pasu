@@ -826,3 +826,268 @@ fn a_period_of_dates_is_refused() {
         assert!(err.contains("boot clock"), "{err}");
     }
 }
+
+/// Labels for the tests: a tag by path or host, and a value of each type.
+const LABELS: &str = r#"
+schemas:
+  - name: labels
+    version: 4
+    fields:
+      - {name: tag, type: string}
+      - {name: area, type: string}
+      - {name: weight, type: int}
+parser:
+  format: json
+  fields: {kind: /kind, path: /path, host: /host, port: /port}
+mapper:
+  schema: {name: labels, version: 4}
+  classifiers:
+    - from: path
+      fields: [tag, area, weight]
+      rules:
+        - {pattern: '^/srv/', values: {tag: watched, area: data, weight: 3}}
+  rules: []
+resp:
+  schema: {name: labels, version: 4}
+"#;
+
+const WATCHED: &str = "
+rules:
+  - id: watched-then-connect
+    events:
+      - { as: open, kind: file_access, tag: watched }
+      - { as: connect, kind: connect_attempt }
+    relate: [{ same: entity, of: [open, connect] }]
+    time: [{ from: open, to: connect, max: 10s }]
+    emit: { kind: found, entity: connect }
+";
+
+fn classified(labels: &str, rules: &str, records: &[Value]) -> (bool, Value, String) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("labels.yaml");
+    std::fs::write(&path, labels).unwrap();
+    let args = ["--format", "json", "--classify", path.to_str().unwrap()];
+    let (ok, out, err) = run(dir.path(), &[rules], records, &args);
+    (ok, serde_json::from_str(&out).unwrap_or(Value::Null), err)
+}
+
+#[test]
+fn a_rule_can_ask_for_a_tag_that_a_configuration_gave() {
+    let mut elsewhere = open("other", 11 * SECOND, 11, 7);
+    elsewhere["target"]["path"] = json!("/usr/share/srv/data");
+    let records = one_run(&[
+        open("o", 10 * SECOND, 11, 7),
+        elsewhere,
+        connect("c", 12 * SECOND, 11, 7),
+    ]);
+    let (ok, report, err) = classified(LABELS, WATCHED, &records);
+    assert!(ok, "{err}");
+    assert_eq!(
+        report["rule_findings"]["classifier"],
+        json!({"engine": "moldette/0.28.0", "schema": "labels", "version": 4})
+    );
+    let run = of_run(&report, "run-1");
+    assert_eq!(run["tags"], json!({"watched": 1}));
+    assert_eq!(run["unclassified"], 0);
+    let findings = run["findings"].as_array().unwrap();
+    assert_eq!(findings.len(), 1);
+    assert_eq!(findings[0]["records"]["open"], json!(["pasu.ebpf/o"]));
+    // A record that no pattern applies to is classified: it has no tag.
+    assert_eq!(findings[0]["level"], "matched");
+    // The control: without the tag both opens are there to match.
+    let (_, report, _) = classified(LABELS, OPEN_THEN_CONNECT, &records);
+    let findings = &of_run(&report, "run-1")["findings"];
+    assert_eq!(findings.as_array().unwrap().len(), 2);
+}
+
+#[test]
+fn a_configuration_adds_values_and_hides_nothing() {
+    let rules = "
+rules:
+  - id: by-value
+    events: [{ as: o, kind: file_access, count: { gte: 1 }, span: 1m }]
+    relate: [{ same: area, of: [o] }]
+    emit: { kind: seen, entity: o }
+  - id: by-path
+    events: [{ as: o, kind: file_access, count: { gte: 1 }, span: 1m }]
+    relate: [{ same: path, of: [o] }]
+    emit: { kind: seen_path, entity: o }
+";
+    let records = one_run(&[open("o", 10 * SECOND, 11, 7)]);
+    let (ok, report, err) = classified(LABELS, rules, &records);
+    assert!(ok, "{err}");
+    let findings = of_run(&report, "run-1")["findings"].as_array().unwrap();
+    assert_eq!(findings.len(), 2, "{findings:?}");
+    // The value is the configuration's: without it only the path is there.
+    let without = self::report(rules, &records);
+    let findings = of_run(&without, "run-1")["findings"].as_array().unwrap();
+    assert_eq!(findings.len(), 1);
+    assert_eq!(findings[0]["rule"], "by-path");
+    assert_eq!(without["rule_findings"]["classifier"], Value::Null);
+}
+
+#[test]
+fn a_record_the_configuration_cannot_read_is_counted_and_lowers_matches() {
+    // The schema requires an area, which a connection has none of.
+    let strict = LABELS.replace(
+        "{name: area, type: string}",
+        "{name: area, type: string, required: true}",
+    );
+    let (ok, report, err) = classified(
+        &strict,
+        WATCHED,
+        &one_run(&[
+            open("o", 10 * SECOND, 11, 7),
+            connect("c", 12 * SECOND, 11, 7),
+        ]),
+    );
+    assert!(ok, "{err}");
+    let run = of_run(&report, "run-1");
+    assert_eq!(run["unclassified"], 1);
+    // The record keeps its kind, so the rule still sees it.
+    let findings = run["findings"].as_array().unwrap();
+    assert_eq!(findings.len(), 1);
+    assert_eq!(findings[0]["why"], json!(["records_not_classified"]));
+}
+
+#[test]
+fn a_configuration_that_rules_cannot_use_stops_the_program() {
+    let field = |name: &str, ty: &str| {
+        LABELS
+            .replace(
+                "{name: area, type: string}",
+                &format!("{{name: {name}, type: {ty}}}"),
+            )
+            .replace("[tag, area, weight]", "[tag, weight]")
+            .replace("area: data, ", "")
+            .replace(
+                "rules: []",
+                &format!("rules: [{{target: {name}, from: path}}]"),
+            )
+    };
+    let records = one_run(&[]);
+    // The control: the replacements give a configuration that is accepted.
+    let (ok, _, err) = classified(&field("area", "string"), WATCHED, &records);
+    assert!(ok, "{err}");
+    for (labels, expected) in [
+        (field("path", "string"), "reserved"),
+        (field("kind", "string"), "reserved"),
+        (field("call", "string"), "reserved"),
+        (field("when_seen", "timestamp"), "timestamp"),
+        (
+            LABELS.replace("name: tag, type: string", "name: tag, type: int"),
+            "tag",
+        ),
+        (
+            format!("{LABELS}limits: {{backtrack_steps: 1000}}\n"),
+            "backtrack_steps",
+        ),
+        (LABELS.replace("'^/srv/'", "'^/srv/('"), "labels.yaml"),
+        ("schemas: []".to_string(), "labels.yaml"),
+        ("# ".repeat(600_000), "larger"),
+    ] {
+        let (ok, _, err) = classified(&labels, WATCHED, &records);
+        assert!(!ok, "{labels}");
+        assert!(err.contains(expected), "{expected}: {err}");
+    }
+}
+
+#[test]
+fn a_classification_needs_rules() {
+    let out = Command::new(BIN)
+        .args(["replay", "--events", "x", "--classify", "y"])
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    assert!(String::from_utf8(out.stderr).unwrap().contains("--rules"));
+}
+
+#[test]
+fn the_example_classification_labels_what_it_describes() {
+    let example = |name: &str| {
+        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../SPEC/examples");
+        std::fs::read_to_string(path.join(name)).unwrap()
+    };
+    let (labels, rules) = (
+        example("run-classification.yaml"),
+        example("run-labelled-rules.yaml"),
+    );
+    for (path, host, expected) in [
+        ("/srv/private/key", "192.0.2.10", 1),
+        ("/home/app/.env", "192.0.2.10", 1),
+        ("/srv/private-notes", "192.0.2.10", 0),
+        ("/srv/private/key", "10.0.0.8", 0),
+    ] {
+        let mut opened = open("o", 10 * SECOND, 11, 7);
+        opened["target"]["path"] = json!(path);
+        let mut connected = connect("c", 12 * SECOND, 11, 7);
+        connected["target"]["endpoint"]["host"] = json!(host);
+        let (ok, report, err) = classified(&labels, &rules, &one_run(&[opened, connected]));
+        assert!(ok, "{err}");
+        let run = of_run(&report, "run-1");
+        assert_eq!(run["unclassified"], 0);
+        assert_eq!(
+            run["findings"].as_array().unwrap().len(),
+            expected,
+            "{path} {host}"
+        );
+    }
+}
+
+/// The report names the engines. The names are constants, and the lock file
+/// says what was built.
+#[test]
+fn the_engines_of_the_report_are_the_ones_that_were_built() {
+    let lock =
+        std::fs::read_to_string(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../Cargo.lock"))
+            .unwrap();
+    for engine in [pasu_analyze::rules::ENGINE, pasu_analyze::classify::ENGINE] {
+        let (name, version) = engine.split_once('/').unwrap();
+        assert!(
+            lock.contains(&format!("name = \"{name}\"\nversion = \"{version}\"\n")),
+            "{engine}"
+        );
+    }
+}
+
+#[test]
+fn a_list_gives_several_tags_and_an_int_is_a_number() {
+    let labels = LABELS
+        .replace(
+            "{name: tag, type: string}",
+            "{name: tag, type: string, list: true}",
+        )
+        .replace("tag: watched", "tag: 'watched,shared,watched'")
+        .replace("[tag, area, weight]", "[labels, area, weight]")
+        .replace("{tag: '", "{labels: '")
+        .replace(
+            "rules: []",
+            "rules: [{target: tag, from: labels, via: [{split: {separator: ','}}]}]",
+        );
+    let rules = "
+rules:
+  - id: heavy-and-shared
+    events: [{ as: o, kind: file_access, tag: shared, value: { weight: { gte: 3 } } }]
+    emit: { kind: heavy, entity: o }
+  - id: too-heavy
+    events: [{ as: o, kind: file_access, value: { weight: { gte: 4 } } }]
+    emit: { kind: heavier, entity: o }
+";
+    let records = one_run(&[open("o", 10 * SECOND, 11, 7)]);
+    let (ok, report, err) = classified(&labels, rules, &records);
+    assert!(ok, "{err}");
+    let run = of_run(&report, "run-1");
+    assert_eq!(run["tags"], json!({"shared": 1, "watched": 1}));
+    let findings = run["findings"].as_array().unwrap();
+    assert_eq!(findings.len(), 1);
+    assert_eq!(findings[0]["rule"], "heavy-and-shared");
+
+    // Another field cannot be a list: a rule compares one value.
+    let list = labels.replace(
+        "{name: area, type: string}",
+        "{name: area, type: string, list: true}",
+    );
+    let (ok, _, err) = classified(&list, rules, &records);
+    assert!(!ok);
+    assert!(err.contains("only tag can be one"), "{err}");
+}

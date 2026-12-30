@@ -1,0 +1,10 @@
+# Rules over the tags of run-classification.yaml. See SPEC/run-rules.md.
+rules:
+  - id: private-file-then-external
+    version: 1
+    events:
+      - { as: open, kind: file_access, tag: private_file }
+      - { as: connect, kind: connect_attempt, tag: external }
+    relate: [{ same: entity, of: [open, connect] }]
+    time: [{ from: open, to: connect, max: 30s }]
+    emit: { kind: private_file_then_external, entity: connect }

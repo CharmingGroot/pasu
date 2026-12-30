@@ -13,13 +13,14 @@ name = "pasu-analyze"
 path = "src/main.rs"
 
 [features]
-# Evaluates an operator's chainette rules over each run. Needs Rust 1.89,
-# above the MSRV of the workspace, so it is off by default.
-rules = ["dep:chainette", "dep:yaml_serde"]
+# Evaluates an operator's chainette rules over each run, with labels from a
+# moldette configuration. Needs Rust 1.89, above the MSRV of the workspace, so it is off by default.
+rules = ["dep:chainette", "dep:moldette", "dep:yaml_serde"]
 
 [dependencies]
-# Pinned: a rule result names the engine that produced it.
+# Pinned: a rule result names the engines that produced it.
 chainette = { version = "=0.6.0", optional = true, features = ["yaml"] }
+moldette = { version = "=0.28.0", optional = true }
 yaml_serde = { workspace = true, optional = true }
 pasu-events.workspace = true
 pasu-correlation.workspace = true

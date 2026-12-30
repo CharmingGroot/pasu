@@ -81,7 +81,8 @@ All notable changes to pasu are documented here. The format follows
   of each run by itself. The report gains `rule_findings` with the records
   behind every match, its level and what keeps it a candidate. No other part
   of the report changes, and no guard reads it. The feature is off by default
-  and needs Rust 1.89. See `SPEC/run-rules.md`.
+  and needs Rust 1.89. `--classify <file>` takes a moldette configuration that
+  gives the records tags and values for the rules. See `SPEC/run-rules.md`.
   ([#228](https://github.com/CharmingGroot/pasu/issues/228))
 - **`pasu-journal`**, an opt-in SQLite store for `pasu-events` records with a
   row limit, duplicate and conflict detection and replay from a durable cursor
