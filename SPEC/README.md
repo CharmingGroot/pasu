@@ -7,6 +7,8 @@ for [#116](https://github.com/CharmingGroot/pasu/issues/116). The
 [evidence levels](observation.md#evidence-levels) a reader may assign.
 See [CI job selection](ci.md) for which jobs a change reaches.
 See [approval](approval.md) for who may turn an `Ask` into an allow.
+See [design](design/README.md) (Korean) for the design of `pasu-server` and the
+desktop application, which includes parts that are not implemented.
 
 ## Responsibilities
 
