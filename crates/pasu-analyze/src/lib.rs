@@ -4,6 +4,8 @@
 //! [`pasu_journal::Reader`], which neither reads nor moves the consumer
 //! cursor, so this can run beside the guard that writes the journal.
 
+#[cfg(feature = "rules")]
+pub mod rules;
 pub mod run_chain;
 
 use std::collections::BTreeMap;

@@ -76,6 +76,13 @@ All notable changes to pasu are documented here. The format follows
 
 ### Added
 
+- **Rules over a run.** `pasu-analyze` built with its `rules` feature takes
+  `replay --rules <file>` and evaluates chainette rules over the host records
+  of each run by itself. The report gains `rule_findings` with the records
+  behind every match, its level and what keeps it a candidate. No other part
+  of the report changes, and no guard reads it. The feature is off by default
+  and needs Rust 1.89. See `SPEC/run-rules.md`.
+  ([#228](https://github.com/CharmingGroot/pasu/issues/228))
 - **`pasu-journal`**, an opt-in SQLite store for `pasu-events` records with a
   row limit, duplicate and conflict detection and replay from a durable cursor
   after a restart. It bundles SQLite 3.54.1 and refuses older runtimes. No

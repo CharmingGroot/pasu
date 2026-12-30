@@ -92,6 +92,22 @@ struct Replay {
     /// The most records analyzed. The rest are reported as left out.
     #[clap(long, default_value_t = 100_000)]
     limit: usize,
+    /// A file of chainette rules, evaluated over each run by itself. Only
+    /// host records confirmed as part of the run are used. A match raises no
+    /// level of the other results. Repeatable.
+    #[cfg(feature = "rules")]
+    #[clap(long, value_name = "FILE")]
+    rules: Vec<PathBuf>,
+    /// The most comparisons one rule may need in one run. A rule over it has
+    /// no result and is reported as skipped.
+    #[cfg(feature = "rules")]
+    #[clap(
+        long,
+        value_name = "N",
+        default_value_t = 1_000_000,
+        requires = "rules"
+    )]
+    rule_comparisons: u64,
     #[clap(long, value_enum, default_value_t = Format::Text)]
     format: Format,
 }
@@ -264,6 +280,14 @@ fn main() -> anyhow::Result<()> {
         .otlp_collected_unix_ns
         .map(pasu_analyze::otlp_collected)
         .transpose()?;
+    #[cfg(feature = "rules")]
+    let rules = match opt.rules.as_slice() {
+        [] => None,
+        paths => Some(pasu_analyze::rules::Rules::read(
+            paths,
+            opt.rule_comparisons,
+        )?),
+    };
     let mut input = Input::default();
     for path in &opt.events {
         input.read_events(path)?;
@@ -285,12 +309,28 @@ fn main() -> anyhow::Result<()> {
         },
         Limits { records: opt.limit },
     );
+    #[cfg(feature = "rules")]
+    let findings = rules
+        .map(|rules| rules.evaluate(&input.records, &analysis, input.whole()))
+        .transpose()?;
     match opt.format {
-        Format::Json => println!(
-            "{}",
-            serde_json::to_string_pretty(&report(&input, &analysis))?
-        ),
-        Format::Text => print!("{}", summary(&input, &analysis)),
+        Format::Json => {
+            #[cfg_attr(not(feature = "rules"), allow(unused_mut))]
+            let mut out = report(&input, &analysis);
+            // Absent without --rules, so a replay prints what it always did.
+            #[cfg(feature = "rules")]
+            if let Some(findings) = findings {
+                out["rule_findings"] = findings;
+            }
+            println!("{}", serde_json::to_string_pretty(&out)?);
+        }
+        Format::Text => {
+            print!("{}", summary(&input, &analysis));
+            #[cfg(feature = "rules")]
+            if let Some(findings) = &findings {
+                print!("{}", pasu_analyze::rules::summary(findings));
+            }
+        }
     }
     Ok(())
 }

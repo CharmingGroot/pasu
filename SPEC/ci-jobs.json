@@ -51,7 +51,7 @@
         "pasu-rules",
         "pasu-ui"
       ],
-      "features": "defaults; pasu-audit journal, otel; pasu-proxy journal, no defaults, pii-kr only, presidio only",
+      "features": "defaults; pasu-analyze rules; pasu-audit journal, otel; pasu-proxy journal, no defaults, pii-kr only, presidio only",
       "inputs": ["SPEC/**"],
       "produces": "none"
     },

@@ -35,7 +35,7 @@ a change to that target must not add. Tracked in [#175](https://github.com/Charm
 | Program | pasu-proxy | bin `pasu-proxy` | Wiring rules, UI, inspectors and sinks behind one listener | Kernel egress | Operators | pasu-rules, pasu-ui. Optional: pasu-audit |
 | Program | pasu-cli | bin `pasu` | Running one command in a dedicated cgroup under the kernel guard, and writing its run records | Model traffic, analysis | Operators | pasu-rules, pasu-audit, pasu-egress, pasu-events, pasu-observe, pasu-integrity |
 | Program | pasu-cli | bin `pasu-daemon` | Guarding a configured cgroup and serving the admin socket | Run records, analysis | Operators | pasu-rules, pasu-audit, pasu-egress |
-| Program | pasu-analyze | bin `pasu-analyze`, lib | Choosing input files and databases, reading them read-only, printing relations and chain checks | Writing any store, moving a cursor, changing a policy or a verdict | Operators | pasu-events, pasu-journal, pasu-correlation, pasu-observe, pasu-integrity |
+| Program | pasu-analyze | bin `pasu-analyze`, lib | Choosing input files and databases, reading them read-only, printing relations and chain checks. Optional `rules`: evaluating an operator's rules over each run | Writing any store, moving a cursor, changing a policy or a verdict | Operators | pasu-events, pasu-journal, pasu-correlation, pasu-observe, pasu-integrity |
 
 Where a rule is decided:
 
@@ -151,7 +151,7 @@ below.
 
 | Planned | Would own | Tracked in |
 | --- | --- | --- |
-| pasu-detection | Findings from single records and rule versions | Not scheduled |
+| pasu-detection | Findings from rules. Starts as the `rules` module of `pasu-analyze`, its only consumer | [#228](https://github.com/CharmingGroot/pasu/issues/228) |
 | Approval scope | Scope records and departures of a run or a call | [#168](https://github.com/CharmingGroot/pasu/issues/168), [#169](https://github.com/CharmingGroot/pasu/issues/169) |
 | Scoring | Scores and contributions from verdicts | [#121](https://github.com/CharmingGroot/pasu/issues/121) |
 | Improvement | Candidate evaluation | [#122](https://github.com/CharmingGroot/pasu/issues/122), no target |
@@ -196,6 +196,7 @@ The Linux rows require a Linux kernel and the eBPF toolchain to build and run.
 | Store and replay records | `-p pasu-journal` | SQLite store and events. No guard package. |
 | Chain a run record file | `-p pasu-integrity` | The chain format alone. No other pasu package, no SQLite. |
 | Relate records in memory | `-p pasu-correlation` | Relations and events. No SQLite, network runtime or eBPF toolchain. |
+| Analyze stored records with rules | `-p pasu-analyze --features rules` | The same and the [chainette](https://github.com/CharmingGroot/chainette) rule engine. Needs Rust 1.89. |
 | Analyze stored records | `-p pasu-analyze` | The program, correlation, journal, observe, integrity and events. Always links SQLite. No guard package. |
 | Embedded guard | `-p pasu-core` | Application supplies the rule engine and any sinks. |
 | Embedded YAML policy | `-p pasu-rules` | Rule engine and core. No network front end. |
