@@ -146,6 +146,7 @@ async fn status(State(app): State<Arc<App>>, headers: HeaderMap) -> Result<Respo
         "connectors": connectors,
         "correlation": {
             "as_of": correlation.as_of,
+            "took_ms": correlation.took_ms,
             "candidates": correlation.candidates.len(),
             "skipped": correlation.skipped,
             "invalid_events": correlation.invalid_events.len(),

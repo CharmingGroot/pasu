@@ -40,6 +40,8 @@ pub struct Correlation {
 /// What the last evaluation left open.
 #[derive(Clone, Debug, Default, Serialize)]
 pub struct Status {
+    /// How long the evaluation took, with reading and storing.
+    pub took_ms: u64,
     /// Until when the absence of an event is decided.
     pub as_of: Option<Millis>,
     pub candidates: Vec<Candidate>,
@@ -93,11 +95,13 @@ impl Correlation {
 
     /// Evaluates once and returns the number of new findings.
     pub fn step(&self, store: &Mutex<Store>, now: Millis) -> Result<usize, Failure> {
+        let started = Instant::now();
         let result = self.evaluate(store, now);
         let mut status = self.status.lock().unwrap_or_else(PoisonError::into_inner);
         match result {
             Ok((new, next)) => {
                 *status = next;
+                status.took_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
                 Ok(new)
             }
             Err(error) => {
@@ -152,6 +156,7 @@ impl Correlation {
         Ok((
             new,
             Status {
+                took_ms: 0,
                 as_of: Some(as_of),
                 candidates: evaluation.candidates,
                 skipped: evaluation.skipped,
