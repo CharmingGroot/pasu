@@ -459,7 +459,7 @@ async fn a_request_over_the_limit_is_refused_before_it_leaves() {
 async fn an_unreadable_request_is_refused_when_an_inspector_is_on() {
     let (base, seen) = upstream(Canned::json(json!({"choices": []}))).await;
     let app = proxy_with(base, Provider::OpenAi, |s| {
-        s.judge.inspectors = vec![Arc::new(pasu_inspect_pii_kr::PiiKr::builtin())];
+        s.judge.inspectors = vec![Arc::new(pasu_pii_kr::PiiKr::builtin())];
     });
     let req = post(
         "/v1/chat/completions",
@@ -479,7 +479,7 @@ async fn an_unreadable_request_is_refused_when_an_inspector_is_on() {
 async fn a_responses_prompt_is_inspected_not_refused() {
     let (base, seen) = upstream(Canned::json(responses_body(json!([])))).await;
     let app = proxy_with(base, Provider::OpenAi, |s| {
-        s.judge.inspectors = vec![Arc::new(pasu_inspect_pii_kr::PiiKr::builtin())];
+        s.judge.inspectors = vec![Arc::new(pasu_pii_kr::PiiKr::builtin())];
     });
     let resp = app.oneshot(responses_request()).await.expect("proxy");
     assert_eq!(resp.status(), StatusCode::OK);

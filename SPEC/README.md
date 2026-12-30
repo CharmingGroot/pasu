@@ -30,8 +30,7 @@ link it here when the package needs its own instructions.
 | [pasu-audit](../crates/pasu-audit/AGENTS.md) | Decision export |
 | [pasu-ui](../crates/pasu-ui/AGENTS.md) | Approval, audit and egress views |
 | [pasu-proxy](../crates/pasu-proxy/AGENTS.md) | Provider boundary |
-| [pasu-pii-kr](../crates/pasu-pii-kr/AGENTS.md) | Standalone scanning |
-| [pasu-inspect-pii-kr](../crates/pasu-inspect-pii-kr/AGENTS.md) | Scanner adapter |
+| [pasu-pii-kr](../crates/pasu-pii-kr/AGENTS.md) | Standalone scanning, inspector adapter |
 | [pasu-inspect-presidio](../crates/pasu-inspect-presidio/AGENTS.md) | Recognizer import |
 | [pasu-ebpf-common](../crates/pasu-ebpf-common/AGENTS.md) | Shared kernel ABI |
 | [pasu-ebpf](../crates/pasu-ebpf/AGENTS.md) | Kernel program |
@@ -51,8 +50,7 @@ a change to that target must not add. Tracked in [#175](https://github.com/Charm
 | Guard library | pasu-rules | lib | YAML policy loading and evaluation | Network front ends, approval, audit output | `pasu-proxy`, `pasu-cli`, embedding applications | pasu-core |
 | Guard library | pasu-audit | lib | `AuditSink` implementations: JSONL, memory, tee, optional OTLP, optional journal sink | Deciding, analyzing, reading records back | `pasu-egress`, the three guard programs | pasu-core. Optional: pasu-events, pasu-journal |
 | Guard library | pasu-ui | lib | Approval queue and the approval, audit and egress views | Policy, authentication of the upstream provider | `pasu-proxy` | pasu-core |
-| Inspector | pasu-pii-kr | lib | Standalone PII scanning with Korean validators | Guard traits, network | `pasu-inspect-pii-kr`, applications outside pasu | None |
-| Inspector | pasu-inspect-pii-kr | lib | Adapter from the scanner to `Inspector` | Scanning rules | `pasu-proxy` `pii-kr` | pasu-core, pasu-pii-kr |
+| Inspector | pasu-pii-kr | lib | Standalone PII scanning with Korean validators, and with `inspector` the adapter to `Inspector` | Policy, network, guard traits outside the adapter | `pasu-proxy` `pii-kr`, applications outside pasu | None. Optional: pasu-core |
 | Inspector | pasu-inspect-presidio | lib | `Inspector` built from imported Presidio recognizers | Calling a Presidio service | `pasu-proxy` `presidio` | pasu-core |
 | Linux runtime | pasu-ebpf-common | lib | The ABI shared by kernel programs and user space | Any behavior | `pasu-ebpf`, `pasu-egress` | None |
 | Linux runtime | pasu-ebpf | kernel program, lib, build script | Egress filter and observation programs for the BPF target | User space, policy, records | `pasu-egress`, at build time | pasu-ebpf-common |
@@ -101,7 +99,6 @@ flowchart TD
         audit[pasu-audit]
         ui[pasu-ui]
         pii_kr[pasu-pii-kr]
-        inspect_pii_kr[pasu-inspect-pii-kr]
         inspect_presidio[pasu-inspect-presidio]
     end
     subgraph linux["Linux runtime"]
@@ -127,8 +124,7 @@ flowchart TD
     audit -. optional .-> events
     audit -. optional .-> journal
     ui --> core
-    inspect_pii_kr --> core
-    inspect_pii_kr --> pii_kr
+    pii_kr -. optional .-> core
     inspect_presidio --> core
     ebpf --> ebpf_common
     egress --> audit
@@ -142,7 +138,7 @@ flowchart TD
     proxy --> rules
     proxy --> ui
     proxy -. optional .-> audit
-    proxy -. optional .-> inspect_pii_kr
+    proxy -. optional .-> pii_kr
     proxy -. optional .-> inspect_presidio
     cli --> audit
     cli --> egress
@@ -170,7 +166,7 @@ Development dependencies are not drawn.
 | Package | Development dependency | Why |
 | --- | --- | --- |
 | pasu-inspect-presidio | pasu-core | Tests build a guard around the inspector. |
-| pasu-proxy | pasu-inspect-pii-kr | Tests run the Korean inspector with default features off. |
+| pasu-proxy | pasu-pii-kr | Tests run the Korean inspector with default features off. |
 
 Two packages share tests without a dependency: `pasu-observe` and
 `pasu-correlation` both include [`controls/scorer.rs`](controls/README.md).
@@ -233,6 +229,7 @@ The Linux rows require a Linux kernel and the eBPF toolchain to build and run.
 | Embedded guard | `-p pasu-core` | Application supplies the rule engine and any sinks. |
 | Embedded YAML policy | `-p pasu-rules` | Rule engine and core. No network front end. |
 | Standalone PII scanner | `-p pasu-pii-kr --no-default-features` | Regex scanner without YAML loading or Korean validators. |
+| PII scanner as an inspector | `-p pasu-pii-kr --features inspector` | The scanner and core. No other pasu package. |
 | Default proxy | `-p pasu-proxy` | Both inspector adapters and the Envoy ext_proc server available. Runtime configuration selects their use. |
 | Proxy without inspectors | `-p pasu-proxy --no-default-features` | Proxy, rules, UI and core. No built-in content inspector or ext_proc server. |
 | Proxy with one inspector | Append `--features pii-kr` or `--features presidio` to the previous row | Only the selected adapter is linked. |

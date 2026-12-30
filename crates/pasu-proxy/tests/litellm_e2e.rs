@@ -34,7 +34,7 @@ fn app(redact: bool, api_key: Option<&str>) -> Router {
                 "litellm-guardrail",
             ),
             provider: Arc::new(Provider::OpenAi),
-            inspectors: vec![Arc::new(pasu_inspect_pii_kr::PiiKr::builtin())],
+            inspectors: vec![Arc::new(pasu_pii_kr::PiiKr::builtin())],
             redaction,
             options: Default::default(),
         },

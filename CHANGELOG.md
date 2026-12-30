@@ -59,6 +59,13 @@ All notable changes to pasu are documented here. The format follows
   new path. A pair that does not verify is refused the same way.
   ([#158](https://github.com/CharmingGroot/pasu/issues/158))
 
+- **`pasu-inspect-pii-kr` moves into `pasu-pii-kr`.** Replace the dependency
+  with `pasu-pii-kr` and its `inspector` feature, and
+  `pasu_inspect_pii_kr::PiiKr` with `pasu_pii_kr::PiiKr`. The feature is off by
+  default, so the scanner alone still depends on no pasu package. Version 0.3.0
+  of the old package stays in the registry and gets no successor.
+  ([#231](https://github.com/CharmingGroot/pasu/issues/231))
+
 ### Changed
 
 - **`pasu-daemon` is built from the `pasu-cli` package.** The binary keeps its

@@ -238,10 +238,7 @@ async fn allowed_tool_call_in_sse_stream_passes_with_body_intact() {
 #[tokio::test]
 async fn a_prompt_carrying_pii_never_reaches_the_provider() {
     let upstream = spawn_mock_upstream().await;
-    let app = proxy_app_with_inspectors(
-        upstream,
-        vec![Arc::new(pasu_inspect_pii_kr::PiiKr::builtin())],
-    );
+    let app = proxy_app_with_inspectors(upstream, vec![Arc::new(pasu_pii_kr::PiiKr::builtin())]);
 
     let response = app
         .oneshot(request_with_prompt("고객 주민번호는 900101-1234567 입니다"))
@@ -268,10 +265,7 @@ async fn a_prompt_carrying_pii_never_reaches_the_provider() {
 #[tokio::test]
 async fn an_ordinary_prompt_still_reaches_the_provider() {
     let upstream = spawn_mock_upstream().await;
-    let app = proxy_app_with_inspectors(
-        upstream,
-        vec![Arc::new(pasu_inspect_pii_kr::PiiKr::builtin())],
-    );
+    let app = proxy_app_with_inspectors(upstream, vec![Arc::new(pasu_pii_kr::PiiKr::builtin())]);
 
     let response = app
         .oneshot(request_with_prompt("오늘 날씨 어때?"))
@@ -307,7 +301,7 @@ async fn a_redacted_prompt_reaches_the_provider_without_the_value() {
     let (upstream, seen) = spawn_recording_upstream().await;
     let app = proxy_app_with(
         upstream,
-        vec![Arc::new(pasu_inspect_pii_kr::PiiKr::builtin())],
+        vec![Arc::new(pasu_pii_kr::PiiKr::builtin())],
         pasu_core::redact::Policy::redact_everything(),
     );
 
@@ -347,7 +341,7 @@ async fn a_blocked_rule_still_refuses_even_when_redaction_is_on() {
     let (upstream, seen) = spawn_recording_upstream().await;
     let app = proxy_app_with(
         upstream,
-        vec![Arc::new(pasu_inspect_pii_kr::PiiKr::builtin())],
+        vec![Arc::new(pasu_pii_kr::PiiKr::builtin())],
         pasu_core::redact::Policy::redact_everything().blocking("ko-rrn"),
     );
 
@@ -370,7 +364,7 @@ async fn every_occurrence_is_replaced() {
     let (upstream, seen) = spawn_recording_upstream().await;
     let app = proxy_app_with(
         upstream,
-        vec![Arc::new(pasu_inspect_pii_kr::PiiKr::builtin())],
+        vec![Arc::new(pasu_pii_kr::PiiKr::builtin())],
         pasu_core::redact::Policy::redact_everything(),
     );
 

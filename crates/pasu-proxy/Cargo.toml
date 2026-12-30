@@ -32,7 +32,7 @@ pasu-core.workspace = true
 # which ones exist — a deployment that wants neither should not compile either,
 # and one that wants a scanner this repository has never heard of should not have
 # to remove these first.
-pasu-inspect-pii-kr = { workspace = true, optional = true }
+pasu-pii-kr = { workspace = true, features = ["inspector"], optional = true }
 pasu-inspect-presidio = { workspace = true, optional = true }
 # Envoy ext_proc front-end. Pinned: envoy-types 0.7.4 and tonic 0.14.6 raised
 # their MSRV past ours (1.86).
@@ -56,7 +56,7 @@ anyhow = { workspace = true, default-features = true }
 [dev-dependencies]
 # The e2e tests exercise a real inspector through the proxy, so they need one —
 # but only the tests do, which is why it is here rather than a hard dependency.
-pasu-inspect-pii-kr.workspace = true
+pasu-pii-kr = { workspace = true, features = ["inspector"] }
 tower = { version = "0.5", features = ["util"] }
 tokio-stream = { version = "0.1", default-features = false, features = ["net"] }
 criterion = { version = "0.5", default-features = false, features = ["cargo_bench_support"] }
@@ -70,7 +70,7 @@ default = ["pii-kr", "presidio", "ext-proc"]
 # The scanners this repository ships. Both are on by default so the binary is
 # useful out of the box; a library user or a slimmer build turns them off with
 # default-features = false.
-pii-kr = ["dep:pasu-inspect-pii-kr"]
+pii-kr = ["dep:pasu-pii-kr"]
 presidio = ["dep:pasu-inspect-presidio"]
 # Serve Envoy's External Processing protocol (Envoy, Envoy Gateway,
 # agentgateway, GKE service extensions).

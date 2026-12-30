@@ -9,13 +9,12 @@
   "pasu-audit": {"normal": ["pasu-core"], "optional": ["pasu-events", "pasu-journal"]},
   "pasu-rules": {"normal": ["pasu-core"]},
   "pasu-ui": {"normal": ["pasu-core"]},
-  "pasu-pii-kr": {"default": ["ko", "yaml"]},
-  "pasu-inspect-pii-kr": {"normal": ["pasu-core", "pasu-pii-kr"]},
+  "pasu-pii-kr": {"optional": ["pasu-core"], "default": ["ko", "yaml"]},
   "pasu-inspect-presidio": {"normal": ["pasu-core"], "dev": ["pasu-core"]},
   "pasu-proxy": {
     "normal": ["pasu-core", "pasu-rules", "pasu-ui"],
-    "optional": ["pasu-audit", "pasu-inspect-pii-kr", "pasu-inspect-presidio"],
-    "dev": ["pasu-inspect-pii-kr"],
+    "optional": ["pasu-audit", "pasu-inspect-presidio", "pasu-pii-kr"],
+    "dev": ["pasu-pii-kr"],
     "default": ["ext-proc", "pii-kr", "presidio"]
   },
   "pasu-ebpf-common": {"portable": false},

@@ -79,7 +79,7 @@ class ArchitectureTest(unittest.TestCase):
         guard = {
             "pasu-core", "pasu-rules", "pasu-audit", "pasu-ui", "pasu-proxy",
             "pasu-egress", "pasu-cli", "pasu-ebpf", "pasu-ebpf-common",
-            "pasu-inspect-pii-kr", "pasu-inspect-presidio", "pasu-pii-kr",
+            "pasu-inspect-presidio", "pasu-pii-kr",
         }
         for source, target in edges:
             self.assertFalse(source in guard and target in analysis, (source, target))

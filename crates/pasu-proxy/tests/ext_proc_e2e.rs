@@ -28,7 +28,7 @@ fn judge(inspect: bool, redact: bool) -> Judge<RulesetEngine, pasu_core::DenyAll
         ),
         provider: Arc::new(Provider::OpenAi),
         inspectors: if inspect {
-            vec![Arc::new(pasu_inspect_pii_kr::PiiKr::builtin())]
+            vec![Arc::new(pasu_pii_kr::PiiKr::builtin())]
         } else {
             Vec::new()
         },

@@ -10,14 +10,14 @@ a release is in the [publishing guide](publishing.md) and
 
 | Class | Distributed as | Members |
 | --- | --- | --- |
-| Registry | crates.io, by the release workflow | The ten packages of `PACKAGES` |
+| Registry | crates.io, by the release workflow | The nine packages of `PACKAGES` |
 | Container image | The proxy and guard images | The five Linux packages of `IMAGES` |
 | Internal | Not distributed | The three packages of `INTERNAL`, with `publish = false` |
 
 ## Registry packages
 
 `packaging/check-crate.sh <package>` tests a package from its unpacked
-archive, outside the workspace, on the declared Rust minimum. Nine packages
+archive, outside the workspace, on the declared Rust minimum. Eight packages
 have version 0.3.0 in the registry. `pasu-journal` has none: its first
 version is published by hand with the next release.
 
@@ -26,13 +26,15 @@ version is published by hand with the next release.
 | `pasu-core` | 0.3.0 | A downstream guard with a custom rule engine denies when the audit sink fails. |
 | `pasu-events` | 0.3.0 | Records replay and unsupported versions are refused. |
 | `pasu-journal` | Not yet | Records replay after a restart, eviction is reported and write failures are counted. |
-| `pasu-pii-kr` | 0.3.0 | Four feature combinations pass. Without YAML, regex is the only dependency. |
+| `pasu-pii-kr` | 0.3.0 | Five feature combinations pass. Without `yaml` and `inspector`, regex is the only dependency. Findings of `inspector` report UTF-8 spans. |
 | `pasu-rules` | 0.3.0 | Policies parse, unmatched events are denied and unknown event kinds are denied. |
 | `pasu-ui` | 0.3.0 | Assets are packaged. Requests without the access token are refused. |
 | `pasu-audit` | 0.3.0 | Default and `otel` builds pass. The `journal` feature needs `pasu-journal` in the registry. |
 | `pasu-inspect-presidio` | 0.3.0 | A mixed recognizer file is refused and its conversion losses are named. |
-| `pasu-inspect-pii-kr` | 0.3.0 | Findings report UTF-8 spans through the public API. |
 | `pasu-proxy` | 0.3.0 | The wire, approval and gateway tests pass against the production policy. |
+
+`pasu-inspect-pii-kr` 0.3.0 stays in the registry and gets no later version.
+Its `PiiKr` is `pasu_pii_kr::PiiKr` with the `inspector` feature.
 
 ## Container image packages
 

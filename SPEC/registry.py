@@ -20,7 +20,6 @@ PACKAGES = (
     "pasu-rules",
     "pasu-audit",
     "pasu-ui",
-    "pasu-inspect-pii-kr",
     "pasu-inspect-presidio",
     "pasu-proxy",
 )
