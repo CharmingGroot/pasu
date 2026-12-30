@@ -20,7 +20,9 @@ form that posts and no route that writes. Take every state and every time
 from the report, never from the text of an identifier, and show a state as a
 word. A missing list is an empty one, and a missing check is `not verified`.
 Keep the list's filter, order, page and chosen row in the address so the way
-back restores them. Do not add a dependency on an analysis package.
+back restores them. Do not add a dependency on an analysis package. A report
+file is read again for each page. When it cannot be read, say so and show no
+run: never the last report read and never an empty list.
 
 ## Verification
 

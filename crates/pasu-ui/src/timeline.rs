@@ -22,11 +22,74 @@ pub const PAGE_ROWS: usize = 20;
 /// The longest filter text kept.
 const FILTER_LIMIT: usize = 120;
 
+/// The most bytes read from a report file.
+pub const REPORT_LIMIT: u64 = 32 * 1024 * 1024;
+
 /// One analysis report, held for display.
 #[derive(Clone)]
 pub struct Timeline {
-    report: Arc<Value>,
+    source: Source,
+    reads: Arc<tokio::sync::Semaphore>,
+    /// Called where a read of the file begins, for tests that hold reads
+    /// there. Nothing in a console that serves.
+    on_read: Option<Arc<dyn Fn() + Send + Sync>>,
 }
+
+#[derive(Clone)]
+enum Source {
+    Given(Arc<Value>),
+    /// Read again for each page, so a newer report shows without a restart
+    /// and one that is gone is not shown from memory.
+    File(Arc<std::path::Path>),
+}
+
+fn checked(report: Value) -> Result<Value, &'static str> {
+    if !report["incidents"].is_array() {
+        return Err("not an analysis report: it has no incidents");
+    }
+    Ok(report)
+}
+
+/// Open `path` for reading without waiting on it. A FIFO with no writer
+/// would hold an ordinary open for ever, before any limit applies.
+fn open(path: &std::path::Path) -> std::io::Result<std::fs::File> {
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        options.custom_flags(libc::O_NONBLOCK);
+    }
+    options.open(path)
+}
+
+fn read(path: &std::path::Path) -> Result<Value, &'static str> {
+    use std::io::Read as _;
+    let file = open(path).map_err(|_| "the report file cannot be opened")?;
+    // Asked of the open file and not of the path: the path may be changed
+    // between a look at it and the open.
+    let regular = file
+        .metadata()
+        .map_err(|_| "the report file cannot be read")?
+        .is_file();
+    if !regular {
+        return Err("the report is not a regular file");
+    }
+    // One byte past the limit is enough to know it is too large.
+    let mut bytes = Vec::new();
+    file.take(REPORT_LIMIT + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| "the report file cannot be read")?;
+    if bytes.len() as u64 > REPORT_LIMIT {
+        return Err("the report file is larger than the limit");
+    }
+    checked(serde_json::from_slice(&bytes).map_err(|_| "not an analysis report: not JSON")?)
+}
+
+/// Report files being read at once. A read and its parse run off the
+/// threads that serve requests, and a page that asks while these are taken
+/// waits its turn.
+const READS: usize = 2;
 
 impl Timeline {
     /// Show `report`, the JSON document of a replay.
@@ -34,11 +97,10 @@ impl Timeline {
     /// # Errors
     /// When `report` is not such a document: it has no list of incidents.
     pub fn from_report(report: Value) -> Result<Self, &'static str> {
-        if !report["incidents"].is_array() {
-            return Err("not an analysis report: it has no incidents");
-        }
         Ok(Self {
-            report: Arc::new(report),
+            source: Source::Given(Arc::new(checked(report)?)),
+            reads: Arc::new(tokio::sync::Semaphore::new(READS)),
+            on_read: None,
         })
     }
 
@@ -50,6 +112,58 @@ impl Timeline {
         let report = serde_json::from_str(text).map_err(|_| "not an analysis report: not JSON")?;
         Self::from_report(report)
     }
+
+    /// Show the report in the file at `path`, read again for each page. At
+    /// most [`REPORT_LIMIT`] bytes are read.
+    ///
+    /// # Errors
+    /// When the file holds no report now. Later, a file that cannot be read
+    /// gives a page that says so, and no run.
+    pub fn from_path(path: impl Into<std::path::PathBuf>) -> Result<Self, &'static str> {
+        let path: std::path::PathBuf = path.into();
+        read(&path)?;
+        Ok(Self {
+            source: Source::File(path.into()),
+            reads: Arc::new(tokio::sync::Semaphore::new(READS)),
+            on_read: None,
+        })
+    }
+
+    async fn report(&self) -> Result<Arc<Value>, &'static str> {
+        let path = match &self.source {
+            Source::Given(report) => return Ok(report.clone()),
+            Source::File(path) => path.clone(),
+        };
+        // The turn belongs to the read, not to the request. A request that
+        // is given up stops waiting here, and the read it began runs on:
+        // the turn is handed to that read and returned when it ends.
+        let turn = self
+            .reads
+            .clone()
+            .acquire_owned()
+            .await
+            .map_err(|_| "the report file cannot be read")?;
+        let on_read = self.on_read.clone();
+        tokio::task::spawn_blocking(move || {
+            let _turn = turn;
+            if let Some(entered) = on_read {
+                entered();
+            }
+            read(&path).map(Arc::new)
+        })
+        .await
+        .map_err(|_| "the report file cannot be read")?
+    }
+}
+
+/// The page shown when the report cannot be read. It names the reason and
+/// never the file: nothing was shown, which is not the same as no run.
+fn unreadable(why: &str) -> String {
+    format!(
+        "<div class=card><h2>The report could not be read</h2><p class=sub>{}. Nothing is \
+         shown, and nothing is known about the runs until a report can be read.</p></div>",
+        escape(why)
+    )
 }
 
 pub(crate) fn router(timeline: Timeline) -> Router {
@@ -221,11 +335,11 @@ async fn list(
     Extension(nav): Extension<Nav>,
     Query(place): Query<Place>,
 ) -> Html<String> {
-    Html(page(
-        "/runs",
-        &list_body(&timeline.report, place.clean()),
-        nav,
-    ))
+    let body = match timeline.report().await {
+        Ok(report) => list_body(&report, place.clean()),
+        Err(why) => unreadable(why),
+    };
+    Html(page("/runs", &body, nav))
 }
 
 fn list_body(report: &Value, place: Place) -> String {
@@ -447,7 +561,11 @@ async fn detail(
     Extension(nav): Extension<Nav>,
     Query(chosen): Query<Chosen>,
 ) -> Html<String> {
-    Html(page("/runs", &detail_body(&timeline.report, &chosen), nav))
+    let body = match timeline.report().await {
+        Ok(report) => detail_body(&report, &chosen),
+        Err(why) => unreadable(why),
+    };
+    Html(page("/runs", &body, nav))
 }
 
 /// One thing that happened in a run, for ordering by its own clock.
@@ -581,4 +699,106 @@ fn detail_body(report: &Value, chosen: &Chosen) -> String {
         },
         integrity(report),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::{Condvar, Mutex};
+
+    /// Reads held where they begin, and how many are there at once.
+    #[derive(Default)]
+    struct Held {
+        inside: AtomicUsize,
+        most: AtomicUsize,
+        entered: AtomicUsize,
+        open: Mutex<bool>,
+        opened: Condvar,
+    }
+
+    impl Held {
+        fn enter(&self) {
+            let now = self.inside.fetch_add(1, Ordering::SeqCst) + 1;
+            self.most.fetch_max(now, Ordering::SeqCst);
+            self.entered.fetch_add(1, Ordering::SeqCst);
+            let mut open = self.open.lock().unwrap();
+            while !*open {
+                open = self.opened.wait(open).unwrap();
+            }
+            self.inside.fetch_sub(1, Ordering::SeqCst);
+        }
+
+        fn release(&self) {
+            *self.open.lock().unwrap() = true;
+            self.opened.notify_all();
+        }
+
+        async fn until_entered(&self, count: usize) {
+            for _ in 0..400 {
+                if self.entered.load(Ordering::SeqCst) >= count {
+                    return;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            }
+            panic!("{count} reads did not begin");
+        }
+    }
+
+    /// Lets the held reads go when the test ends, however it ends: a held
+    /// read would keep the runtime from shutting down.
+    struct Release(Arc<Held>);
+
+    impl Drop for Release {
+        fn drop(&mut self) {
+            self.0.release();
+        }
+    }
+
+    /// A page that stops waiting does not free its place while the read it
+    /// began is still running. Requests are given up, more come, and the
+    /// reads under way never pass the limit.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn reads_given_up_by_their_requests_still_count_against_the_limit() {
+        let dir = std::env::temp_dir().join(format!("pasu-ui-reads-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("report.json");
+        std::fs::write(&file, r#"{"incidents":[]}"#).unwrap();
+        let held = Arc::new(Held::default());
+        let _release = Release(held.clone());
+        let mut timeline = Timeline::from_path(&file).unwrap();
+        let hook = held.clone();
+        timeline.on_read = Some(Arc::new(move || hook.enter()));
+
+        let ask = |timeline: &Timeline| {
+            let timeline = timeline.clone();
+            tokio::spawn(async move { timeline.report().await.is_ok() })
+        };
+        let first: Vec<_> = (0..4).map(|_| ask(&timeline)).collect();
+        held.until_entered(READS).await;
+        // The requests are given up while two reads are under way.
+        for request in &first {
+            request.abort();
+        }
+        for request in first {
+            assert!(request.await.unwrap_err().is_cancelled());
+        }
+        // More come. Their turn has not come: the two reads still run.
+        let second: Vec<_> = (0..2).map(|_| ask(&timeline)).collect();
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        assert_eq!(
+            held.entered.load(Ordering::SeqCst),
+            READS,
+            "a read began past the limit"
+        );
+        assert_eq!(held.most.load(Ordering::SeqCst), READS);
+        // Once the reads under way end, the waiting ones are read.
+        held.release();
+        for request in second {
+            assert!(request.await.unwrap());
+        }
+        assert_eq!(held.entered.load(Ordering::SeqCst), READS + 2);
+        assert!(held.most.load(Ordering::SeqCst) <= READS);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

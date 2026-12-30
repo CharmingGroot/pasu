@@ -89,6 +89,14 @@ struct Opt {
     /// again on every answer, so removing an entry takes effect at once.
     #[clap(long, value_name = "PATH", requires = "ui")]
     approvers: Option<std::path::PathBuf>,
+    /// Show this analysis report in the UI as the read-only run view: the
+    /// JSON file `pasu-analyze replay --format json` wrote.
+    ///
+    /// The proxy analyzes nothing and reads no record file for it. The file
+    /// is read again for each page, so a newer report shows without a
+    /// restart. The view changes no decision and no policy.
+    #[clap(long, value_name = "FILE", requires = "ui")]
+    timeline_report: Option<std::path::PathBuf>,
     /// Make an approver credential for this id, print it and exit.
     ///
     /// The registry entry goes to standard output, to append under
@@ -540,6 +548,17 @@ async fn serve(
                      see --issue-approver and --approvers"
                 );
             }
+            // Checked before anything listens, like the registry: a file
+            // that is no report stops startup.
+            let timeline = opt
+                .timeline_report
+                .as_ref()
+                .map(|path| {
+                    pasu_ui::timeline::Timeline::from_path(path).map_err(|why| {
+                        anyhow::anyhow!("--timeline-report {}: {why}", path.display())
+                    })
+                })
+                .transpose()?;
             let approver = UiApprover::identified(approvers, pasu_ui::DEFAULT_TIMEOUT);
             let approvals = approver.state();
             let feed = AuditFeed::new(AUDIT_FEED_CAP);
@@ -559,7 +578,7 @@ async fn serve(
                 access.login_url(ui_addr)
             );
             tokio::try_join!(serve_frontend(opt, judge), async {
-                pasu_ui::serve(ui_addr, approvals, feed, access)
+                pasu_ui::serve_views(ui_addr, approvals, feed, None, timeline, access)
                     .await
                     .context("serve ui")
             })?;
