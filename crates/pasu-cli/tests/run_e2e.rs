@@ -707,8 +707,10 @@ fn a_record_file_shortened_during_a_run_stops_the_records_and_nothing_else() {
     fresh(&events);
     let marker = dir.join("ran-to-the-end");
     let _ = std::fs::remove_file(&marker);
+    // The start of `sh` is recorded while it runs. The file is emptied after
+    // that row is written, or the row could follow an earlier length check.
     let script = format!(
-        ": > {events}; /bin/true; /bin/true; /bin/true; touch {marker}; exit 7",
+        "sleep 0.5; : > {events}; /bin/true; /bin/true; /bin/true; touch {marker}; exit 7",
         events = events.display(),
         marker = marker.display()
     );
