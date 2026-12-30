@@ -98,7 +98,7 @@ def resolved(args):
 def problems(args, packages, internal, storage=False, network=False, kernel=False):
     """Compare a resolved selection with what it is allowed to contain."""
     found = []
-    selected = {p for p in packages if p.startswith("pasu-") or p in {"opentelemetry-otlp", "chainette"}}
+    selected = {p for p in packages if p.startswith("pasu-") or p in {"opentelemetry-otlp", "chainette", "moldette"}}
     if args.split()[0] not in packages:
         found.append(f"{args}: the selection is empty")
     if selected != internal:
@@ -142,10 +142,11 @@ class CompositionTest(unittest.TestCase):
                 ({"pasu-analyze", "pasu-correlation", "pasu-observe", "pasu-integrity"}
                  | self.journal,
                  {"storage": True}),
-            # The rule engine adds no storage, network runtime or pasu package.
+            # The rule and classification engines add no storage, network
+            # runtime or pasu package.
             "pasu-analyze --features rules":
                 ({"pasu-analyze", "pasu-correlation", "pasu-observe", "pasu-integrity"}
-                 | self.journal | {"chainette"},
+                 | self.journal | {"chainette", "moldette"},
                  {"storage": True}),
             "pasu-rules": ({"pasu-rules", "pasu-core"}, {}),
             "pasu-proxy": (proxy | kr | presidio, net),

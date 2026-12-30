@@ -196,7 +196,7 @@ The Linux rows require a Linux kernel and the eBPF toolchain to build and run.
 | Store and replay records | `-p pasu-journal` | SQLite store and events. No guard package. |
 | Chain a run record file | `-p pasu-integrity` | The chain format alone. No other pasu package, no SQLite. |
 | Relate records in memory | `-p pasu-correlation` | Relations and events. No SQLite, network runtime or eBPF toolchain. |
-| Analyze stored records with rules | `-p pasu-analyze --features rules` | The same and the [chainette](https://github.com/CharmingGroot/chainette) rule engine. Needs Rust 1.89. |
+| Analyze stored records with rules | `-p pasu-analyze --features rules` | The same with the [chainette](https://github.com/CharmingGroot/chainette) rule engine and [moldette](https://github.com/CharmingGroot/moldette) classification. Needs Rust 1.89. |
 | Analyze stored records | `-p pasu-analyze` | The program, correlation, journal, observe, integrity and events. Always links SQLite. No guard package. |
 | Embedded guard | `-p pasu-core` | Application supplies the rule engine and any sinks. |
 | Embedded YAML policy | `-p pasu-rules` | Rule engine and core. No network front end. |

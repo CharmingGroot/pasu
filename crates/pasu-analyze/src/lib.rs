@@ -5,6 +5,8 @@
 //! cursor, so this can run beside the guard that writes the journal.
 
 #[cfg(feature = "rules")]
+pub mod classify;
+#[cfg(feature = "rules")]
 pub mod rules;
 pub mod run_chain;
 

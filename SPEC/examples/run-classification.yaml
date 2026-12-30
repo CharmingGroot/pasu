@@ -1,0 +1,34 @@
+# A classification for `pasu-analyze replay --classify`. See SPEC/run-rules.md.
+# The paths and the network are examples: replace them with your own.
+schemas:
+  - name: run_labels
+    version: 1
+    fields:
+      - {name: tag, type: string}
+
+parser:
+  format: json
+  fields: {kind: /kind, path: /path, host: /host}
+
+mapper:
+  schema: {name: run_labels, version: 1}
+  rules:
+    - target: tag
+      from: path
+      when: {field: kind, equals: file_access}
+      via:
+        - classify:
+            rules:
+              - {pattern: '^/srv/private(/|$)', value: private_file}
+              - {pattern: '(^|/)\.env$', value: private_file}
+    - target: tag
+      from: host
+      when: {field: kind, equals: connect_attempt}
+      via:
+        - classify:
+            rules:
+              - {pattern: '^10\.', value: internal}
+            default: external
+
+resp:
+  schema: {name: run_labels, version: 1}

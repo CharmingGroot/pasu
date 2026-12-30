@@ -12,7 +12,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Read as _;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use anyhow::Context as _;
 use chainette::{
@@ -22,9 +22,11 @@ use pasu_correlation::{Analysis, CauseLevel, Edge, Incident, Key, Level, Note, P
 use pasu_events::{Clock, Event, Kind, Target, Time};
 use serde_json::{json, Value};
 
+use crate::classify::{Classifier, Label};
+
 /// The engine, as a report names it. The dependency is pinned to it.
 pub const ENGINE: &str = "chainette/0.6.0";
-/// The most bytes read from one rule file.
+/// The most bytes read from one rule or classification file.
 pub const FILE_LIMIT: u64 = 1024 * 1024;
 /// The link from a process to one it started.
 pub const SPAWNED: &str = "spawned";
@@ -36,6 +38,7 @@ const NS_PER_MS: u64 = 1_000_000;
 pub struct Rules {
     set: RuleSet,
     comparisons: u64,
+    classifier: Option<Classifier>,
 }
 
 impl Rules {
@@ -48,17 +51,7 @@ impl Rules {
     pub fn read(paths: &[PathBuf], comparisons: u64) -> anyhow::Result<Self> {
         let mut texts = Vec::new();
         for path in paths {
-            let name = path.display().to_string();
-            let mut text = String::new();
-            std::fs::File::open(path)
-                .with_context(|| format!("open rule file {name}"))?
-                .take(FILE_LIMIT + 1)
-                .read_to_string(&mut text)
-                .with_context(|| format!("read rule file {name}"))?;
-            anyhow::ensure!(
-                text.len() as u64 <= FILE_LIMIT,
-                "rule file {name} is larger than the limit of {FILE_LIMIT} bytes"
-            );
+            let (name, text) = (path.display().to_string(), read_limited(path, "rule")?);
             anyhow::ensure!(
                 !has_period(&yaml_serde::from_str(&text).with_context(|| format!("read rule file {name}"))?),
                 "rule file {name} limits a rule or an exception with `valid`, but the records of a run are on the boot clock and have no date"
@@ -69,7 +62,18 @@ impl Rules {
             RuleSet::from_yaml_files(texts, Functions::new()).context("read the rule files")?;
         set.check_topology(&topology(&[])?)
             .context("the only link of a run is `spawned`, and it has no groups")?;
-        Ok(Self { set, comparisons })
+        Ok(Self {
+            set,
+            comparisons,
+            classifier: None,
+        })
+    }
+
+    /// Give every record the labels of `classifier` before the rules.
+    #[must_use]
+    pub fn with_classifier(mut self, classifier: Option<Classifier>) -> Self {
+        self.classifier = classifier;
+        self
     }
 
     /// Evaluate every run of `analysis`. `records` are the records it was
@@ -131,6 +135,7 @@ impl Rules {
         disabled.sort_unstable();
         Ok(json!({
             "engine": ENGINE,
+            "classifier": self.classifier.as_ref().map(Classifier::describe),
             "rules": rules.iter().map(|(id, version)| named(id, *version)).collect::<Vec<_>>(),
             "disabled": disabled.iter().map(|(id, version)| named(id, *version)).collect::<Vec<_>>(),
             "runs": runs,
@@ -154,7 +159,8 @@ impl Rules {
             .collect();
         let mut seen = Seen::default();
         let mut events = Vec::new();
-        let (mut candidates, mut left_out) = (0_u64, 0_u64);
+        let (mut candidates, mut left_out, mut unclassified) = (0_u64, 0_u64, 0_u64);
+        let mut tags: BTreeMap<String, u64> = BTreeMap::new();
         for member in &incident.memberships {
             let usable = by_key
                 .get(&member.record)
@@ -168,7 +174,7 @@ impl Rules {
                 pid: process.pid,
                 start_ns: process.start_ns,
             };
-            let input = seen.add(
+            let mut input = seen.add(
                 &member.record,
                 event,
                 process,
@@ -180,6 +186,26 @@ impl Rules {
                     BTreeSet::from(["membership_not_confirmed"]),
                 );
                 candidates += 1;
+            }
+            if let Some(classifier) = &self.classifier {
+                if let Some(labels) = classifier.labels(&described(event)) {
+                    // A tag given twice is one tag.
+                    for tag in labels.tags.into_iter().collect::<BTreeSet<_>>() {
+                        *tags.entry(tag.clone()).or_default() += 1;
+                        input = input.with_tag(tag);
+                    }
+                    for (name, value) in labels.values {
+                        input = match value {
+                            Label::Text(text) => input.with_value(name, text),
+                            Label::Number(number) => match Number::new(number) {
+                                Some(number) => input.with_value(name, number),
+                                None => input,
+                            },
+                        };
+                    }
+                } else {
+                    unclassified += 1;
+                }
             }
             events.push(input);
         }
@@ -195,6 +221,9 @@ impl Rules {
             .with_max_comparisons(self.comparisons)
             .run(events, as_of)?;
 
+        if unclassified != 0 {
+            doubt.insert("records_not_classified");
+        }
         // One of them could be what a rule requires to be absent.
         if left_out != 0 {
             doubt.insert("records_left_out");
@@ -204,6 +233,9 @@ impl Rules {
             "run": incident.run,
             "evaluated": evaluated,
             "candidates": candidates,
+            "unclassified": unclassified,
+            // How many records have each tag, to see what a configuration did.
+            "tags": tags,
             "left_out": left_out,
             "findings": findings,
             "groups": seen.groups(&report),
@@ -327,7 +359,7 @@ impl Seen {
     ) -> anyhow::Result<Input> {
         let (id, entity) = (event_id(key), entity(process));
         let from = event.occurred.ns / NS_PER_MS;
-        let until = (event.occurred.ns + event.occurred.precision_ns).div_ceil(NS_PER_MS);
+        let until = end(event.occurred).div_ceil(NS_PER_MS);
         let mut out = Input::new(
             id.as_str(),
             kind(event.kind),
@@ -472,6 +504,37 @@ impl Seen {
     }
 }
 
+/// What a classification reads. It is flat and has no claim of an
+/// application, so it does not change with the record contract.
+fn described(event: &Event) -> Value {
+    let mut out = json!({"kind": kind(event.kind)});
+    match &event.target {
+        Some(Target::Path(path)) => out["path"] = json!(path),
+        Some(Target::Endpoint { host, port }) => {
+            out["host"] = json!(host);
+            out["port"] = json!(port);
+        }
+        Some(Target::Tool(_)) | None => {}
+    }
+    out
+}
+
+/// The text of a file of at most [`FILE_LIMIT`] bytes.
+pub(crate) fn read_limited(path: &Path, what: &str) -> anyhow::Result<String> {
+    let name = path.display();
+    let mut text = String::new();
+    std::fs::File::open(path)
+        .with_context(|| format!("open {what} file {name}"))?
+        .take(FILE_LIMIT + 1)
+        .read_to_string(&mut text)
+        .with_context(|| format!("read {what} file {name}"))?;
+    anyhow::ensure!(
+        text.len() as u64 <= FILE_LIMIT,
+        "{what} file {name} is larger than the limit of {FILE_LIMIT} bytes"
+    );
+    Ok(text)
+}
+
 fn kind(kind: Kind) -> &'static str {
     match kind {
         Kind::ProcessStart => "process_start",
@@ -511,6 +574,13 @@ pub fn summary(findings: &Value) -> String {
             run["candidates"],
             run["left_out"]
         );
+        if run["unclassified"] != 0 {
+            let _ = writeln!(
+                out,
+                "  {} record(s) could not be classified",
+                run["unclassified"]
+            );
+        }
         for finding in list(&run["findings"]) {
             let records: Vec<String> = finding["records"]
                 .as_object()

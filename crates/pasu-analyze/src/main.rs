@@ -98,6 +98,11 @@ struct Replay {
     #[cfg(feature = "rules")]
     #[clap(long, value_name = "FILE")]
     rules: Vec<PathBuf>,
+    /// A moldette configuration that gives the records of a run tags and
+    /// values for the rules. It reads `kind`, `path`, `host` and `port`.
+    #[cfg(feature = "rules")]
+    #[clap(long, value_name = "FILE", requires = "rules")]
+    classify: Option<PathBuf>,
     /// The most comparisons one rule may need in one run. A rule over it has
     /// no result and is reported as skipped.
     #[cfg(feature = "rules")]
@@ -283,10 +288,15 @@ fn main() -> anyhow::Result<()> {
     #[cfg(feature = "rules")]
     let rules = match opt.rules.as_slice() {
         [] => None,
-        paths => Some(pasu_analyze::rules::Rules::read(
-            paths,
-            opt.rule_comparisons,
-        )?),
+        paths => {
+            let classifier = opt
+                .classify
+                .as_deref()
+                .map(pasu_analyze::classify::Classifier::read)
+                .transpose()?;
+            let rules = pasu_analyze::rules::Rules::read(paths, opt.rule_comparisons)?;
+            Some(rules.with_classifier(classifier))
+        }
     };
     let mut input = Input::default();
     for path in &opt.events {
