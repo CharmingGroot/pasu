@@ -24,7 +24,7 @@ set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$HERE/../../.." && pwd)"
-# Not configurable on purpose: the E2E validates what ships (CLAUDE.md §3).
+# Not configurable on purpose: the E2E validates what ships.
 POLICY="$ROOT/deploy/rules.yaml"
 
 PASU_BIN="${1:-}"

@@ -5,37 +5,8 @@ for [#116](https://github.com/CharmingGroot/pasu/issues/116). The
 [observation design](observation.md) records the contract boundary accepted in
 [#115](https://github.com/CharmingGroot/pasu/issues/115) and the
 [evidence levels](observation.md#evidence-levels) a reader may assign.
-See the [release plan](releases.md) for scope and acceptance criteria.
 See [CI job selection](ci.md) for which jobs a change reaches.
 See [approval](approval.md) for who may turn an `Ask` into an allow.
-
-## Crate guides
-
-Read the [common rules](../CLAUDE.md) and this specification before changing a
-package. Read each affected guide, including those of consumers when changing a
-contract. Local rules add constraints and tests within their package. If a new
-package has no additional invariants, the common rules suffice. Add a guide and
-link it here when the package needs its own instructions.
-
-| Package | Additional checks |
-| --- | --- |
-| [pasu-journal](../crates/pasu-journal/AGENTS.md) | [SQLite replay](journal.md) |
-| [pasu-events](../crates/pasu-events/AGENTS.md) | Standalone observation contract |
-| [pasu-observe](../crates/pasu-observe/AGENTS.md) | Run binding for host records |
-| [pasu-correlation](../crates/pasu-correlation/AGENTS.md) | [Attribution controls](controls/README.md) |
-| [pasu-analyze](../crates/pasu-analyze/AGENTS.md) | Read-only replay |
-| [pasu-integrity](../crates/pasu-integrity/AGENTS.md) | [Run record file chain](integrity.md) |
-| [pasu-core](../crates/pasu-core/AGENTS.md) | Guard contracts |
-| [pasu-rules](../crates/pasu-rules/AGENTS.md) | Policy evaluation |
-| [pasu-audit](../crates/pasu-audit/AGENTS.md) | Decision export |
-| [pasu-ui](../crates/pasu-ui/AGENTS.md) | Approval, audit and egress views |
-| [pasu-proxy](../crates/pasu-proxy/AGENTS.md) | Provider boundary |
-| [pasu-pii-kr](../crates/pasu-pii-kr/AGENTS.md) | Standalone scanning, inspector adapter |
-| [pasu-inspect-presidio](../crates/pasu-inspect-presidio/AGENTS.md) | Recognizer import |
-| [pasu-ebpf-common](../crates/pasu-ebpf-common/AGENTS.md) | Shared kernel ABI |
-| [pasu-ebpf](../crates/pasu-ebpf/AGENTS.md) | Kernel program |
-| [pasu-egress](../crates/pasu-egress/AGENTS.md) | Kernel guard lifecycle |
-| [pasu-cli](../crates/pasu-cli/AGENTS.md) | Guarded command lifecycle, daemon policy loading and startup |
 
 ## Responsibilities
 

@@ -1,18 +1,14 @@
 # Contributing to pasu
 
 Thanks for helping build pasu. It's a security tool, so a few rules keep it
-trustworthy. (Maintainer/AI working rules live in [CLAUDE.md](CLAUDE.md); this is
-the short version for contributors.)
-
-Working with a coding agent? Point it at [AGENTS.md](AGENTS.md) — it has the
-orientation, build/test commands, and step-by-step recipes for common changes
-(under [`.github/skills/`](.github/skills/)).
+trustworthy.
 
 ## Ground rules
 
-- Follow [SPEC/conventions.md](SPEC/conventions.md) for issues, commits, PRs
-  and review replies. Use formal Korean, explicit subjects and concise lists.
-  Use `type(scope): 한국어 변경 요약` for commit and PR titles.
+- Use formal Korean, explicit subjects and concise lists for issues, commits,
+  PRs and review replies. Use `type(scope): 한국어 변경 요약` for commit and PR
+  titles, following
+  [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/).
 - **DCO sign-off**: commit with `git commit -s` (you certify you wrote it).
   Contribute under your own name — no AI-authorship attribution.
 - **Branch → PR → CI green → merge.** No direct pushes to `main`.
@@ -48,9 +44,7 @@ CI job stay green without a bpf toolchain.
 ## Architecture rules
 
 - Start with [SPEC/README.md](SPEC/README.md) for the current package graph,
-  combinations and checks. Read the [local guides](SPEC/README.md#crate-guides)
-  for every affected crate. Follow [the release plan](SPEC/releases.md) when
-  reporting work. Open design proposals do not change the current graph.
+  combinations and checks.
 - Implementations live behind traits (`RuleEngine`, `Layer`, `Approver`,
   `AuditSink`) so they stay swappable.
 - If a change would break a crate boundary or a trait abstraction — **stop and

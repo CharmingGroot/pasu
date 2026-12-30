@@ -67,13 +67,7 @@ class SharedWorkerTest(unittest.TestCase):
             self.assertTrue(start["occurred"]["ns"] <= record["occurred"]["ns"] < end["occurred"]["ns"])
 
 
-class ReleasePlanTest(unittest.TestCase):
-    def test_every_target_links_its_milestone_in_order(self):
-        text = (SPEC / "releases.md").read_text()
-        for number, target in enumerate(["v0.3", "v0.4", "v0.5", "v0.6", "v0.7", "v0.8"], 1):
-            link = f"[{target}](https://github.com/CharmingGroot/pasu/milestone/{number})"
-            self.assertIn(link, text, target)
-
+class RelationTableTest(unittest.TestCase):
     def test_relations_are_defined_once(self):
         lines = (SPEC / "observation.md").read_text().splitlines()
         for relation in (

@@ -3,7 +3,7 @@
 Decision [#158](https://github.com/CharmingGroot/pasu/issues/158): a run
 record file written by `pasu run --events` gets a hash chain, kept in a
 companion file. The format lives in the internal package
-[pasu-integrity](../crates/pasu-integrity/AGENTS.md). The journal's chain is
+`pasu-integrity`. The journal's chain is
 [another one](journal.md) and the two never verify each other.
 
 `pasu run --events` writes a pair and `pasu-analyze verify --events` checks
