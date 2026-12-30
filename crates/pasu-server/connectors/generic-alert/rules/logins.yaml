@@ -1,0 +1,17 @@
+rules:
+  - id: generic-alert-repeated-login-failures
+    events:
+      - { as: failure, kind: login_failed, count: { gte: 5 }, span: 5m }
+    relate:
+      - { same: src_ip, of: [failure] }
+    emit: { kind: repeated_login_failures, entity: failure, keep: [src_ip, user] }
+
+  - id: generic-alert-login-after-failures
+    events:
+      - { as: failures, kind: repeated_login_failures }
+      - { as: login, kind: login_succeeded }
+    relate:
+      - { same: src_ip, of: [failures, login] }
+    time:
+      - { from: failures, to: login, max: 10m }
+    emit: { kind: login_after_failures, entity: login, keep: [src_ip, user] }

@@ -1,0 +1,154 @@
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+
+use anyhow::{anyhow, Context, Result};
+use clap::{Parser, Subcommand};
+use pasu_server::api::{router, App};
+use pasu_server::bus::Bus;
+use pasu_server::config::Config;
+use pasu_server::correlate::{self, Correlation};
+use pasu_server::store::{restore, verify, Store};
+use pasu_server::token::Token;
+use pasu_server::{log, worker};
+use serde_json::json;
+use tokio::sync::{watch, Notify};
+
+#[derive(Parser)]
+#[command(version, about = "Receives, normalizes and correlates security events")]
+struct Cli {
+    #[command(subcommand)]
+    command: Command,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// Run the server.
+    Serve {
+        #[arg(long)]
+        config: PathBuf,
+    },
+    /// Read the configuration and every connector bundle, then exit.
+    Check {
+        #[arg(long)]
+        config: PathBuf,
+    },
+    /// Copy the database of a stopped server and check the copy.
+    Backup {
+        #[arg(long)]
+        config: PathBuf,
+        #[arg(long)]
+        to: PathBuf,
+    },
+    /// Put a backup where the configuration expects the database.
+    Restore {
+        #[arg(long)]
+        config: PathBuf,
+        #[arg(long)]
+        from: PathBuf,
+    },
+}
+
+fn main() -> Result<()> {
+    match Cli::parse().command {
+        Command::Serve { config } => serve(&load(&config)?),
+        Command::Check { config } => {
+            let config = load(&config)?;
+            let api = token(&config)?;
+            let sources = config.sources(&api).map_err(|error| anyhow!(error))?;
+            let detector = Config::detector(&sources).map_err(|error| anyhow!(error))?;
+            println!(
+                "{} connectors, {} event kinds in rules: ok",
+                sources.len(),
+                detector.kinds().len()
+            );
+            for source in sources.values() {
+                for warning in source.connector.warnings() {
+                    println!("warning: {}: {warning}", source.connector.name());
+                }
+            }
+            Ok(())
+        }
+        Command::Backup { config, to } => {
+            let database = load(&config)?.database;
+            verify(&database).context("the database")?;
+            Store::open(&database)?.backup(&to)?;
+            Ok(())
+        }
+        Command::Restore { config, from } => Ok(restore(&from, &load(&config)?.database)?),
+    }
+}
+
+fn load(path: &std::path::Path) -> Result<Config> {
+    Config::load(path).map_err(|error| anyhow!(error))
+}
+
+fn token(config: &Config) -> Result<Token> {
+    Token::from_file(&config.api_token_file).map_err(|error| anyhow!(error))
+}
+
+#[tokio::main]
+async fn serve(config: &Config) -> Result<()> {
+    let token = token(config)?;
+    let sources = Arc::new(config.sources(&token).map_err(|error| anyhow!(error))?);
+    let detector = Config::detector(&sources).map_err(|error| anyhow!(error))?;
+    let correlation = Arc::new(Correlation::new(detector, config.lateness_seconds));
+    let store = Store::open(&config.database).context("the database")?;
+    let store = Arc::new(Mutex::new(store));
+    let bus = Bus::new(Arc::clone(&store), config.max_pending);
+
+    let (stop, stopped) = watch::channel(false);
+    let normalized = Arc::new(Notify::new());
+    let normalizer = tokio::spawn(worker::normalize(
+        bus.clone(),
+        Arc::clone(&sources),
+        Arc::clone(&normalized),
+        stopped.clone(),
+    ));
+    let correlator = tokio::spawn(correlate::run(
+        Arc::clone(&correlation),
+        Arc::clone(&store),
+        normalized,
+        stopped,
+    ));
+
+    let app = Arc::new(App {
+        store,
+        bus,
+        sources,
+        correlation,
+        token,
+    });
+    let listener = tokio::net::TcpListener::bind(config.listen)
+        .await
+        .with_context(|| format!("listen on {}", config.listen))?;
+    log::info(
+        "listening",
+        json!({"address": listener.local_addr()?.to_string()}),
+    );
+    axum::serve(listener, router(app))
+        .with_graceful_shutdown(terminated())
+        .await?;
+
+    // New records are refused by now. The batch in work is finished first.
+    let _ = stop.send(true);
+    normalizer.await.context("normalization")?;
+    correlator.await.context("correlation")?;
+    log::info("stopped", json!({}));
+    Ok(())
+}
+
+async fn terminated() {
+    let interrupt = tokio::signal::ctrl_c();
+    #[cfg(unix)]
+    {
+        use tokio::signal::unix::{signal, SignalKind};
+        if let Ok(mut terminate) = signal(SignalKind::terminate()) {
+            tokio::select! {
+                _ = interrupt => {}
+                _ = terminate.recv() => {}
+            }
+            return;
+        }
+    }
+    let _ = interrupt.await;
+}

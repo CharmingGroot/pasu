@@ -18,6 +18,7 @@ members = [
     "crates/pasu-proxy",
     "crates/pasu-pii-kr",
     "crates/pasu-inspect-presidio",
+    "crates/pasu-server",
 ]
 # The eBPF stack needs nightly + bpf-linker + a Linux/bpf target, so it is kept
 # out of default-members: `cargo build/test` and CI (stable) only touch the

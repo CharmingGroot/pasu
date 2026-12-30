@@ -49,6 +49,7 @@
         "pasu-pii-kr",
         "pasu-proxy",
         "pasu-rules",
+        "pasu-server",
         "pasu-ui"
       ],
       "features": "defaults; pasu-audit journal, otel; pasu-proxy journal, no defaults, pii-kr only, presidio only",

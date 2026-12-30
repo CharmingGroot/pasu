@@ -1,0 +1,5 @@
+# What an AI agent did in a run, one JSON object per line.
+name: agent-activity
+version: "1"
+records: lines
+event_id: /id

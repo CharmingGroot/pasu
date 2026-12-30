@@ -1,0 +1,79 @@
+//! Hands stored records from the connectors to the consumer.
+//!
+//! A record is in SQLite before `publish` returns, and only a wake-up goes
+//! through memory. After a restart the consumer continues at its stored
+//! progress, so a record is delivered at least once.
+
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+
+use tokio::sync::Notify;
+
+use crate::event::{Outcome, Raw};
+use crate::store::{Appended, Error, Store};
+
+const CONSUMER: &str = "normalize";
+
+#[derive(Clone)]
+pub struct Bus {
+    store: Arc<Mutex<Store>>,
+    published: Arc<Notify>,
+    max_pending: i64,
+}
+
+#[derive(Debug)]
+pub enum PublishError {
+    /// Too many records wait. The sender has to try again later.
+    Full,
+    Store(Error),
+}
+
+impl Bus {
+    #[must_use]
+    pub fn new(store: Arc<Mutex<Store>>, max_pending: u32) -> Self {
+        Self {
+            store,
+            published: Arc::new(Notify::new()),
+            max_pending: i64::from(max_pending),
+        }
+    }
+
+    pub fn publish(&self, records: &[Raw]) -> Result<Appended, PublishError> {
+        let mut store = lock(&self.store);
+        let pending = store.pending(CONSUMER).map_err(PublishError::Store)?;
+        let added = i64::try_from(records.len()).unwrap_or(i64::MAX);
+        if pending.saturating_add(added) > self.max_pending {
+            return Err(PublishError::Full);
+        }
+        let appended = store.append(records).map_err(PublishError::Store)?;
+        drop(store);
+        self.published.notify_one();
+        Ok(appended)
+    }
+
+    /// Records after the stored progress. The same ones until `finish`.
+    pub fn read(&self, limit: usize) -> Result<Vec<(i64, Raw)>, Error> {
+        let store = lock(&self.store);
+        store.read_after(store.progress(CONSUMER)?, limit)
+    }
+
+    /// Stores the outcomes and moves the progress past them.
+    pub fn finish(&self, outcomes: &[(i64, Outcome)]) -> Result<(), Error> {
+        lock(&self.store).finish(CONSUMER, outcomes)
+    }
+
+    /// Returns after a `publish`, including one before this call.
+    pub async fn published(&self) {
+        self.published.notified().await;
+    }
+
+    #[must_use]
+    pub fn consumer(&self) -> &'static str {
+        CONSUMER
+    }
+}
+
+/// A transaction is rolled back when it is dropped, so a panic in another
+/// thread leaves no half-written state behind.
+pub fn lock(store: &Mutex<Store>) -> MutexGuard<'_, Store> {
+    store.lock().unwrap_or_else(PoisonError::into_inner)
+}

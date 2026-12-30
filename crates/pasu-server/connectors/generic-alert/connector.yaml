@@ -1,0 +1,5 @@
+# Alerts of any product that can send JSON, one alert per request.
+name: generic-alert
+version: "1"
+records: one
+event_id: /id

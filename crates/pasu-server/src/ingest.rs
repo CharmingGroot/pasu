@@ -1,0 +1,62 @@
+//! Turns a request of a source into stored raw records.
+
+use sha2::{Digest, Sha256};
+
+use crate::bus::{Bus, PublishError};
+use crate::event::{Millis, Raw};
+use crate::normalize::Connector;
+use crate::store::Appended;
+use crate::token::Token;
+
+const MAX_SOURCE_ID: usize = 200;
+
+/// A connector with the token its sender uses.
+pub struct Source {
+    pub connector: Connector,
+    pub token: Token,
+}
+
+#[derive(Debug)]
+pub enum Refusal {
+    /// The body cannot be divided into records. Sending it again is no use.
+    Unreadable(String),
+    Publish(PublishError),
+}
+
+/// Stores the records of one request. They are stored when this returns `Ok`.
+pub fn accept(
+    connector: &Connector,
+    bus: &Bus,
+    body: &[u8],
+    received_at: Millis,
+) -> Result<Appended, Refusal> {
+    let records = connector.records(body).map_err(Refusal::Unreadable)?;
+    let request = hex(&Sha256::digest(body));
+    let raws: Vec<_> = records
+        .into_iter()
+        .enumerate()
+        .map(|(position, record)| Raw {
+            id: record_id(connector, &record, &request, position),
+            connector: connector.name().to_owned(),
+            received_at,
+            body: record,
+        })
+        .collect();
+    bus.publish(&raws).map_err(Refusal::Publish)
+}
+
+/// Without an id of the source, the content of the request and the position
+/// identify a record. Equal lines of one request stay apart, and a request
+/// that is sent again adds nothing.
+fn record_id(connector: &Connector, record: &str, request: &str, position: usize) -> String {
+    let name = connector.name();
+    match connector.source_id(record) {
+        Some(id) if id.len() <= MAX_SOURCE_ID => format!("{name}:id:{id}"),
+        Some(id) => format!("{name}:hash:{}", hex(&Sha256::digest(id))),
+        None => format!("{name}:request:{request}:{position}"),
+    }
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}

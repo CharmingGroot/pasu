@@ -1,0 +1,28 @@
+[package]
+name = "pasu-server"
+version.workspace = true
+edition.workspace = true
+# chainette needs 1.89. The other packages keep the MSRV of the workspace.
+rust-version = "1.89"
+license.workspace = true
+repository.workspace = true
+description = "Receives, normalizes and correlates security events"
+publish = false
+
+[dependencies]
+anyhow = { workspace = true, default-features = true }
+axum = "0.8"
+# Both engines are pinned: a new version can change a result.
+chainette = { version = "=0.6.0", features = ["yaml"] }
+moldette = { version = "=0.28.0", features = ["framing", "time-zone"] }
+clap = { workspace = true, features = ["derive"] }
+serde.workspace = true
+serde_json.workspace = true
+sha2 = "0.10"
+sqlite = { version = "0.37.4", features = ["bundled"] }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "net", "signal", "sync", "time"] }
+yaml_serde.workspace = true
+
+[dev-dependencies]
+tempfile = "3"
+tower = { version = "0.5", features = ["util"] }

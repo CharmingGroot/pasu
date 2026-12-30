@@ -36,6 +36,7 @@ a change to that target must not add. Tracked in [#175](https://github.com/Charm
 | Program | pasu-cli | bin `pasu` | Running one command in a dedicated cgroup under the kernel guard, and writing its run records | Model traffic, analysis | Operators | pasu-rules, pasu-audit, pasu-egress, pasu-events, pasu-observe, pasu-integrity |
 | Program | pasu-cli | bin `pasu-daemon` | Guarding a configured cgroup and serving the admin socket | Run records, analysis | Operators | pasu-rules, pasu-audit, pasu-egress |
 | Program | pasu-analyze | bin `pasu-analyze`, lib | Choosing input files and databases, reading them read-only, printing relations and chain checks | Writing any store, moving a cursor, changing a policy or a verdict | Operators | pasu-events, pasu-journal, pasu-correlation, pasu-observe, pasu-integrity |
+| Program | pasu-server | bin `pasu-server`, lib | Receiving events of other systems, normalizing and correlating them, storing them in one SQLite file | Guard decisions, run records, pages | Operators | None |
 
 Where a rule is decided:
 
@@ -89,6 +90,7 @@ flowchart TD
         proxy[pasu-proxy]
         cli[pasu-cli]
         analyze[pasu-analyze]
+        server[pasu-server]
     end
     rules --> core
     audit --> core
@@ -197,6 +199,7 @@ The Linux rows require a Linux kernel and the eBPF toolchain to build and run.
 | Chain a run record file | `-p pasu-integrity` | The chain format alone. No other pasu package, no SQLite. |
 | Relate records in memory | `-p pasu-correlation` | Relations and events. No SQLite, network runtime or eBPF toolchain. |
 | Analyze stored records | `-p pasu-analyze` | The program, correlation, journal, observe, integrity and events. Always links SQLite. No guard package. |
+| Receive events of other systems | `-p pasu-server` | The server alone. Always links SQLite, moldette and chainette. Needs Rust 1.89. |
 | Embedded guard | `-p pasu-core` | Application supplies the rule engine and any sinks. |
 | Embedded YAML policy | `-p pasu-rules` | Rule engine and core. No network front end. |
 | Standalone PII scanner | `-p pasu-pii-kr --no-default-features` | Regex scanner without YAML loading or Korean validators. |

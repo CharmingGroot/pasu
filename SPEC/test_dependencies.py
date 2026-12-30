@@ -142,6 +142,8 @@ class CompositionTest(unittest.TestCase):
                 ({"pasu-analyze", "pasu-correlation", "pasu-observe", "pasu-integrity"}
                  | self.journal,
                  {"storage": True}),
+            # No guard or observation package, and no HTTP client.
+            "pasu-server": ({"pasu-server"}, {"storage": True, "network": True}),
             "pasu-rules": ({"pasu-rules", "pasu-core"}, {}),
             "pasu-proxy": (proxy | kr | presidio, net),
             "pasu-proxy --no-default-features": (proxy, net),
