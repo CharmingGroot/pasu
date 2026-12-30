@@ -41,7 +41,7 @@ jobs:
       - name: 기능별 단위·통합·문서 테스트와 Clippy
         shell: bash
         run: |
-          for features in default none ko yaml; do
+          for features in default none ko yaml inspector; do
             echo "::group::pasu-pii-kr $features"
             args=(--locked -p pasu-pii-kr)
             case "$features" in

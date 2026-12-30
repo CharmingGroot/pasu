@@ -33,10 +33,14 @@ pub mod validators;
 
 #[cfg(feature = "yaml")]
 mod config;
+#[cfg(feature = "inspector")]
+mod inspector;
 
 use std::ops::Range;
 use std::sync::Arc;
 
+#[cfg(feature = "inspector")]
+pub use inspector::PiiKr;
 pub use rule::{Action, Rule};
 
 #[cfg(all(doctest, feature = "yaml"))]

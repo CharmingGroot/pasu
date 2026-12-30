@@ -27,6 +27,8 @@ regex = { version = "1", default-features = false, features = ["std", "perf", "u
 serde = { version = "1", features = ["derive"], optional = true }
 # pasu-rules 와 같은 크레이트를 쓴다(워크스페이스에 이미 있어 새 의존성이 늘지 않는다).
 yaml_serde = { workspace = true, optional = true }
+# `inspector` 기능에서만 사용한다. 기본 기능은 pasu 크레이트에 의존하지 않는다.
+pasu-core = { workspace = true, optional = true }
 
 [features]
 default = ["yaml", "ko"]
@@ -34,6 +36,8 @@ default = ["yaml", "ko"]
 yaml = ["dep:serde", "dep:yaml_serde"]
 # 한국 식별번호 검증기(주민등록번호·사업자등록번호).
 ko = []
+# `pasu_core::Inspector` 구현(`PiiKr`).
+inspector = ["dep:pasu-core"]
 
 [dev-dependencies]
 serde = { version = "1", features = ["derive"] }

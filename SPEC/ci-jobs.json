@@ -44,7 +44,6 @@
         "pasu-core",
         "pasu-correlation",
         "pasu-events",
-        "pasu-inspect-pii-kr",
         "pasu-inspect-presidio",
         "pasu-integrity",
         "pasu-journal",
@@ -81,7 +80,6 @@
         "pasu-audit",
         "pasu-core",
         "pasu-events",
-        "pasu-inspect-pii-kr",
         "pasu-inspect-presidio",
         "pasu-integrity",
         "pasu-journal",
@@ -98,7 +96,6 @@
       "crates": [
         "pasu-core",
         "pasu-events",
-        "pasu-inspect-pii-kr",
         "pasu-inspect-presidio",
         "pasu-journal",
         "pasu-rules",
@@ -110,7 +107,7 @@
     },
     "package:pii-kr": {
       "crates": ["pasu-pii-kr"],
-      "features": "defaults; none; ko; yaml",
+      "features": "defaults; none; ko; yaml; inspector",
       "inputs": [],
       "produces": "none"
     },

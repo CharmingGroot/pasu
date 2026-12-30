@@ -46,7 +46,7 @@ class WorkspaceTest(unittest.TestCase):
 
     def test_dev_becomes_normal(self):
         for dep in self.packages["pasu-proxy"]["dependencies"]:
-            if dep["kind"] == "dev" and dep["name"] == "pasu-inspect-pii-kr":
+            if dep["kind"] == "dev" and dep["name"] == "pasu-pii-kr":
                 dep["kind"] = None
         self.assertIn("pasu-proxy", " ".join(check(self.data)))
 
@@ -117,7 +117,7 @@ def problems(args, packages, internal, storage=False, network=False, kernel=Fals
 
 class CompositionTest(unittest.TestCase):
     proxy = {"pasu-proxy", "pasu-core", "pasu-rules", "pasu-ui"}
-    kr = {"pasu-inspect-pii-kr", "pasu-pii-kr"}
+    kr = {"pasu-pii-kr"}
     presidio = {"pasu-inspect-presidio"}
     audit = {"pasu-audit", "pasu-core"}
     linux = audit | {"pasu-egress", "pasu-rules", "pasu-ebpf", "pasu-ebpf-common"}
@@ -155,7 +155,11 @@ class CompositionTest(unittest.TestCase):
             "pasu-cli":
                 (self.linux | {"pasu-cli", "pasu-events", "pasu-observe", "pasu-integrity"},
                  {"network": True, "kernel": True}),
+            # The scanner takes a pasu package only when the adapter is asked for.
+            "pasu-pii-kr": ({"pasu-pii-kr"}, {}),
             "pasu-pii-kr --no-default-features": ({"pasu-pii-kr"}, {}),
+            "pasu-pii-kr --no-default-features --features inspector":
+                ({"pasu-pii-kr", "pasu-core"}, {}),
         }
 
     def test_selected_packages(self):
@@ -167,7 +171,7 @@ class CompositionTest(unittest.TestCase):
         selections = {args.split()[0] for args in self.cases()}
         # Covered by the selection that builds them.
         through = {"pasu-ebpf", "pasu-ebpf-common", "pasu-egress", "pasu-ui",
-                   "pasu-inspect-pii-kr", "pasu-inspect-presidio"}
+                   "pasu-inspect-presidio"}
         members = {p["name"] for p in metadata()["packages"]}
         self.assertEqual(members - selections - through, set())
 

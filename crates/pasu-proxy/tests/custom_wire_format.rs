@@ -160,7 +160,7 @@ async fn an_allowed_tool_call_in_a_custom_format_passes() {
 async fn request_inspection_reads_a_custom_prompt_field() {
     let upstream = upstream_returning(serde_json::json!({ "ok": true })).await;
     let inspectors: Vec<Arc<dyn pasu_core::Inspector>> =
-        vec![Arc::new(pasu_inspect_pii_kr::PiiKr::builtin())];
+        vec![Arc::new(pasu_pii_kr::PiiKr::builtin())];
 
     let response = app(upstream, inspectors)
         .oneshot(run("주민번호 900101-1234567"))

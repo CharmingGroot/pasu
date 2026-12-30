@@ -17,7 +17,6 @@ members = [
     "crates/pasu-cli",
     "crates/pasu-proxy",
     "crates/pasu-pii-kr",
-    "crates/pasu-inspect-pii-kr",
     "crates/pasu-inspect-presidio",
 ]
 # The eBPF stack needs nightly + bpf-linker + a Linux/bpf target, so it is kept
@@ -30,7 +29,6 @@ default-members = [
     "crates/pasu-audit",
     "crates/pasu-proxy",
     "crates/pasu-pii-kr",
-    "crates/pasu-inspect-pii-kr",
     "crates/pasu-inspect-presidio",
 ]
 
@@ -62,7 +60,6 @@ pasu-observe = { version = "0.3.0", path = "crates/pasu-observe" }
 pasu-journal = { version = "0.3.0", path = "crates/pasu-journal" }
 pasu-correlation = { version = "0.3.0", path = "crates/pasu-correlation" }
 pasu-integrity = { version = "0.3.0", path = "crates/pasu-integrity" }
-pasu-inspect-pii-kr = { version = "0.3.0", path = "crates/pasu-inspect-pii-kr" }
 pasu-inspect-presidio = { version = "0.3.0", path = "crates/pasu-inspect-presidio" }
 pasu-pii-kr = { version = "0.3.0", path = "crates/pasu-pii-kr" }
 pasu-rules = { version = "0.3.0", path = "crates/pasu-rules" }

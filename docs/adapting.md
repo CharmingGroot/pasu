@@ -49,7 +49,7 @@ gateway is a new front-end, not a new copy of the rules.
 
 | To… | Implement | Example |
 | --- | --- | --- |
-| scan content for something | `Inspector` | `pasu-inspect-pii-kr` |
+| scan content for something | `Inspector` | `pasu_pii_kr::PiiKr` |
 | decide about a tool call | `RuleEngine` | `pasu-rules` |
 | enforce somewhere new | `Layer` | `pasu-egress` |
 | send decisions elsewhere | `AuditSink` | `pasu-audit` |
@@ -120,16 +120,16 @@ cannot read is a refusal, not a pass; and a refusal happens before the client
 has received any of the response — which is why ext_proc requires `BUFFERED`
 bodies and the LiteLLM companion class holds streams.
 
-## Adapters are separate crates on purpose
+## Adapters are opt-in on purpose
 
-`pasu-pii-kr` depends on no pasu crate. That is what lets a gateway which has
-never heard of pasu use the scanner, so the adapter cannot live inside it.
+`pasu-pii-kr` depends on no pasu crate by default. That is what lets a gateway
+which has never heard of pasu use the scanner. Its adapter is behind the
+`inspector` feature, which adds `pasu-core` and nothing else.
 
-The adapter used to live inside `pasu-proxy` instead, which made the proxy the
-only thing able to use it and made every build compile the scanner whether or not
-anyone wanted it. Now the scanner stays dependency-free, the proxy pulls the
-adapter in by feature, and another host can take the adapter without taking the
-proxy.
+The adapter does not live inside `pasu-proxy`, because then only the proxy
+could use it and every build would compile the scanner whether or not anyone
+wanted it. The proxy pulls the adapter in by feature, and another host can take
+it without taking the proxy.
 
 ```bash
 # no scanner at all — the proxy still builds and runs

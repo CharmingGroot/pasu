@@ -93,7 +93,7 @@ Refs: #124
   `test` for test coverage, `docs` for documentation, `ci` or `build` for
   automation, `chore` for maintenance and `revert` for a rollback.
 - Select one primary scope, usually the crate name without `pasu-` such as
-  `ui`, `proxy`, `ebpf-common` or `inspect-pii-kr`. Use `spec`, `docs`, `ci`,
+  `ui`, `proxy`, `ebpf-common` or `pii-kr`. Use `spec`, `docs`, `ci`,
   `repo` or `release` for cross-cutting work.
 - For an incompatible change, mark the subject with `!` before the colon and
   include a `BREAKING CHANGE:` footer with the impact and migration steps.

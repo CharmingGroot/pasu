@@ -1,37 +1,24 @@
-//! Use [`pasu_pii_kr`] as a [`pasu_core::Inspector`].
+//! This scanner as a [`pasu_core::Inspector`].
 //!
-//! ```
-//! use pasu_core::Inspector;
-//! use pasu_inspect_pii_kr::PiiKr;
-//!
-//! let found = PiiKr::builtin().inspect("고객 주민번호는 900101-1234567 입니다");
-//! assert_eq!(found[0].rule, "ko-rrn");
-//! ```
-//!
-//! # Why this is its own crate
-//!
-//! `pasu-pii-kr` deliberately depends on no pasu crate. That is what lets a
-//! gateway which has never heard of pasu use the scanner, and it is worth
-//! keeping — so the adapter cannot live there.
-//!
-//! It used to live inside `pasu-proxy`, which made the proxy the only thing that
-//! could use it and made every build of the proxy compile the scanner whether or
-//! not it was wanted. Here, both sides are free: the scanner stays
-//! dependency-free, the proxy takes this crate only when asked, and a different
-//! host — a daemon, someone else's gateway — can take the adapter without taking
-//! the proxy.
-#![forbid(unsafe_code)]
-#![warn(missing_docs)]
+//! The only module that knows a pasu crate. It is behind the `inspector`
+//! feature, which is off by default, so a gateway that has never heard of pasu
+//! still builds the scanner without one.
 
 use pasu_core::{Finding, Inspector};
 
-#[cfg(doctest)]
-#[doc = include_str!("../README.md")]
-struct ReadmeExamples;
+use crate::Filter;
 
-/// Korean PII, via [`pasu_pii_kr`].
+/// Korean PII, as a pasu inspector.
+///
+/// ```
+/// use pasu_core::Inspector;
+/// use pasu_pii_kr::PiiKr;
+///
+/// let found = PiiKr::builtin().inspect("테스트 카드 4242-4242-4242-4242");
+/// assert_eq!(found[0].rule, "card");
+/// ```
 pub struct PiiKr {
-    filter: pasu_pii_kr::Filter,
+    filter: Filter,
 }
 
 impl PiiKr {
@@ -39,13 +26,13 @@ impl PiiKr {
     #[must_use]
     pub fn builtin() -> Self {
         Self {
-            filter: pasu_pii_kr::Filter::builtin(),
+            filter: Filter::builtin(),
         }
     }
 
     /// A scanner an operator configured themselves.
     #[must_use]
-    pub fn with_filter(filter: pasu_pii_kr::Filter) -> Self {
+    pub fn with_filter(filter: Filter) -> Self {
         Self { filter }
     }
 }
@@ -72,7 +59,7 @@ impl Inspector for PiiKr {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "ko"))]
 mod tests {
     use super::*;
 

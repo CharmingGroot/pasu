@@ -272,7 +272,7 @@ fn inspectors(opt: &Opt) -> anyhow::Result<Vec<Arc<dyn pasu_core::Inspector>>> {
 
     #[cfg(feature = "pii-kr")]
     if opt.block_pii_kr {
-        chosen.push(Arc::new(pasu_inspect_pii_kr::PiiKr::builtin()));
+        chosen.push(Arc::new(pasu_pii_kr::PiiKr::builtin()));
     }
 
     #[cfg(feature = "presidio")]

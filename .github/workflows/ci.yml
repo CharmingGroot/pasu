@@ -197,7 +197,7 @@ jobs:
       - name: crates without feature combinations
         if: matrix.group == 'plain'
         run: |
-          for crate in pasu-core pasu-events pasu-journal pasu-rules pasu-ui pasu-inspect-pii-kr pasu-inspect-presidio; do
+          for crate in pasu-core pasu-events pasu-journal pasu-rules pasu-ui pasu-inspect-presidio; do
             echo "::group::$crate"
             packaging/check-crate.sh "$crate"
             echo "::endgroup::"
@@ -209,6 +209,7 @@ jobs:
           packaging/check-crate.sh pasu-pii-kr --no-default-features
           packaging/check-crate.sh pasu-pii-kr --no-default-features --features ko
           packaging/check-crate.sh pasu-pii-kr --no-default-features --features yaml
+          packaging/check-crate.sh pasu-pii-kr --features inspector
       - name: pasu-audit
         if: matrix.group == 'audit'
         run: |
