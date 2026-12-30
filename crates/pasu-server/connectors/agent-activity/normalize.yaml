@@ -1,0 +1,56 @@
+schemas:
+  - name: event
+    version: 1
+    fields:
+      - {name: occurred_at, type: timestamp}
+      - {name: severity, type: string, required: true}
+      - {name: source_severity, type: string}
+      - {name: kind, type: string}
+      - {name: rule, type: string}
+      - {name: techniques, type: string, list: true}
+      - {name: host, type: string}
+      - {name: user, type: string}
+      - {name: process, type: string}
+      - {name: src_ip, type: ip}
+      - {name: dst_ip, type: ip}
+      - {name: run, type: string}
+      - {name: action, type: string}
+      - {name: path, type: string}
+      - {name: dst_port, type: int}
+
+parser:
+  format: json
+  fields:
+    occurred_at: /time
+    run: /run
+    action: /action
+    path: /path
+    host: /host
+    user: /user
+    process: /process
+    dst_ip: /address
+    dst_port: /port
+  ignored: [/id]
+
+mapper:
+  schema: {name: event, version: 1}
+  classifiers:
+    - from: path
+      fields: [kind, rule, technique_ids, severity]
+      rules:
+        - pattern: '(^|/)(\.env|\.netrc|credentials|id_[a-z0-9]+)$|(^|/)\.ssh/'
+          when: {field: action, in: [file_open, file_read]}
+          values: {kind: credential_access, rule: credential-file, technique_ids: T1552.001, severity: high}
+        - when: {field: action, in: [file_open, file_read, file_write]}
+          values: {kind: file_access, rule: file, severity: info}
+        - when: {field: action, equals: connect}
+          values: {kind: network_connection, rule: connection, severity: info}
+      default: {severity: info}
+  rules:
+    - target: techniques
+      from: technique_ids
+      via:
+        - split: {separator: ","}
+
+resp:
+  schema: {name: event, version: 1}

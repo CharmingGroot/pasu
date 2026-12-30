@@ -1,0 +1,23 @@
+- name: credential file
+  record: '{"id":"run-7/1","run":"run-7","time":"2026-01-05T10:00:00Z","action":"file_read","path":"/srv/app/.env","process":"python3","host":"build-01.example.com","user":"agent"}'
+  fields:
+    occurred_at: "2026-01-05T10:00:00Z"
+    severity: high
+    kind: credential_access
+    rule: credential-file
+    techniques: [T1552.001]
+    run: run-7
+    process: python3
+    path: /srv/app/.env
+- name: other file
+  record: '{"id":"run-7/2","run":"run-7","time":"2026-01-05T10:00:01Z","action":"file_write","path":"/srv/app/src/environment.rs"}'
+  fields: {severity: info, kind: file_access, rule: file, techniques: null}
+- name: connection
+  record: '{"id":"run-7/3","run":"run-7","time":"2026-01-05T10:00:02Z","action":"connect","address":"203.0.113.9","port":443,"process":"curl"}'
+  fields: {severity: info, kind: network_connection, rule: connection, dst_ip: 203.0.113.9, dst_port: 443}
+- name: action without a rule
+  record: '{"id":"run-7/4","run":"run-7","time":"2026-01-05T10:00:03Z","action":"prompt"}'
+  fields: {severity: info, kind: null, rule: null, action: prompt}
+- name: incomplete line
+  record: '{"id":"run-7/5","run":"run-7"'
+  status: malformed

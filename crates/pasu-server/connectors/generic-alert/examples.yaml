@@ -1,0 +1,31 @@
+- name: failed login
+  record: '{"id":"a-1","time":"2026-01-05T10:00:00Z","severity":"High","category":"authentication","message":"Failed login for jkim","host":"web-01.example.com","user":"jkim","process":"sshd","source_ip":"192.0.2.10"}'
+  fields:
+    occurred_at: "2026-01-05T10:00:00Z"
+    severity: high
+    source_severity: High
+    kind: login_failed
+    rule: failed-login
+    techniques: [T1110]
+    host: web-01.example.com
+    user: jkim
+    process: sshd
+    src_ip: 192.0.2.10
+- name: successful login without a severity
+  record: '{"id":"a-2","time":"2026-01-05T10:03:00Z","message":"Accepted password for jkim","host":"web-01.example.com","user":"jkim","source_ip":"192.0.2.10"}'
+  fields: {severity: info, source_severity: null, kind: login_succeeded, rule: successful-login}
+- name: port scan
+  record: '{"id":"a-3","time":"2026-01-05T10:05:00Z","severity":"warning","category":"ids","message":"Port scan detected","source_ip":"203.0.113.5","destination_ip":"198.51.100.7"}'
+  fields: {severity: medium, kind: network_alert, rule: port-scan, techniques: [T1046], src_ip: 203.0.113.5, dst_ip: 198.51.100.7}
+- name: other network alert
+  record: '{"id":"a-4","time":"2026-01-05T10:06:00Z","severity":"low","category":"ids","message":"Unusual DNS answer","destination_ip":"198.51.100.7","destination_port":53}'
+  fields: {severity: low, kind: network_alert, rule: network-category, techniques: null, dst_port: 53}
+- name: no rule applies
+  record: '{"id":"a-5","time":"2026-01-05T10:07:00Z","message":"Disk 80% full","host":"db-01.example.com"}'
+  fields: {severity: medium, kind: null, rule: null, host: db-01.example.com}
+- name: unknown severity and no rule
+  record: '{"id":"a-6","severity":"purple","message":"Disk 80% full"}'
+  status: missing_required
+- name: not an object
+  record: 'Failed login for jkim'
+  status: malformed
