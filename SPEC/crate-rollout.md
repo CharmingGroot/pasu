@@ -12,7 +12,7 @@ a release is in the [publishing guide](publishing.md) and
 | --- | --- | --- |
 | Registry | crates.io, by the release workflow | The ten packages of `PACKAGES` |
 | Container image | The proxy and guard images | The five Linux packages of `IMAGES` |
-| Internal | Not distributed | The three packages of `INTERNAL`, with `publish = false` |
+| Internal | Not distributed | The packages of `INTERNAL`, with `publish = false` |
 
 ## Registry packages
 

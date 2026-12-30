@@ -5,6 +5,7 @@ for [#116](https://github.com/CharmingGroot/pasu/issues/116). The
 [observation design](observation.md) records the contract boundary accepted in
 [#115](https://github.com/CharmingGroot/pasu/issues/115) and the
 [evidence levels](observation.md#evidence-levels) a reader may assign.
+See [agent interoperability](agent-interoperability.md) for the boundary between external claims and local evidence.
 See the [release plan](releases.md) for scope and acceptance criteria.
 See [CI job selection](ci.md) for which jobs a change reaches.
 See [approval](approval.md) for who may turn an `Ask` into an allow.
