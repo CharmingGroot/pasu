@@ -44,8 +44,7 @@ release workflow takes its list from `PACKAGES`.
 | `pasu-ebpf-common` | None | Verify kernel and userspace ABI, including the optional `user` feature. |
 | `pasu-ebpf` | `pasu-ebpf-common` | Validate the kernel target using nightly and bpf-linker. This is the kernel program. |
 | `pasu-egress` | `pasu-core`, `pasu-audit`, `pasu-ebpf-common`, `pasu-ebpf` | Resolve the kernel build input in an isolated registry consumer and run privileged Linux E2E. |
-| `pasu-cli` | `pasu-audit`, `pasu-egress`, `pasu-events`, `pasu-integrity`, `pasu-observe`, `pasu-rules` | Needs `pasu-observe` and `pasu-integrity`, which are internal. Verify the installed `pasu` command and process lifecycle. |
-| `pasu-daemon` | `pasu-audit`, `pasu-egress`, `pasu-rules` | Verify policy loading, startup failure and shutdown on Linux. |
+| `pasu-cli` | `pasu-audit`, `pasu-egress`, `pasu-events`, `pasu-integrity`, `pasu-observe`, `pasu-rules` | Needs `pasu-observe` and `pasu-integrity`, which are internal. Verify the installed `pasu` command and process lifecycle, and policy loading, startup failure and shutdown of `pasu-daemon`. |
 
 Check them with the privileged Linux jobs: `cargo test -p pasu-egress --test egress_e2e`
 and `cargo test -p pasu-cli --test run_e2e`.

@@ -155,7 +155,6 @@ class CompositionTest(unittest.TestCase):
             "pasu-cli":
                 (self.linux | {"pasu-cli", "pasu-events", "pasu-observe", "pasu-integrity"},
                  {"network": True, "kernel": True}),
-            "pasu-daemon": (self.linux | {"pasu-daemon"}, {"network": True, "kernel": True}),
             "pasu-pii-kr --no-default-features": ({"pasu-pii-kr"}, {}),
         }
 

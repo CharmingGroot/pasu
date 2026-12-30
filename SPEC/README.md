@@ -36,8 +36,7 @@ link it here when the package needs its own instructions.
 | [pasu-ebpf-common](../crates/pasu-ebpf-common/AGENTS.md) | Shared kernel ABI |
 | [pasu-ebpf](../crates/pasu-ebpf/AGENTS.md) | Kernel program |
 | [pasu-egress](../crates/pasu-egress/AGENTS.md) | Kernel guard lifecycle |
-| [pasu-cli](../crates/pasu-cli/AGENTS.md) | Guarded command lifecycle |
-| [pasu-daemon](../crates/pasu-daemon/AGENTS.md) | Policy loading and guard startup |
+| [pasu-cli](../crates/pasu-cli/AGENTS.md) | Guarded command lifecycle, daemon policy loading and startup |
 
 ## Responsibilities
 
@@ -49,7 +48,7 @@ a change to that target must not add. Tracked in [#175](https://github.com/Charm
 | --- | --- | --- | --- | --- | --- | --- |
 | Contract | pasu-core | lib | Guard request, verdict, `RuleEngine`, `Approver`, `Inspector`, `AuditSink` and the `Guard` that calls them | Concrete rules, storage, network, observation records | Every guard package and embedding applications | None |
 | Contract | pasu-events | lib | Versioned observation records, their validation, and the run attribution of one host record against launcher lifetimes | Reading sources, storage, relations between several records | Observation, storage and analysis packages, `pasu-audit` `journal`, `pasu-cli` | None |
-| Guard library | pasu-rules | lib | YAML policy loading and evaluation | Network front ends, approval, audit output | `pasu-proxy`, `pasu-cli`, `pasu-daemon`, embedding applications | pasu-core |
+| Guard library | pasu-rules | lib | YAML policy loading and evaluation | Network front ends, approval, audit output | `pasu-proxy`, `pasu-cli`, embedding applications | pasu-core |
 | Guard library | pasu-audit | lib | `AuditSink` implementations: JSONL, memory, tee, optional OTLP, optional journal sink | Deciding, analyzing, reading records back | `pasu-egress`, the three guard programs | pasu-core. Optional: pasu-events, pasu-journal |
 | Guard library | pasu-ui | lib | Approval queue and the approval, audit and egress views | Policy, authentication of the upstream provider | `pasu-proxy` | pasu-core |
 | Inspector | pasu-pii-kr | lib | Standalone PII scanning with Korean validators | Guard traits, network | `pasu-inspect-pii-kr`, applications outside pasu | None |
@@ -57,7 +56,7 @@ a change to that target must not add. Tracked in [#175](https://github.com/Charm
 | Inspector | pasu-inspect-presidio | lib | `Inspector` built from imported Presidio recognizers | Calling a Presidio service | `pasu-proxy` `presidio` | pasu-core |
 | Linux runtime | pasu-ebpf-common | lib | The ABI shared by kernel programs and user space | Any behavior | `pasu-ebpf`, `pasu-egress` | None |
 | Linux runtime | pasu-ebpf | kernel program, lib, build script | Egress filter and observation programs for the BPF target | User space, policy, records | `pasu-egress`, at build time | pasu-ebpf-common |
-| Linux runtime | pasu-egress | lib | Loading and attaching the kernel programs to one cgroup, the allowlist, reading kernel drops and observations | Policy files, run lifetimes, the form of stored records | `pasu-cli`, `pasu-daemon` | pasu-core, pasu-audit, pasu-ebpf-common. Build: pasu-ebpf |
+| Linux runtime | pasu-egress | lib | Loading and attaching the kernel programs to one cgroup, the allowlist, reading kernel drops and observations | Policy files, run lifetimes, the form of stored records | `pasu-cli` | pasu-core, pasu-audit, pasu-ebpf-common. Build: pasu-ebpf |
 | Linux runtime | pasu-egress | bin `pasu-egress` | A minimal attach program for one cgroup | Policy loading | Operators and tests | Same package |
 | Observation | pasu-observe | lib | Turning launcher, kernel and OTLP GenAI input into `pasu-events` records bound to a cgroup lifetime | Kernel, file and network access, relations | `pasu-cli`, `pasu-analyze` | pasu-events |
 | Storage | pasu-journal | lib | Bounded SQLite store: append, replay from a cursor, read-only reader, hash chain, background writer | Deciding, analyzing, choosing which records to keep | `pasu-audit` `journal`, `pasu-analyze` | pasu-events |
@@ -66,7 +65,7 @@ a change to that target must not add. Tracked in [#175](https://github.com/Charm
 | Program | pasu-proxy | lib | The LLM API boundary: provider formats, tool call extraction, inspection, the `ext-proc` server | Choosing the rule engine, UI and sinks | Its own binary, embedding gateways | pasu-core. Optional inspectors |
 | Program | pasu-proxy | bin `pasu-proxy` | Wiring rules, UI, inspectors and sinks behind one listener | Kernel egress | Operators | pasu-rules, pasu-ui. Optional: pasu-audit |
 | Program | pasu-cli | bin `pasu` | Running one command in a dedicated cgroup under the kernel guard, and writing its run records | Model traffic, analysis | Operators | pasu-rules, pasu-audit, pasu-egress, pasu-events, pasu-observe, pasu-integrity |
-| Program | pasu-daemon | bin `pasu-daemon` | Guarding a configured cgroup and serving the admin socket | Run records, analysis | Operators | pasu-rules, pasu-audit, pasu-egress |
+| Program | pasu-cli | bin `pasu-daemon` | Guarding a configured cgroup and serving the admin socket | Run records, analysis | Operators | pasu-rules, pasu-audit, pasu-egress |
 | Program | pasu-analyze | bin `pasu-analyze`, lib | Choosing input files and databases, reading them read-only, printing relations and chain checks | Writing any store, moving a cursor, changing a policy or a verdict | Operators | pasu-events, pasu-journal, pasu-correlation, pasu-observe, pasu-integrity |
 
 Where a rule is decided:
@@ -121,7 +120,6 @@ flowchart TD
     subgraph apps["Programs"]
         proxy[pasu-proxy]
         cli[pasu-cli]
-        daemon[pasu-daemon]
         analyze[pasu-analyze]
     end
     rules --> core
@@ -152,9 +150,6 @@ flowchart TD
     cli --> observe
     cli --> integrity
     cli --> rules
-    daemon --> audit
-    daemon --> egress
-    daemon --> rules
     analyze --> correlation
     analyze --> events
     analyze --> journal
@@ -243,8 +238,8 @@ The Linux rows require a Linux kernel and the eBPF toolchain to build and run.
 | Proxy with one inspector | Append `--features pii-kr` or `--features presidio` to the previous row | Only the selected adapter is linked. |
 | Local audit sink | `-p pasu-audit` | JSONL and memory sinks. |
 | Audit export | `-p pasu-audit --features otel` | Optional OTLP exporter. The host must instantiate the sink. |
-| Run a guarded command | `-p pasu-cli` | Linux binary `pasu`, policy, egress and audit. |
-| Guard a configured scope | `-p pasu-daemon` | Linux daemon with the same internal dependencies as the CLI. |
+| Run a guarded command | `-p pasu-cli --bin pasu` | Linux binary `pasu`, policy, egress and audit. |
+| Guard a configured scope | `-p pasu-cli --bin pasu-daemon` | Linux daemon. The package resolves the same dependencies for both binaries. |
 
 `pasu-analyze` takes run record files, journals and OTLP/JSON trace exports.
 It reads the files and enforces their size limits; `pasu-observe` only
@@ -253,7 +248,7 @@ converts the text it is handed. A run of
 journal reader either way, so selecting it resolves SQLite. A consumer that
 must not link SQLite selects `pasu-correlation` and reads the records itself.
 The journal reaches a guard only through the `journal` feature of
-`pasu-audit`, `pasu-proxy`, `pasu-cli` and `pasu-daemon`, which is off by default.
+`pasu-audit`, `pasu-proxy` and `pasu-cli`, which is off by default.
 
 [test_dependencies.py](test_dependencies.py) resolves each row and compares
 the internal packages with the expected set. It also fails when a selection

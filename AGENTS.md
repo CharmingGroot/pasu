@@ -76,8 +76,7 @@ Ports and the docker network mode are env overrides (see the script header).
 | `pasu-ui` | lightweight web UI: HITL approval, audit, egress dashboard |
 | `pasu-audit` | `AuditSink` backends: JSONL, in-memory, OpenTelemetry (`otel` feature) |
 | `pasu-egress` · `pasu-ebpf` · `pasu-ebpf-common` | kernel eBPF cgroup egress (Linux) |
-| `pasu-daemon` | composition root: policy YAML → kernel guard |
-| `pasu-cli` | the `pasu` command (`pasu run -- <agent>`) |
+| `pasu-cli` | composition root of the kernel guard: the `pasu` command (`pasu run -- <agent>`) and `pasu-daemon` (policy YAML → kernel guard) |
 
 Keep guard implementations behind `pasu-core` traits. Applications wire the
 concrete implementations. The [SPEC](SPEC/README.md) lists the standalone PII

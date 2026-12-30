@@ -78,7 +78,7 @@ class ArchitectureTest(unittest.TestCase):
         analysis = {"pasu-correlation", "pasu-analyze"}
         guard = {
             "pasu-core", "pasu-rules", "pasu-audit", "pasu-ui", "pasu-proxy",
-            "pasu-egress", "pasu-cli", "pasu-daemon", "pasu-ebpf", "pasu-ebpf-common",
+            "pasu-egress", "pasu-cli", "pasu-ebpf", "pasu-ebpf-common",
             "pasu-inspect-pii-kr", "pasu-inspect-presidio", "pasu-pii-kr",
         }
         for source, target in edges:

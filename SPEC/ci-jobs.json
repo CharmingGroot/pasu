@@ -59,8 +59,8 @@
       "produces": "none"
     },
     "ebpf": {
-      "crates": ["pasu-cli", "pasu-daemon", "pasu-egress"],
-      "features": "defaults; pasu-cli journal, pasu-daemon journal",
+      "crates": ["pasu-cli", "pasu-egress"],
+      "features": "defaults; pasu-cli journal",
       "inputs": [],
       "produces": "none"
     },
