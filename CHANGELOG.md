@@ -76,6 +76,12 @@ All notable changes to pasu are documented here. The format follows
 
 ### Added
 
+- **`pasu-server` receives events of other systems.** It takes JSON over HTTP
+  with one token per connector, stores each record before it answers, reads it
+  with the configuration of the connector and relates the events with rules.
+  Connector bundles `generic-alert` and `agent-activity` are included. It
+  needs Rust 1.89, listens on the loopback interface unless a TLS proxy is
+  stated, and has no effect on the guards.
 - **`pasu-journal`**, an opt-in SQLite store for `pasu-events` records with a
   row limit, duplicate and conflict detection and replay from a durable cursor
   after a restart. It bundles SQLite 3.54.1 and refuses older runtimes. No
