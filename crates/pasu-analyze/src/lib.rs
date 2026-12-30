@@ -12,8 +12,8 @@ use std::path::Path;
 
 use anyhow::Context as _;
 use pasu_correlation::{
-    Analysis, Approval, Cause, CauseLevel, Disagreement, Edge, Incident, Key, Level, Membership,
-    Note, Outcome, Reason, Unlinked, Unreferenced,
+    Analysis, Approval, Authorized, Cause, CauseLevel, Disagreement, Edge, Incident, Key, Level,
+    Membership, Note, Outcome, Reason, ScopeResult, Unlinked, Unreferenced,
 };
 use pasu_events::{Clock, Event, Time};
 use pasu_journal::{Anchoring, Chain, Finding, Reader, Record};
@@ -522,7 +522,44 @@ fn edge(edge: &Edge) -> Value {
 }
 
 fn membership(m: &Membership) -> Value {
-    json!({"record": m.record.to_string(), "level": level(m.level), "reason": reason(&m.reason)})
+    let mut out = json!({"record": m.record.to_string(), "level": level(m.level), "reason": reason(&m.reason)});
+    // Present only where the two were read apart, so a membership decided
+    // by one quality is the bytes it was.
+    if let Some(axes) = m.axes {
+        out["evidence_quality"] = json!({"run": axes.run, "target": axes.target});
+    }
+    out
+}
+
+fn scope_result(result: ScopeResult) -> &'static str {
+    match result {
+        ScopeResult::Inside => "inside",
+        ScopeResult::Outside => "outside",
+        ScopeResult::NotComparable => "not_comparable",
+        ScopeResult::OnBoundary => "on_boundary",
+        ScopeResult::Unknown => "unknown",
+        ScopeResult::Expired => "expired",
+        ScopeResult::NotInForce => "not_in_force",
+        ScopeResult::Withdrawn => "withdrawn",
+        ScopeResult::PolicyChanged => "policy_changed",
+        ScopeResult::NotExecuted => "not_executed",
+    }
+}
+
+/// One call scope. When some input was not read, a withdrawal, a change of
+/// policy or the run itself may be among it: a scope is then not reported
+/// as kept, and a request not as one that never ran.
+fn authorization(a: &Authorized, whole: bool) -> Value {
+    let unread = !whole && matches!(a.result, ScopeResult::Inside | ScopeResult::NotExecuted);
+    json!({
+        "scope": a.scope.to_string(),
+        "decision": a.decision.as_ref().map(ToString::to_string),
+        "result": if unread { "not_comparable" } else { scope_result(a.result) },
+        "reason": if unread { "input_incomplete" } else { a.reason },
+        "execution": a.execution.as_ref().map(ToString::to_string),
+        "answer": a.answer.as_ref().map(ToString::to_string),
+        "withdrawals": keys(&a.withdrawals),
+    })
 }
 
 fn cause(c: &Cause) -> Value {
@@ -615,7 +652,7 @@ fn record_index(records: &[Event]) -> Value {
         .into_iter()
         .filter_map(|(key, event)| Some((key, event.filter(|e| e.validate().is_ok())?)))
         .map(|(key, event)| {
-            let entry = json!({
+            let mut entry = json!({
                 "kind": event.kind,
                 "occurred": event.occurred,
                 "quality": event.quality,
@@ -623,6 +660,12 @@ fn record_index(records: &[Event]) -> Value {
                 "verdict": event.verdict,
                 "target": event.target,
             });
+            // Stated for a record of version 4 only: which reading applied
+            // to a record can be told, and an earlier record is the bytes
+            // it was.
+            if event.version >= pasu_events::AUTHORIZATION_VERSION {
+                entry["contract_version"] = event.version.into();
+            }
             (key, entry)
         })
         .collect::<serde_json::Map<String, Value>>()
@@ -723,6 +766,13 @@ pub fn report(input: &Input, analysis: &Analysis) -> Value {
     out["record_index"] = record_index(&input.records);
     // Each present only when it has an entry, so a result without one is
     // the bytes it was. A reader takes a missing list for an empty one.
+    if !analysis.authorizations.is_empty() {
+        out["authorizations"] = analysis
+            .authorizations
+            .iter()
+            .map(|a| authorization(a, whole))
+            .collect();
+    }
     if !analysis.unlinked.is_empty() {
         out["unlinked_tool_requests"] = analysis.unlinked.iter().map(unlinked).collect();
     }
@@ -841,6 +891,16 @@ pub fn summary(input: &Input, analysis: &Analysis) -> String {
             a.source,
             a.request,
             outcome(a.outcome)
+        );
+    }
+    for a in &analysis.authorizations {
+        let shown = authorization(a, input.whole());
+        let _ = writeln!(
+            out,
+            "scope {}  result: {}  reason: {}",
+            a.scope,
+            shown["result"].as_str().unwrap_or_default(),
+            shown["reason"].as_str().unwrap_or_default()
         );
     }
     for request in &analysis.unlinked {

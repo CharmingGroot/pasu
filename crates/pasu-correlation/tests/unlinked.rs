@@ -47,6 +47,7 @@ fn run(records: &[Event]) -> Analysis {
     let trust = Trust {
         launchers: &["pasu.run"],
         brokers: &[],
+        ..Trust::default()
     };
     analyze(records, trust, Limits { records: 1000 })
 }

@@ -1,0 +1,46 @@
+{
+  "actions": {
+    "pasu.ebpf/boot-1:open:3500:700": {
+      "run": {
+        "level": "candidate",
+        "run": "run-1"
+      },
+      "cause": {
+        "level": "candidate",
+        "calls": [
+          "run-1/call_a",
+          "run-1/call_b"
+        ]
+      }
+    },
+    "pasu.ebpf/boot-1:open:3600:700": {
+      "run": {
+        "level": "confirmed",
+        "run": "run-1"
+      },
+      "cause": {
+        "level": "candidate",
+        "calls": [
+          "run-1/call_a",
+          "run-1/call_b"
+        ]
+      }
+    }
+  },
+  "answer_keys": [
+    {
+      "name": "worker served A",
+      "performed_for": {
+        "pasu.ebpf/boot-1:open:3500:700": "run-1/call_a",
+        "pasu.ebpf/boot-1:open:3600:700": "run-1/call_a"
+      }
+    },
+    {
+      "name": "worker served B",
+      "performed_for": {
+        "pasu.ebpf/boot-1:open:3500:700": "run-1/call_b",
+        "pasu.ebpf/boot-1:open:3600:700": "run-1/call_b"
+      }
+    }
+  ]
+}

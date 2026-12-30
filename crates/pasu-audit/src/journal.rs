@@ -148,6 +148,10 @@ impl JournalSink {
             target: None,
             cause: None,
             approval: None,
+            evidence_quality: None,
+            view: None,
+            authorization: None,
+            revokes: None,
         }
     }
 }

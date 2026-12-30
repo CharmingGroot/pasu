@@ -1,0 +1,37 @@
+{
+  "actions": {
+    "pasu.ebpf/boot-1:connect:3500:710": {
+      "run": {
+        "level": "confirmed",
+        "run": "run-1"
+      },
+      "cause": {
+        "level": "confirmed",
+        "calls": [
+          "run-1/call_a"
+        ]
+      }
+    },
+    "pasu.ebpf/boot-1:connect:3500:720": {
+      "run": {
+        "level": "confirmed",
+        "run": "run-1"
+      },
+      "cause": {
+        "level": "confirmed",
+        "calls": [
+          "run-1/call_b"
+        ]
+      }
+    }
+  },
+  "answer_keys": [
+    {
+      "name": "each worker served its call",
+      "performed_for": {
+        "pasu.ebpf/boot-1:connect:3500:710": "run-1/call_a",
+        "pasu.ebpf/boot-1:connect:3500:720": "run-1/call_b"
+      }
+    }
+  ]
+}

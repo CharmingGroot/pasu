@@ -4,6 +4,9 @@ Decision [#159](https://github.com/CharmingGroot/pasu/issues/159): an `Ask`
 becomes an allow only through an approval that names a verified approver.
 The wire form of what is recorded is in [events.md](events.md).
 
+The [scope](approval-scope.md) in force when a call was approved is a record
+of contract version 4. It is read and replayed, and no guard writes it yet.
+
 ## Who answered
 
 - An approver states who answered in `ApprovalResponse::actor`. It sets the

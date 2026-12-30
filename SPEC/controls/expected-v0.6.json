@@ -1,0 +1,94 @@
+{
+  "rules": "pasu-correlation/3",
+  "readable_contract_versions": [
+    1,
+    2,
+    3,
+    4
+  ],
+  "control_contract_versions": [
+    2,
+    4
+  ],
+  "host_sources": [
+    "pasu.ebpf"
+  ],
+  "controls": {
+    "shared-worker-with-a-partial-path": {
+      "pasu.ebpf/boot-1:open:3500:700": {
+        "run": "confirmed",
+        "cause": "candidate",
+        "calls": 2,
+        "reading": "axes"
+      }
+    },
+    "run-evidence-partial": {
+      "pasu.ebpf/boot-1:open:3500:700": {
+        "run": "candidate",
+        "cause": "candidate",
+        "calls": 2,
+        "reading": "axes"
+      }
+    },
+    "overall-quality-below-both-axes": {
+      "pasu.ebpf/boot-1:open:3500:700": {
+        "run": "candidate",
+        "cause": "candidate",
+        "calls": 2,
+        "reading": "quality"
+      }
+    },
+    "axes-from-a-source-not-named": {
+      "other.collector/boot-1:open:3500:700": {
+        "run": "candidate",
+        "cause": "candidate",
+        "calls": 2,
+        "reading": "quality"
+      }
+    },
+    "earlier-record-beside-version-four": {
+      "pasu.ebpf/boot-1:open:3500:700": {
+        "run": "candidate",
+        "cause": "candidate",
+        "calls": 2,
+        "reading": "quality"
+      },
+      "pasu.ebpf/boot-1:open:3600:700": {
+        "run": "confirmed",
+        "cause": "candidate",
+        "calls": 2,
+        "reading": "axes"
+      }
+    },
+    "dedicated-workers-with-a-partial-target": {
+      "pasu.ebpf/boot-1:connect:3500:710": {
+        "run": "confirmed",
+        "cause": "confirmed",
+        "calls": 1,
+        "reading": "axes"
+      },
+      "pasu.ebpf/boot-1:connect:3500:720": {
+        "run": "confirmed",
+        "cause": "confirmed",
+        "calls": 1,
+        "reading": "axes"
+      }
+    },
+    "observed-record-from-a-source-not-named": {
+      "other.collector/boot-1:open:3500:700": {
+        "run": "candidate",
+        "cause": "candidate",
+        "calls": 2,
+        "reading": "quality"
+      }
+    },
+    "application-record-with-host-fields": {
+      "app.net/boot-1:open:3500:700": {
+        "run": "candidate",
+        "cause": "candidate",
+        "calls": 2,
+        "reading": "quality"
+      }
+    }
+  }
+}

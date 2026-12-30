@@ -27,7 +27,7 @@ fn strict_roundtrip() {
     let e = read(sample());
     assert_eq!(serde_json::to_value(&e).unwrap(), sample());
     for (k, v) in [
-        ("version", json!(4)),
+        ("version", json!(5)),
         ("approval", json!({"request_id":"r-1"})),
         ("version", json!(0)),
         ("target", json!({"tool":"read"})),
@@ -382,10 +382,10 @@ fn an_approval_belongs_to_a_version_three_decision_only() {
     plain.as_object_mut().unwrap().remove("approval");
     assert_eq!(read(plain).approval, None);
     let mut future = decision("ask", json!({"request_id":"r-1"}));
-    future["version"] = json!(4);
+    future["version"] = json!(5);
     assert_eq!(
         Event::decode(&future.to_string()),
-        Err(Error::UnsupportedVersion(4))
+        Err(Error::UnsupportedVersion(5))
     );
 }
 
@@ -396,7 +396,7 @@ fn earlier_versions_are_written_back_without_version_three_fields() {
         assert_eq!(again, value);
         assert!(again.get("approval").is_none());
     }
-    assert_eq!((VERSION, APPROVAL_VERSION, MAX_VERSION), (2, 3, 3));
+    assert_eq!((VERSION, APPROVAL_VERSION), (2, 3));
 }
 
 #[test]
@@ -408,4 +408,447 @@ fn an_application_cannot_assert_who_approved() {
     let event = Event::from_application(&claimed.to_string()).unwrap();
     assert_eq!(event.approval, None);
     assert_eq!(event.verdict, Some(Verdict::Allow));
+}
+
+// --- Version 4: authorization scopes, their withdrawal, evidence axes ---
+
+fn view() -> Value {
+    json!({"host":"host-1","boot":"boot-1",
+        "mount_namespace":{"id":4026531841u64,"start_ns":900},"root":"/"})
+}
+
+fn scope_record() -> Value {
+    let unstated = json!({"state":"not_specified"});
+    json!({"version":4,"source":"pasu-proxy","id":"scope-1","evidence":"scope:1",
+        "occurred":{"clock":"boot","ns":1500,"precision_ns":1},
+        "collected":{"clock":"unix","ns":230,"precision_ns":1},
+        "quality":"observed","kind":"authorization_scope",
+        "authorization":{
+            "level":"call",
+            "run":{"host":"host-1","boot":"boot-1","cgroup":4101,"generation":1000},
+            "decision":{"source":"pasu-proxy","id":"1-0"},
+            "asked":true,"request_id":"k1","requested":{"tool":"read_file"},
+            "policy":{"semantics_version":1,
+                "files":[{"layer":"default","digest":"sha256:aa"},{"layer":"user","digest":"sha256:bb"}],
+                "rule":{"file":1,"index":0,"name":"allow-read"}},
+            "conditions":{"tool":{"state":"exact","value":"read_file"},"host":unstated,
+                "path":{"state":"prefix","value":"/srv/data","view":view()},
+                "period":unstated,"program":unstated},
+            "valid":{"clock":"boot","from_ns":1000,"until_ns":2000}}})
+}
+
+fn revoked() -> Value {
+    json!({"version":4,"source":"pasu-proxy","id":"revoke-1","evidence":"revoke:1",
+        "occurred":{"clock":"boot","ns":1600,"precision_ns":1},
+        "collected":{"clock":"unix","ns":230,"precision_ns":1},
+        "quality":"observed","kind":"authorization_revoked",
+        "revokes":{"source":"pasu-proxy","id":"scope-1"}})
+}
+
+fn observed_open() -> Value {
+    json!({"version":4,"source":"pasu.ebpf","id":"open-1","evidence":"open:1",
+        "occurred":{"clock":"boot","ns":1700,"precision_ns":1},
+        "collected":{"clock":"unix","ns":230,"precision_ns":1},
+        "quality":"partial","kind":"file_access",
+        "scope":{"host":"host-1","boot":"boot-1","cgroup":4101,"generation":1000},
+        "process":{"pid":9,"start_ns":1100},
+        "target":{"path":"report.txt"},
+        "evidence_quality":{"run":"observed","target":"partial"},
+        "view":{"mount_namespace":{"id":4026531841u64,"start_ns":900},"root":"/"}})
+}
+
+fn put(mut value: Value, path: &str, new: Value) -> Value {
+    let mut at = &mut value;
+    let keys: Vec<&str> = path.split('.').collect();
+    for key in &keys[..keys.len() - 1] {
+        at = &mut at[*key];
+    }
+    at[keys[keys.len() - 1]] = new;
+    value
+}
+
+fn without(mut value: Value, path: &str) -> Value {
+    let mut at = &mut value;
+    let keys: Vec<&str> = path.split('.').collect();
+    for key in &keys[..keys.len() - 1] {
+        at = &mut at[*key];
+    }
+    at.as_object_mut().unwrap().remove(keys[keys.len() - 1]);
+    value
+}
+
+fn refused(value: &Value) -> bool {
+    Event::decode(&value.to_string()).is_err()
+}
+
+#[test]
+fn version_four_carries_a_scope_its_withdrawal_and_the_axes() {
+    assert_eq!((AUTHORIZATION_VERSION, MAX_VERSION), (4, 4));
+    for sample in [scope_record(), revoked(), observed_open()] {
+        let event = read(sample.clone());
+        // Read and written again it is the same JSON value.
+        assert_eq!(serde_json::to_value(&event).unwrap(), sample);
+    }
+    let event = read(scope_record());
+    let scope = event.authorization.unwrap();
+    assert_eq!(scope.level, ScopeLevel::Call);
+    assert_eq!(scope.policy.files.len(), 2);
+    assert!(matches!(scope.conditions.path, Condition::Prefix { .. }));
+    let open = read(observed_open());
+    assert_eq!(
+        open.evidence_quality,
+        Some(EvidenceQuality {
+            run: Quality::Observed,
+            target: Quality::Partial
+        })
+    );
+}
+
+/// The eleven inputs that the reference comparison of the scope controls
+/// once read as inside. Each is refused where it is read, before anything is
+/// compared: a part that is missing or of the wrong type on both sides is
+/// not a part that agrees.
+#[test]
+fn a_scope_whose_identifiers_or_structure_are_not_whole_is_refused() {
+    let v = "authorization.conditions.path.view";
+    let bad_views = [
+        ("mount_namespace.id", json!(true)),
+        ("mount_namespace.id", json!(-1)),
+        ("mount_namespace.start_ns", json!(false)),
+        ("host", json!("")),
+        ("root", json!("")),
+    ];
+    for (field, value) in bad_views {
+        let bad = put(scope_record(), &format!("{v}.{field}"), value.clone());
+        assert!(refused(&bad), "condition view {field} {value}");
+    }
+    // The same parts on the side of the observation.
+    for (field, value) in [
+        ("view.mount_namespace.id", json!(true)),
+        ("view.mount_namespace.id", json!(-1)),
+        ("view.mount_namespace.start_ns", json!(false)),
+        ("view.root", json!("")),
+        ("scope.host", json!("")),
+    ] {
+        assert!(
+            refused(&put(observed_open(), field, value.clone())),
+            "observation {field} {value}"
+        );
+    }
+    for part in ["generation", "host", "cgroup", "boot"] {
+        let bad = without(scope_record(), &format!("authorization.run.{part}"));
+        assert!(refused(&bad), "run without {part}");
+    }
+    // The reference a withdrawal names, and the scope's own identity.
+    for part in ["source", "id"] {
+        assert!(
+            refused(&put(scope_record(), part, json!(""))),
+            "scope {part}"
+        );
+        assert!(refused(&put(
+            revoked(),
+            &format!("revokes.{part}"),
+            json!("")
+        )));
+        assert!(refused(&without(revoked(), &format!("revokes.{part}"))));
+    }
+    assert!(refused(&without(revoked(), "revokes")));
+    assert!(refused(&put(revoked(), "revokes", Value::Null)));
+    assert!(refused(&put(revoked(), "revokes", json!({}))));
+    // Parts of a view that are missing are refused like parts that are wrong.
+    for part in ["id", "start_ns"] {
+        assert!(refused(&without(
+            scope_record(),
+            &format!("{v}.mount_namespace.{part}")
+        )));
+        assert!(refused(&without(
+            observed_open(),
+            &format!("view.mount_namespace.{part}")
+        )));
+    }
+}
+
+/// What a valid record may leave out stays out, and is for the comparison
+/// to report as not comparable: it is not refused.
+#[test]
+fn what_a_scope_may_leave_out_is_read_as_absent() {
+    for path in [
+        "authorization.run",
+        "authorization.request_id",
+        "authorization.requested",
+        "authorization.valid",
+        "authorization.policy.rule",
+        "authorization.conditions.path.view",
+    ] {
+        let event = read(without(scope_record(), path));
+        assert_eq!(
+            serde_json::to_value(&event).unwrap(),
+            without(scope_record(), path),
+            "{path}"
+        );
+    }
+    read(without(observed_open(), "view"));
+}
+
+#[test]
+fn a_scope_states_conditions_this_version_reads() {
+    let refuse = |path: &str, value: Value| {
+        assert!(
+            refused(&put(scope_record(), path, value.clone())),
+            "{path} {value}"
+        );
+    };
+    let c = "authorization.conditions";
+    refuse(
+        &format!("{c}.tool"),
+        json!({"state":"prefix","value":"read"}),
+    );
+    refuse(&format!("{c}.tool"), json!({"state":"exact","value":""}));
+    refuse(&format!("{c}.tool"), json!({"state":"allowed"}));
+    refuse(
+        &format!("{c}.host"),
+        json!({"state":"suffix","value":"example.test"}),
+    );
+    refuse(&format!("{c}.host"), json!({"state":"suffix","value":"."}));
+    refuse(&format!("{c}.host"), json!({"state":"prefix","value":"/x"}));
+    refuse(
+        &format!("{c}.path"),
+        json!({"state":"prefix","value":"srv/data"}),
+    );
+    refuse(
+        &format!("{c}.path"),
+        json!({"state":"prefix","value":"/srv/../etc"}),
+    );
+    refuse(&format!("{c}.path"), json!({"state":"suffix","value":".x"}));
+    refuse(
+        &format!("{c}.program"),
+        json!({"state":"exact","value":"git"}),
+    );
+    refuse(&format!("{c}.period"), json!({"state":"exact","value":"x"}));
+    assert!(refused(&without(scope_record(), &format!("{c}.program"))));
+    refuse("authorization.policy.semantics_version", json!(2));
+    refuse("authorization.policy.files", json!([]));
+    refuse(
+        "authorization.policy.files",
+        json!([{"layer":"site","digest":"sha256:aa"}]),
+    );
+    refuse("authorization.policy.rule.file", json!(2));
+    refuse(
+        "authorization.valid",
+        json!({"clock":"boot","from_ns":2000,"until_ns":2000}),
+    );
+    refuse("authorization.level", json!("tool"));
+    refuse("authorization.decision.id", json!(""));
+    refuse("authorization.request_id", json!(" "));
+    refuse("authorization.argument", json!("secret"));
+    // A call scope names its decision. A run scope names none, and asks no one.
+    assert!(refused(&without(scope_record(), "authorization.decision")));
+    let run = |change: fn(Value) -> Value| {
+        let mut value = without(scope_record(), "authorization.decision");
+        value = without(
+            without(value, "authorization.request_id"),
+            "authorization.requested",
+        );
+        value = put(value, "authorization.asked", json!(false));
+        change(put(value, "authorization.level", json!("run")))
+    };
+    read(run(|v| v));
+    assert!(refused(&run(|v| put(
+        v,
+        "authorization.asked",
+        json!(true)
+    ))));
+    assert!(refused(&run(|v| without(v, "authorization.run"))));
+    // A request key and a requested target belong to a scope that was asked for.
+    assert!(refused(&put(
+        scope_record(),
+        "authorization.asked",
+        json!(false)
+    )));
+}
+
+#[test]
+fn the_fields_of_version_four_belong_to_their_kinds_and_to_version_four() {
+    for sample in [scope_record(), revoked(), observed_open()] {
+        assert!(refused(&put(sample, "version", json!(3))));
+    }
+    // A scope with no body, a body on another kind, and the same for a
+    // withdrawal.
+    assert!(refused(&without(scope_record(), "authorization")));
+    assert!(refused(&put(
+        revoked(),
+        "authorization",
+        scope_record()["authorization"].clone()
+    )));
+    assert!(refused(&put(
+        scope_record(),
+        "revokes",
+        revoked()["revokes"].clone()
+    )));
+    // Axes and a view are a host observation's.
+    let axes = json!({"run":"observed","target":"observed"});
+    assert!(refused(&put(
+        scope_record(),
+        "evidence_quality",
+        axes.clone()
+    )));
+    assert!(refused(&put(
+        decision("allow", Value::Null),
+        "evidence_quality",
+        axes.clone()
+    )));
+    assert!(refused(&put(
+        without(observed_open(), "scope"),
+        "process",
+        Value::Null
+    )));
+    assert!(refused(&put(
+        scope_record(),
+        "view",
+        observed_open()["view"].clone()
+    )));
+    // A scope is not a host record and not a decision.
+    assert!(refused(&put(scope_record(), "verdict", json!("allow"))));
+    assert!(refused(&put(
+        scope_record(),
+        "scope",
+        observed_open()["scope"].clone()
+    )));
+    assert!(refused(&put(scope_record(), "quality", json!("partial"))));
+}
+
+/// The overall quality is the weaker axis or lower. A record that claims
+/// more as a whole than its parts is refused.
+#[test]
+fn the_overall_quality_is_never_above_an_axis() {
+    let with = |run: &str, target: &str, overall: &str| {
+        let value = put(
+            observed_open(),
+            "evidence_quality",
+            json!({"run":run,"target":target}),
+        );
+        put(value, "quality", json!(overall))
+    };
+    for (run, target, overall) in [
+        ("observed", "partial", "partial"),
+        ("partial", "observed", "partial"),
+        ("observed", "observed", "observed"),
+        ("observed", "observed", "partial"),
+        ("observed", "partial", "unknown"),
+    ] {
+        read(with(run, target, overall));
+    }
+    for (run, target, overall) in [
+        ("observed", "partial", "observed"),
+        ("partial", "unknown", "partial"),
+        ("unknown", "observed", "observed"),
+    ] {
+        assert!(
+            refused(&with(run, target, overall)),
+            "{run} {target} {overall}"
+        );
+    }
+    // One axis alone is no pair of axes.
+    assert!(refused(&without(
+        observed_open(),
+        "evidence_quality.target"
+    )));
+    assert!(refused(&put(
+        observed_open(),
+        "evidence_quality.run",
+        json!("good")
+    )));
+}
+
+#[test]
+fn an_application_states_no_scope_no_withdrawal_and_no_axes() {
+    for sample in [scope_record(), revoked()] {
+        assert!(Event::from_application(&sample.to_string()).is_err());
+    }
+    let open = Event::from_application(&observed_open().to_string()).unwrap();
+    assert!(open.evidence_quality.is_none() && open.view.is_none() && open.scope.is_none());
+}
+
+#[test]
+fn earlier_versions_read_as_they_did_beside_version_four() {
+    for old in [sample(), v2()] {
+        let event = read(old.clone());
+        assert_eq!(serde_json::to_value(&event).unwrap(), old);
+        assert!(refused(&put(
+            old.clone(),
+            "evidence_quality",
+            json!({"run":"observed","target":"observed"})
+        )));
+    }
+    let mut future = sample();
+    future["version"] = json!(5);
+    assert_eq!(
+        Event::decode(&future.to_string()),
+        Err(Error::UnsupportedVersion(5))
+    );
+}
+
+/// A state with no value is that state and nothing more. A field it does
+/// not have is refused for every state, and what is read is written back
+/// as it was.
+#[test]
+fn a_condition_holds_only_the_fields_of_its_state() {
+    let c = "authorization.conditions";
+    for state in [
+        "not_specified",
+        "not_supported",
+        "forbidden",
+        "unrestricted",
+    ] {
+        let plain = put(
+            scope_record(),
+            &format!("{c}.tool"),
+            json!({"state": state}),
+        );
+        assert_eq!(
+            serde_json::to_value(read(plain.clone())).unwrap(),
+            plain,
+            "{state}"
+        );
+        for (field, value) in [
+            ("unwanted", json!("unexpected-value")),
+            ("value", json!("read_file")),
+            ("view", view()),
+        ] {
+            let mut stated = json!({"state": state});
+            stated[field] = value;
+            let bad = put(scope_record(), &format!("{c}.tool"), stated);
+            assert_eq!(
+                Event::decode(&bad.to_string()),
+                Err(Error::Malformed),
+                "{state} {field}"
+            );
+        }
+    }
+    // A state with a value needs it, and takes no field beside its own.
+    for stated in [
+        json!({"state":"exact"}),
+        json!({"state":"exact","value":"read_file","unwanted":1}),
+        json!({"state":"exact","value":7}),
+    ] {
+        assert!(
+            refused(&put(scope_record(), &format!("{c}.tool"), stated.clone())),
+            "{stated}"
+        );
+    }
+    assert!(refused(&put(
+        scope_record(),
+        &format!("{c}.host"),
+        json!({"state":"suffix","value":".example.test","view":view()})
+    )));
+    assert!(refused(&put(
+        scope_record(),
+        &format!("{c}.path"),
+        json!({"state":"prefix"})
+    )));
+    read(put(
+        scope_record(),
+        &format!("{c}.host"),
+        json!({"state":"suffix","value":".example.test"}),
+    ));
 }

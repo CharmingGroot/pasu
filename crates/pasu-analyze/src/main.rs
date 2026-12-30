@@ -89,6 +89,16 @@ struct Replay {
     /// None by default.
     #[clap(long, value_name = "SOURCE")]
     broker: Vec<String>,
+    /// A host collector whose run evidence and target evidence are read
+    /// apart, for records of contract version 4. None by default: a source
+    /// name in a record gives it no trust. Name one only for input whose
+    /// path to this program you authenticated as that collector's.
+    #[clap(long, value_name = "SOURCE")]
+    host_source: Vec<String>,
+    /// A guard source whose authorization scopes, answers and withdrawals
+    /// are compared with what ran. None by default.
+    #[clap(long, value_name = "SOURCE")]
+    authorization_source: Vec<String>,
     /// The most records analyzed. The rest are reported as left out.
     #[clap(long, default_value_t = 100_000)]
     limit: usize,
@@ -249,15 +259,18 @@ fn main() -> anyhow::Result<()> {
         !opt.events.is_empty() || !opt.journal.is_empty() || !opt.otlp_json.is_empty(),
         "nothing to read: pass --events, --journal or --otlp-json"
     );
-    // What an application exported is never a launcher's or a broker's word.
+    // What an application exported is never a launcher's, a broker's, a
+    // host collector's or a guard's word, whatever kind of input is read: a
+    // line of a record file can state that source as easily as an export.
     anyhow::ensure!(
-        opt.otlp_json.is_empty()
-            || !opt
-                .launcher
-                .iter()
-                .chain(&opt.broker)
-                .any(|source| source == OTLP_SOURCE),
-        "{OTLP_SOURCE} is the source of OTLP/JSON input and cannot be a --launcher or a --broker"
+        !opt.launcher
+            .iter()
+            .chain(&opt.broker)
+            .chain(&opt.host_source)
+            .chain(&opt.authorization_source)
+            .any(|source| source == OTLP_SOURCE),
+        "{OTLP_SOURCE} is the source of OTLP/JSON input and cannot be a --launcher, a --broker, \
+         a --host-source or an --authorization-source"
     );
     // Checked before any input is opened: one time is given for every file.
     let collected = opt
@@ -277,14 +290,29 @@ fn main() -> anyhow::Result<()> {
     }
     let launchers: Vec<&str> = opt.launcher.iter().map(String::as_str).collect();
     let brokers: Vec<&str> = opt.broker.iter().map(String::as_str).collect();
+    let hosts: Vec<&str> = opt.host_source.iter().map(String::as_str).collect();
+    let authorizers: Vec<&str> = opt
+        .authorization_source
+        .iter()
+        .map(String::as_str)
+        .collect();
     let analysis = analyze(
         &input.records,
         Trust {
             launchers: &launchers,
             brokers: &brokers,
+            hosts: &hosts,
+            authorizers: &authorizers,
         },
         Limits { records: opt.limit },
     );
+    // Said once, in the analysis itself, so the text, the JSON and a caller
+    // of the library read the same result.
+    let analysis = if input.whole() {
+        analysis
+    } else {
+        analysis.with_unread_input()
+    };
     match opt.format {
         Format::Json => println!(
             "{}",

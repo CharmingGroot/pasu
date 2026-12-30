@@ -82,7 +82,7 @@ fn the_report_matches_the_answer_and_the_journal_is_untouched() {
     assert_eq!(Journal::open(&journal, 1_000).unwrap().cursor().unwrap(), 1);
     assert_eq!(report["input"]["records"], records.len());
     assert_eq!(report["input"]["skipped"], 1, "the four-field line");
-    assert_eq!(report["rules"], pasu_correlation::RULES);
+    assert_eq!(report["rules"], pasu_correlation::LEGACY_RULES);
 
     let incident = &report["incidents"][0];
     assert_eq!(incident["run"], "run-1");
