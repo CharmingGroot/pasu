@@ -1,5 +1,5 @@
-//! The program is killed while it receives and normalizes. Every record that
-//! was acknowledged is there once afterwards.
+//! The program is killed while it receives and correlates. Every record
+//! that was acknowledged is there once afterwards, in one finding.
 #![cfg(unix)]
 
 use std::io::{BufRead, BufReader, Read, Write};
@@ -38,9 +38,14 @@ impl Server {
         Self { child, address }
     }
 
-    fn kill(mut self) {
-        self.child.kill().unwrap();
-        self.child.wait().unwrap();
+    fn kill(self) {}
+}
+
+/// Also when the test fails: the server would go on running.
+impl Drop for Server {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
     }
 }
 
@@ -151,10 +156,21 @@ fn a_killed_server_loses_and_repeats_nothing() {
     sent.sort_unstable();
     stored.sort_unstable();
     assert_eq!(stored, sent);
+
+    // All records come from one address: they are one finding, with every one.
+    loop {
+        let findings = request(&server.address, "GET /v1/findings", API, "").unwrap();
+        assert!(findings.as_array().unwrap().len() <= 1, "{findings}");
+        if findings[0]["event_count"] == sent.len() {
+            break;
+        }
+        assert!(Instant::now() < deadline, "{findings}");
+        std::thread::sleep(Duration::from_millis(200));
+    }
     server.kill();
 }
 
 fn post(address: &str, id: &str) -> Option<Value> {
-    let body = json!({"id": id, "message": "Failed login"}).to_string();
+    let body = json!({"id": id, "message": "Failed login", "source_ip": "192.0.2.1"}).to_string();
     request(address, "POST /v1/ingest/generic-alert", SENDER, &body)
 }

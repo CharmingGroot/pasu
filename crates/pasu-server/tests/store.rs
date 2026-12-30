@@ -5,9 +5,8 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use pasu_server::bus::{Bus, PublishError};
-use pasu_server::detect::Match;
 use pasu_server::event::{Class, Event, Outcome, Raw, Severity, Subject};
-use pasu_server::store::{restore, verify, Appended, Error, Finding, Store};
+use pasu_server::store::{restore, verify, Appended, Error, Store};
 
 fn raw(id: &str, body: &str) -> Raw {
     Raw {
@@ -37,18 +36,6 @@ fn event(id: &str, kind: Option<&str>, occurred_at: i64) -> Outcome {
         values: BTreeMap::new(),
         unread_fields: Vec::new(),
     }))
-}
-
-fn found(id: &str, at: i64) -> Match {
-    Match {
-        id: id.into(),
-        rule: "r".into(),
-        rule_version: 1,
-        kind: "k".into(),
-        entity: "host:a".into(),
-        at,
-        events: vec![id.into()],
-    }
 }
 
 fn open(path: &Path) -> Store {
@@ -167,29 +154,6 @@ fn a_window_has_the_given_kinds_and_is_never_cut() {
     assert_eq!(ids(21, 2), Some(vec!["1".into()]));
     assert_eq!(ids(0, 1), None);
     assert_eq!(store.counts("n").unwrap().unclassified, 1);
-}
-
-#[test]
-fn a_continued_finding_keeps_its_number() {
-    let dir = tempfile::tempdir().unwrap();
-    let mut store = open(&dir.path().join("db"));
-    store
-        .save_findings(&[found("a", 1), found("b", 2)], &[])
-        .unwrap();
-    let mut first = store.findings_since(0).unwrap().remove(0);
-    first.found = found("later", 9);
-    store
-        .save_findings(&[found("c", 3)], std::slice::from_ref(&first))
-        .unwrap();
-    let stored = store.findings_after(0, 9).unwrap();
-    assert_eq!(stored[0], first);
-    assert_eq!(
-        stored
-            .iter()
-            .map(|Finding { number, .. }| *number)
-            .collect::<Vec<_>>(),
-        [1, 2, 3]
-    );
 }
 
 #[test]

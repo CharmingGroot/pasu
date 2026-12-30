@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
 
+use crate::detect::Detector;
 use crate::ingest::Source;
 use crate::normalize::Connector;
 use crate::token::Token;
@@ -94,5 +95,15 @@ impl Config {
             }
         }
         Ok(sources)
+    }
+
+    /// Reads the rules of all connectors together: a rule can use the events
+    /// of several ones.
+    pub fn detector(sources: &BTreeMap<String, Source>) -> Result<Detector, String> {
+        let rules: Vec<_> = sources
+            .values()
+            .flat_map(|source| source.connector.rules().iter().cloned())
+            .collect();
+        Detector::new(&rules).map_err(|error| error.to_string())
     }
 }

@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use crate::bus::{lock, Bus, PublishError};
+use crate::correlate::Correlation;
 use crate::ingest::{accept, Refusal, Source};
 use crate::log;
 use crate::store::{Error, Store};
@@ -28,6 +29,7 @@ pub struct App {
     pub store: Arc<Mutex<Store>>,
     pub bus: Bus,
     pub sources: Arc<BTreeMap<String, Source>>,
+    pub correlation: Arc<Correlation>,
     pub token: Token,
 }
 
@@ -41,6 +43,7 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/v1/events", get(events))
         .route("/v1/quarantine", get(quarantine))
         .route("/v1/findings", get(findings))
+        .route("/v1/candidates", get(candidates))
         .layer(DefaultBodyLimit::max(MAX_BODY))
         .with_state(app)
 }
@@ -137,7 +140,27 @@ async fn status(State(app): State<Arc<App>>, headers: HeaderMap) -> Result<Respo
         .iter()
         .map(|(name, source)| (name, source.connector.version()))
         .collect();
-    Ok(Json(json!({"counts": counts, "connectors": connectors})).into_response())
+    let correlation = app.correlation.status();
+    Ok(Json(json!({
+        "counts": counts,
+        "connectors": connectors,
+        "correlation": {
+            "as_of": correlation.as_of,
+            "candidates": correlation.candidates.len(),
+            "skipped": correlation.skipped,
+            "invalid_events": correlation.invalid_events.len(),
+            "incomplete": correlation.incomplete,
+        },
+    }))
+    .into_response())
+}
+
+/// Results that a later event can still prevent, soonest decided first.
+async fn candidates(State(app): State<Arc<App>>, headers: HeaderMap) -> Result<Response, Failure> {
+    authorize(&app, &headers)?;
+    let mut candidates = app.correlation.status().candidates;
+    candidates.truncate(MAX_PAGE);
+    Ok(Json(candidates).into_response())
 }
 
 async fn events(
@@ -172,10 +195,7 @@ async fn findings(
     Query(page): Query<Page>,
 ) -> Result<Response, Failure> {
     authorize(&app, &headers)?;
-    list(&app, move |store| {
-        store.findings_after(page.after, page.limit())
-    })
-    .await
+    list(&app, move |store| store.findings(page.after, page.limit())).await
 }
 
 async fn list<T, F>(app: &Arc<App>, work: F) -> Result<Response, Failure>

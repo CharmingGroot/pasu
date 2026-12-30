@@ -7,6 +7,8 @@ use axum::body::{to_bytes, Body};
 use axum::http::{header, Request, StatusCode};
 use pasu_server::api::{router, App};
 use pasu_server::bus::Bus;
+use pasu_server::config::Config;
+use pasu_server::correlate::Correlation;
 use pasu_server::ingest::Source;
 use pasu_server::normalize::Connector;
 use pasu_server::store::Store;
@@ -33,11 +35,14 @@ impl Server {
             connector: Connector::load(&bundle).unwrap(),
             token: Token::new(SENDER).unwrap(),
         };
+        let sources = [("generic-alert".to_owned(), source)].into();
+        let detector = Config::detector(&sources).unwrap();
         Self {
             app: Arc::new(App {
                 bus: Bus::new(Arc::clone(&store), max_pending),
                 store,
-                sources: Arc::new([("generic-alert".to_owned(), source)].into()),
+                sources: Arc::new(sources),
+                correlation: Arc::new(Correlation::new(detector, 60)),
                 token: Token::new(API).unwrap(),
             }),
             _dir: dir,
@@ -104,6 +109,46 @@ async fn an_alert_becomes_one_event_however_often_it_is_sent() {
 }
 
 #[tokio::test]
+async fn repeated_failures_and_a_login_are_found() {
+    let server = Server::new(100);
+    let now = 1_767_607_200_000; // 2026-01-05T10:00:00Z
+    let send = |id: u32, minute: u32, message: &'static str| {
+        let body = json!({"id": id, "time": format!("2026-01-05T09:5{minute}:00Z"),
+            "message": message, "source_ip": "192.0.2.1", "user": "a"});
+        let server = &server;
+        async move { server.send(ALERT, SENDER, Some(&body.to_string())).await }
+    };
+    for id in 0..5 {
+        send(id, id, "Failed login").await;
+    }
+    send(5, 6, "Accepted password").await;
+    server.normalize();
+    let app = &server.app;
+    assert_eq!(app.correlation.step(&app.store, now).unwrap(), 2);
+    let (_, findings) = server.send("/v1/findings", API, None).await;
+    let findings = findings.as_array().unwrap();
+    let rules: Vec<_> = findings.iter().map(|one| &one["rule"]).collect();
+    assert!(rules.contains(&&json!("generic-alert-repeated-login-failures")));
+    assert!(rules.contains(&&json!("generic-alert-login-after-failures")));
+    let (_, status) = server.send("/v1/status", API, None).await;
+    assert_eq!(status["counts"]["findings"], 2);
+    assert_eq!(status["correlation"]["as_of"], now - 60_000);
+}
+
+#[tokio::test]
+async fn a_time_in_the_future_is_replaced_by_the_receipt() {
+    let server = Server::new(100);
+    let body = json!({"id": 1, "time": "2999-01-01T00:00:00Z", "message": "x"}).to_string();
+    server.send(ALERT, SENDER, Some(&body)).await;
+    server.normalize();
+    let (_, events) = server.send("/v1/events", API, None).await;
+    let event = &events[0]["event"];
+    assert_eq!(event["occurred_at"], event["received_at"]);
+    assert_eq!(event["has_own_time"], false);
+    assert_eq!(event["unread_fields"], json!(["occurred_at"]));
+}
+
+#[tokio::test]
 async fn an_unreadable_record_is_kept_in_quarantine() {
     let server = Server::new(100);
     let (status, _) = server.send(ALERT, SENDER, Some("secret text")).await;
@@ -130,6 +175,7 @@ async fn a_token_opens_its_own_part_only() {
         ("/v1/status", SENDER, None),
         ("/v1/quarantine", SENDER, None),
         ("/v1/findings", "", None),
+        ("/v1/candidates", SENDER, None),
     ] {
         let (status, answer) = server.send(path, token, body).await;
         assert_eq!(status, StatusCode::UNAUTHORIZED, "{path}");

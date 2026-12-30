@@ -6,6 +6,7 @@ use clap::{Parser, Subcommand};
 use pasu_server::api::{router, App};
 use pasu_server::bus::Bus;
 use pasu_server::config::Config;
+use pasu_server::correlate::{self, Correlation};
 use pasu_server::store::{restore, verify, Store};
 use pasu_server::token::Token;
 use pasu_server::{log, worker};
@@ -54,7 +55,17 @@ fn main() -> Result<()> {
             let config = load(&config)?;
             let api = token(&config)?;
             let sources = config.sources(&api).map_err(|error| anyhow!(error))?;
-            println!("{} connectors: ok", sources.len());
+            let detector = Config::detector(&sources).map_err(|error| anyhow!(error))?;
+            println!(
+                "{} connectors, {} event kinds in rules: ok",
+                sources.len(),
+                detector.kinds().len()
+            );
+            for source in sources.values() {
+                for warning in source.connector.warnings() {
+                    println!("warning: {}: {warning}", source.connector.name());
+                }
+            }
             Ok(())
         }
         Command::Backup { config, to } => {
@@ -79,6 +90,8 @@ fn token(config: &Config) -> Result<Token> {
 async fn serve(config: &Config) -> Result<()> {
     let token = token(config)?;
     let sources = Arc::new(config.sources(&token).map_err(|error| anyhow!(error))?);
+    let detector = Config::detector(&sources).map_err(|error| anyhow!(error))?;
+    let correlation = Arc::new(Correlation::new(detector, config.lateness_seconds));
     let store = Store::open(&config.database).context("the database")?;
     let store = Arc::new(Mutex::new(store));
     let bus = Bus::new(Arc::clone(&store), config.max_pending);
@@ -89,6 +102,12 @@ async fn serve(config: &Config) -> Result<()> {
         bus.clone(),
         Arc::clone(&sources),
         Arc::clone(&normalized),
+        stopped.clone(),
+    ));
+    let correlator = tokio::spawn(correlate::run(
+        Arc::clone(&correlation),
+        Arc::clone(&store),
+        normalized,
         stopped,
     ));
 
@@ -96,6 +115,7 @@ async fn serve(config: &Config) -> Result<()> {
         store,
         bus,
         sources,
+        correlation,
         token,
     });
     let listener = tokio::net::TcpListener::bind(config.listen)
@@ -112,6 +132,7 @@ async fn serve(config: &Config) -> Result<()> {
     // New records are refused by now. The batch in work is finished first.
     let _ = stop.send(true);
     normalizer.await.context("normalization")?;
+    correlator.await.context("correlation")?;
     log::info("stopped", json!({}));
     Ok(())
 }

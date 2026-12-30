@@ -9,13 +9,15 @@ use serde_json::json;
 use tokio::sync::{watch, Notify};
 
 use crate::bus::Bus;
-use crate::event::{Outcome, Raw};
+use crate::event::{Millis, Outcome, Raw};
 use crate::ingest::Source;
 use crate::log;
 use crate::store::Error;
 
 const BATCH: usize = 256;
 const RETRY: Duration = Duration::from_secs(1);
+/// How far the clock of a source may be ahead.
+const MAX_AHEAD: Millis = 5 * 60 * 1000;
 
 /// Runs until `stop` changes. What is not finished by then is read again at
 /// the next start. `normalized` is notified after every batch.
@@ -75,9 +77,24 @@ fn outcome(sources: &BTreeMap<String, Source>, raw: &Raw) -> Outcome {
             reason: "the connector is not configured".into(),
         };
     };
-    catch_unwind(AssertUnwindSafe(|| source.connector.normalize(raw))).unwrap_or_else(|_| {
-        Outcome::Quarantined {
+    let outcome = catch_unwind(AssertUnwindSafe(|| source.connector.normalize(raw)));
+    match outcome {
+        Ok(outcome) => with_plausible_time(outcome),
+        Err(_) => Outcome::Quarantined {
             reason: "normalization failed unexpectedly".into(),
+        },
+    }
+}
+
+/// An event cannot occur after its receipt. Such a time, often one in another
+/// time zone, would stay in the period of every evaluation.
+fn with_plausible_time(mut outcome: Outcome) -> Outcome {
+    if let Outcome::Event(event) = &mut outcome {
+        if event.occurred_at > event.received_at.saturating_add(MAX_AHEAD) {
+            event.occurred_at = event.received_at;
+            event.has_own_time = false;
+            event.unread_fields.push("occurred_at".into());
         }
-    })
+    }
+    outcome
 }

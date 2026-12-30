@@ -10,6 +10,7 @@ use crate::event::{Event, Millis, Outcome, Raw};
 
 const APPLICATION: i64 = 0x5053_5256;
 const BUSY_TIMEOUT_MS: usize = 5_000;
+pub const MAX_LISTED_EVENTS: usize = 100;
 
 /// Each entry raises the schema by one version. Never change a released one.
 const MIGRATIONS: &[&str] = &["
@@ -33,9 +34,21 @@ const MIGRATIONS: &[&str] = &["
     CREATE TABLE finding(
         number INTEGER PRIMARY KEY AUTOINCREMENT,
         rule TEXT NOT NULL,
-        at INTEGER NOT NULL,
-        body TEXT NOT NULL);
-    CREATE INDEX finding_by_time ON finding(at);
+        rule_version INTEGER NOT NULL,
+        kind TEXT NOT NULL,
+        entity TEXT NOT NULL,
+        first_at INTEGER NOT NULL,
+        last_at INTEGER NOT NULL,
+        merged_into INTEGER REFERENCES finding(number));
+    CREATE INDEX finding_by_time ON finding(last_at);
+    CREATE TABLE finding_event(
+        finding INTEGER NOT NULL REFERENCES finding(number),
+        event INTEGER NOT NULL REFERENCES event(seq),
+        PRIMARY KEY(finding,event)) WITHOUT ROWID;
+    CREATE TABLE evaluated(
+        one INTEGER PRIMARY KEY CHECK(one=1),
+        as_of INTEGER NOT NULL,
+        seq INTEGER NOT NULL);
 "];
 
 #[derive(Debug)]
@@ -52,6 +65,8 @@ pub enum Error {
     Encoding(String),
     /// A consumer asked to record less progress than is stored.
     Progress,
+    /// A period has more events than one evaluation takes.
+    TooManyEvents(usize),
 }
 
 impl std::fmt::Display for Error {
@@ -68,6 +83,12 @@ impl std::fmt::Display for Error {
             Self::Damaged(what) => write!(f, "the database is damaged: {what}"),
             Self::Encoding(what) => write!(f, "stored record: {what}"),
             Self::Progress => write!(f, "progress moved backwards"),
+            Self::TooManyEvents(limit) => {
+                write!(
+                    f,
+                    "the shortest possible period has more than {limit} events"
+                )
+            }
         }
     }
 }
@@ -110,12 +131,43 @@ pub struct Quarantined {
     pub reason: String,
 }
 
-/// A stored match. `number` never changes, unlike the id of the match.
+/// What a rule found, with all matches that have events in common. `number`
+/// never changes, unlike the id of a match.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 pub struct Finding {
     pub number: i64,
-    #[serde(flatten)]
-    pub found: Match,
+    pub rule: String,
+    pub rule_version: u32,
+    pub kind: String,
+    pub entity: String,
+    pub first_at: Millis,
+    pub last_at: Millis,
+    /// The finding that this one turned out to be a part of. It has the events.
+    pub merged_into: Option<i64>,
+    pub event_count: i64,
+    /// Ids of the first [`MAX_LISTED_EVENTS`] events.
+    pub events: Vec<String>,
+}
+
+/// Matches that belong to one finding.
+#[derive(Clone, Debug, Default)]
+pub struct Change {
+    /// `None` for a new finding.
+    pub number: Option<i64>,
+    /// Findings that become a part of this one.
+    pub merged: Vec<i64>,
+    pub matches: Vec<Match>,
+    /// The time of the last event. The time of a match is an earlier one when
+    /// more events follow.
+    pub last_at: Millis,
+}
+
+/// How far the last evaluation came.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Evaluated {
+    pub as_of: Option<Millis>,
+    /// The last event that was stored by then.
+    pub seq: i64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
@@ -392,59 +444,179 @@ impl Store {
         Ok(records)
     }
 
-    /// Findings at or after `since`, to compare a new evaluation with.
-    pub fn findings_since(&self, since: Millis) -> Result<Vec<Finding>, Error> {
-        self.findings("at>=? ORDER BY number", since, i64::MAX)
+    pub fn evaluated(&self) -> Result<Evaluated, Error> {
+        let mut row = self.db.prepare("SELECT as_of,seq FROM evaluated")?;
+        Ok(match row.next()? {
+            State::Row => Evaluated {
+                as_of: Some(row.read(0)?),
+                seq: row.read(1)?,
+            },
+            State::Done => Evaluated::default(),
+        })
     }
 
-    pub fn findings_after(&self, number: i64, limit: usize) -> Result<Vec<Finding>, Error> {
-        self.findings("number>? ORDER BY number", number, count(limit))
+    pub fn last_event(&self) -> Result<i64, Error> {
+        integer(&self.db, "SELECT coalesce(max(seq),0) FROM event")
     }
 
-    fn findings(&self, which: &str, value: i64, limit: i64) -> Result<Vec<Finding>, Error> {
-        let mut rows = self.db.prepare(format!(
-            "SELECT number,body FROM finding WHERE {which} LIMIT ?"
-        ))?;
-        rows.bind((1, value))?;
-        rows.bind((2, limit))?;
+    /// The time of the oldest event among those stored after `seq`.
+    pub fn oldest_event_after(&self, seq: i64, kinds: &[String]) -> Result<Option<Millis>, Error> {
+        let mut row = self.db.prepare(
+            "SELECT min(occurred_at) FROM event
+             WHERE seq>? AND +kind IN (SELECT value FROM json_each(?))",
+        )?;
+        row.bind((1, seq))?;
+        row.bind((2, serde_json::to_string(kinds)?.as_str()))?;
+        row.next()?;
+        Ok(row.read(0)?)
+    }
+
+    /// Findings with events from `from`, as matches of these events: only they
+    /// can be part of a new match.
+    pub fn open_findings(&self, from: Millis) -> Result<Vec<(i64, Match)>, Error> {
+        let mut rows = self.db.prepare(
+            "SELECT number,rule,rule_version,finding.kind,entity,first_at,event.id
+             FROM finding JOIN finding_event ON finding=number JOIN event ON seq=event
+             WHERE last_at>=?1 AND merged_into IS NULL AND occurred_at>=?1
+             ORDER BY number,event.id",
+        )?;
+        rows.bind((1, from))?;
+        let mut findings: Vec<(i64, Match)> = Vec::new();
+        while rows.next()? == State::Row {
+            let number = rows.read(0)?;
+            let event = rows.read(6)?;
+            match findings.last_mut() {
+                Some((last, found)) if *last == number => found.events.push(event),
+                _ => findings.push((
+                    number,
+                    Match {
+                        id: number.to_string(),
+                        rule: rows.read(1)?,
+                        rule_version: version(&rows, 2)?,
+                        kind: rows.read(3)?,
+                        entity: rows.read(4)?,
+                        at: rows.read(5)?,
+                        events: vec![event],
+                    },
+                )),
+            }
+        }
+        Ok(findings)
+    }
+
+    /// Findings after `number`, each with its first events.
+    pub fn findings(&self, after: i64, limit: usize) -> Result<Vec<Finding>, Error> {
+        let mut rows = self.db.prepare(
+            "SELECT number,rule,rule_version,kind,entity,first_at,last_at,merged_into,
+                 (SELECT count(*) FROM finding_event WHERE finding=number)
+             FROM finding WHERE number>? ORDER BY number LIMIT ?",
+        )?;
+        rows.bind((1, after))?;
+        rows.bind((2, count(limit)))?;
+        let mut events = self.db.prepare(
+            "SELECT id FROM finding_event JOIN event ON seq=event
+             WHERE finding=? ORDER BY occurred_at,seq LIMIT ?",
+        )?;
         let mut findings = Vec::new();
         while rows.next()? == State::Row {
+            let number = rows.read(0)?;
+            events.reset()?;
+            events.bind((1, number))?;
+            events.bind((2, count(MAX_LISTED_EVENTS)))?;
+            let mut listed = Vec::new();
+            while events.next()? == State::Row {
+                listed.push(events.read(0)?);
+            }
             findings.push(Finding {
-                number: rows.read(0)?,
-                found: serde_json::from_str(&rows.read::<String, _>(1)?)?,
+                number,
+                rule: rows.read(1)?,
+                rule_version: version(&rows, 2)?,
+                kind: rows.read(3)?,
+                entity: rows.read(4)?,
+                first_at: rows.read(5)?,
+                last_at: rows.read(6)?,
+                merged_into: rows.read(7)?,
+                event_count: rows.read(8)?,
+                events: listed,
             });
         }
         Ok(findings)
     }
 
-    /// Adds findings and replaces the content of continued ones, all or none.
-    pub fn save_findings(&mut self, new: &[Match], changed: &[Finding]) -> Result<(), Error> {
-        if new.is_empty() && changed.is_empty() {
-            return Ok(());
-        }
+    /// Stores the changes of one evaluation and how far it came, all or none.
+    pub fn save_findings(
+        &mut self,
+        changes: &[Change],
+        as_of: Millis,
+        seq: i64,
+    ) -> Result<(), Error> {
         let tx = Transaction::begin(&self.db)?;
-        let mut insert = self
-            .db
-            .prepare("INSERT INTO finding(rule,at,body) VALUES(?,?,?)")?;
-        for found in new {
+        for change in changes {
+            self.save_finding(change)?;
+        }
+        let mut evaluated = self.db.prepare(
+            "INSERT INTO evaluated(one,as_of,seq) VALUES(1,?,?)
+             ON CONFLICT(one) DO UPDATE SET as_of=excluded.as_of,seq=excluded.seq",
+        )?;
+        evaluated.bind((1, as_of))?;
+        evaluated.bind((2, seq))?;
+        evaluated.next()?;
+        drop(evaluated);
+        tx.commit()
+    }
+
+    fn save_finding(&self, change: &Change) -> Result<(), Error> {
+        let Some(first) = change.matches.iter().min_by_key(|one| one.at) else {
+            return Ok(());
+        };
+        let number = if let Some(number) = change.number {
+            let mut update = self.db.prepare(
+                "UPDATE finding SET last_at=max(last_at,?),rule_version=? WHERE number=?",
+            )?;
+            update.bind((1, change.last_at))?;
+            update.bind((2, i64::from(first.rule_version)))?;
+            update.bind((3, number))?;
+            update.next()?;
+            number
+        } else {
+            let mut insert = self.db.prepare(
+                "INSERT INTO finding(rule,rule_version,kind,entity,first_at,last_at)
+                 VALUES(?,?,?,?,?,?) RETURNING number",
+            )?;
+            insert.bind((1, first.rule.as_str()))?;
+            insert.bind((2, i64::from(first.rule_version)))?;
+            insert.bind((3, first.kind.as_str()))?;
+            insert.bind((4, first.entity.as_str()))?;
+            insert.bind((5, first.at))?;
+            insert.bind((6, change.last_at))?;
+            insert.next()?;
+            let number = insert.read(0)?;
+            while insert.next()? != State::Done {}
+            number
+        };
+        let mut insert = self.db.prepare(
+            "INSERT OR IGNORE INTO finding_event(finding,event) SELECT ?,seq FROM event WHERE id=?",
+        )?;
+        for event in change.matches.iter().flat_map(|one| &one.events) {
             insert.reset()?;
-            insert.bind((1, found.rule.as_str()))?;
-            insert.bind((2, found.at))?;
-            insert.bind((3, serde_json::to_string(found)?.as_str()))?;
+            insert.bind((1, number))?;
+            insert.bind((2, event.as_str()))?;
             insert.next()?;
         }
-        let mut update = self
-            .db
-            .prepare("UPDATE finding SET at=?,body=? WHERE number=?")?;
-        for finding in changed {
-            update.reset()?;
-            update.bind((1, finding.found.at))?;
-            update.bind((2, serde_json::to_string(&finding.found)?.as_str()))?;
-            update.bind((3, finding.number))?;
-            update.next()?;
+        for &merged in &change.merged {
+            self.db.execute(format!(
+                "INSERT OR IGNORE INTO finding_event(finding,event)
+                     SELECT {number},event FROM finding_event WHERE finding={merged};
+                 DELETE FROM finding_event WHERE finding={merged};
+                 UPDATE finding SET merged_into={number}
+                     WHERE number={merged} OR merged_into={merged};
+                 UPDATE finding SET
+                     first_at=min(first_at,(SELECT first_at FROM finding WHERE number={merged})),
+                     last_at=max(last_at,(SELECT last_at FROM finding WHERE number={merged}))
+                     WHERE number={number}"
+            ))?;
         }
-        drop((insert, update));
-        tx.commit()
+        Ok(())
     }
 
     /// Records that `consumer` has not finished.
@@ -468,7 +640,7 @@ impl Store {
             events: count("SELECT count(*) FROM event")?,
             unclassified: count("SELECT count(*) FROM event WHERE kind IS NULL")?,
             quarantined: count("SELECT count(*) FROM quarantine")?,
-            findings: count("SELECT count(*) FROM finding")?,
+            findings: count("SELECT count(*) FROM finding WHERE merged_into IS NULL")?,
             pending: self.pending(consumer)?,
             oldest_pending,
         })
@@ -533,6 +705,11 @@ fn integer(db: &Connection, sql: &str) -> Result<i64, Error> {
     let mut row = db.prepare(sql)?;
     row.next()?;
     Ok(row.read(0)?)
+}
+
+fn version(row: &Statement<'_>, column: usize) -> Result<u32, Error> {
+    let version = row.read::<i64, _>(column)?;
+    u32::try_from(version).map_err(|error| Error::Encoding(error.to_string()))
 }
 
 fn decode(rows: &mut Statement<'_>) -> Result<Vec<Event>, Error> {
