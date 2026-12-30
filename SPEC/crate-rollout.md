@@ -59,6 +59,7 @@ and `cargo test -p pasu-cli --test run_e2e`.
 | `pasu-correlation` | `pasu-events` | The relation types are stable and a consumer outside this repository exists. |
 | `pasu-integrity` | None | The run record file chain is stable and a verifier outside this repository needs it. |
 | `pasu-analyze` | `pasu-correlation`, `pasu-events`, `pasu-integrity`, `pasu-journal`, `pasu-observe` | Its output format is declared stable. It also waits for `pasu-correlation`. |
+| `pasu-server` | None | It is distributed as a container image, and its library is not an interface. |
 
 Check them with `cargo test --locked -p <package>`. Moving a package out of
 this class is a release decision: change `registry.py`, the manifest and this
