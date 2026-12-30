@@ -81,7 +81,9 @@ pub struct Event {
 pub enum Outcome {
     Event(Box<Event>),
     /// The record stays stored and can be read again with another connector.
-    Quarantined { reason: String },
+    Quarantined {
+        reason: String,
+    },
 }
 
 impl Event {

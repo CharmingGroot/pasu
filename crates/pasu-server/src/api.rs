@@ -1,0 +1,226 @@
+//! The HTTP interface: data only, no pages.
+
+use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex};
+
+use axum::body::Bytes;
+use axum::extract::{DefaultBodyLimit, Path, Query, State};
+use axum::http::{header, HeaderMap, StatusCode};
+use axum::response::{IntoResponse, Response};
+use axum::routing::{get, post};
+use axum::{Json, Router};
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+
+use crate::bus::{lock, Bus, PublishError};
+use crate::ingest::{accept, Refusal, Source};
+use crate::log;
+use crate::store::{Error, Store};
+use crate::token::Token;
+
+/// Raised when an older client can no longer read the answers.
+pub const API_VERSION: u32 = 1;
+const MAX_BODY: usize = 4 * 1024 * 1024;
+const MAX_PAGE: usize = 500;
+const RETRY_AFTER_SECONDS: &str = "5";
+
+pub struct App {
+    pub store: Arc<Mutex<Store>>,
+    pub bus: Bus,
+    pub sources: Arc<BTreeMap<String, Source>>,
+    pub token: Token,
+}
+
+pub fn router(app: Arc<App>) -> Router {
+    Router::new()
+        .route("/healthz", get(|| async { "ok" }))
+        .route("/readyz", get(ready))
+        .route("/v1/version", get(version))
+        .route("/v1/ingest/{connector}", post(ingest))
+        .route("/v1/status", get(status))
+        .route("/v1/events", get(events))
+        .route("/v1/quarantine", get(quarantine))
+        .route("/v1/findings", get(findings))
+        .layer(DefaultBodyLimit::max(MAX_BODY))
+        .with_state(app)
+}
+
+struct Failure(StatusCode, &'static str);
+
+impl IntoResponse for Failure {
+    fn into_response(self) -> Response {
+        let mut response = (self.0, Json(json!({"error": self.1}))).into_response();
+        if self.0 == StatusCode::SERVICE_UNAVAILABLE {
+            response.headers_mut().insert(
+                header::RETRY_AFTER,
+                header::HeaderValue::from_static(RETRY_AFTER_SECONDS),
+            );
+        }
+        response
+    }
+}
+
+const UNAUTHORIZED: Failure = Failure(StatusCode::UNAUTHORIZED, "missing or wrong token");
+const UNAVAILABLE: Failure = Failure(StatusCode::SERVICE_UNAVAILABLE, "storage is unavailable");
+
+#[derive(Deserialize)]
+struct Page {
+    #[serde(default)]
+    after: i64,
+    limit: Option<usize>,
+}
+
+impl Page {
+    fn limit(&self) -> usize {
+        self.limit.unwrap_or(MAX_PAGE).clamp(1, MAX_PAGE)
+    }
+}
+
+async fn ready(State(app): State<Arc<App>>) -> Result<&'static str, Failure> {
+    read(&app, Store::check_writable).await.map(|()| "ok")
+}
+
+async fn version() -> Json<serde_json::Value> {
+    Json(json!({"api": API_VERSION, "server": env!("CARGO_PKG_VERSION")}))
+}
+
+/// An unknown connector and a wrong token get the same answer.
+async fn ingest(
+    State(app): State<Arc<App>>,
+    Path(name): Path<String>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Result<Response, Failure> {
+    let allowed = app
+        .sources
+        .get(&name)
+        .is_some_and(|source| bearer(&headers).is_some_and(|secret| source.token.matches(secret)));
+    if !allowed {
+        return Err(UNAUTHORIZED);
+    }
+    let connector = name.clone();
+    let result = blocking(move || {
+        let source = app.sources.get(&name)?;
+        Some(accept(&source.connector, &app.bus, &body, log::now()))
+    })
+    .await?
+    .ok_or(UNAUTHORIZED)?;
+    match result {
+        Ok(appended) => Ok(Json(appended).into_response()),
+        Err(Refusal::Unreadable(reason)) => {
+            log::error(
+                "request refused",
+                json!({"connector": connector, "reason": reason}),
+            );
+            Err(Failure(StatusCode::BAD_REQUEST, "the body cannot be read"))
+        }
+        Err(Refusal::Publish(PublishError::Full)) => Err(Failure(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "too many records wait",
+        )),
+        Err(Refusal::Publish(PublishError::Store(error))) => {
+            log::error(
+                "records not stored",
+                json!({"connector": connector, "error": error.to_string()}),
+            );
+            Err(UNAVAILABLE)
+        }
+    }
+}
+
+async fn status(State(app): State<Arc<App>>, headers: HeaderMap) -> Result<Response, Failure> {
+    authorize(&app, &headers)?;
+    let consumer = app.bus.consumer();
+    let counts = read(&app, move |store| store.counts(consumer)).await?;
+    let connectors: BTreeMap<_, _> = app
+        .sources
+        .iter()
+        .map(|(name, source)| (name, source.connector.version()))
+        .collect();
+    Ok(Json(json!({"counts": counts, "connectors": connectors})).into_response())
+}
+
+async fn events(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    Query(page): Query<Page>,
+) -> Result<Response, Failure> {
+    authorize(&app, &headers)?;
+    let rows = read(&app, move |store| store.events(page.after, page.limit())).await?;
+    let rows: Vec<_> = rows
+        .into_iter()
+        .map(|(seq, event)| json!({"seq": seq, "event": event}))
+        .collect();
+    Ok(Json(rows).into_response())
+}
+
+async fn quarantine(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    Query(page): Query<Page>,
+) -> Result<Response, Failure> {
+    authorize(&app, &headers)?;
+    list(&app, move |store| {
+        store.quarantined(page.after, page.limit())
+    })
+    .await
+}
+
+async fn findings(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    Query(page): Query<Page>,
+) -> Result<Response, Failure> {
+    authorize(&app, &headers)?;
+    list(&app, move |store| {
+        store.findings_after(page.after, page.limit())
+    })
+    .await
+}
+
+async fn list<T, F>(app: &Arc<App>, work: F) -> Result<Response, Failure>
+where
+    T: Serialize + Send + 'static,
+    F: FnOnce(&Store) -> Result<Vec<T>, Error> + Send + 'static,
+{
+    Ok(Json(read(app, work).await?).into_response())
+}
+
+fn authorize(app: &App, headers: &HeaderMap) -> Result<(), Failure> {
+    match bearer(headers) {
+        Some(secret) if app.token.matches(secret) => Ok(()),
+        _ => Err(UNAUTHORIZED),
+    }
+}
+
+fn bearer(headers: &HeaderMap) -> Option<&str> {
+    headers
+        .get(header::AUTHORIZATION)?
+        .to_str()
+        .ok()?
+        .strip_prefix("Bearer ")
+}
+
+async fn read<T, F>(app: &Arc<App>, work: F) -> Result<T, Failure>
+where
+    T: Send + 'static,
+    F: FnOnce(&Store) -> Result<T, Error> + Send + 'static,
+{
+    let store = Arc::clone(&app.store);
+    blocking(move || work(&lock(&store)))
+        .await?
+        .map_err(|error| {
+            log::error("storage failed", json!({"error": error.to_string()}));
+            UNAVAILABLE
+        })
+}
+
+async fn blocking<T, F>(work: F) -> Result<T, Failure>
+where
+    T: Send + 'static,
+    F: FnOnce() -> T + Send + 'static,
+{
+    tokio::task::spawn_blocking(work)
+        .await
+        .map_err(|_| Failure(StatusCode::INTERNAL_SERVER_ERROR, "the request failed"))
+}

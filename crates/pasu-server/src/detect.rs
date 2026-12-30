@@ -1,5 +1,7 @@
 //! Correlation over a window of events. The only module that uses chainette.
 
+use serde::{Deserialize, Serialize};
+
 use crate::event::{Event, Millis};
 
 /// The rules of all connectors, ready to run.
@@ -9,7 +11,7 @@ pub struct Detector {}
 pub struct RuleError(pub String);
 
 /// A match of a rule.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Match {
     /// Changes when the first event of a group leaves the window or an
     /// earlier one arrives late. Compare results with [`same_result`].

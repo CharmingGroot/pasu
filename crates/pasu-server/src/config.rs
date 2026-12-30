@@ -1,0 +1,98 @@
+//! The settings a server starts with.
+
+use std::collections::BTreeMap;
+use std::net::SocketAddr;
+use std::path::{Path, PathBuf};
+
+use serde::Deserialize;
+
+use crate::ingest::Source;
+use crate::normalize::Connector;
+use crate::token::Token;
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Config {
+    #[serde(default = "default_listen")]
+    pub listen: SocketAddr,
+    /// States that a proxy in front of the server ends TLS. Without it, the
+    /// server listens on the loopback interface only.
+    #[serde(default)]
+    pub behind_tls_proxy: bool,
+    pub database: PathBuf,
+    pub api_token_file: PathBuf,
+    /// Records that may wait for normalization before senders are held back.
+    #[serde(default = "default_max_pending")]
+    pub max_pending: u32,
+    /// How long after its time an event may arrive and still count.
+    #[serde(default = "default_lateness")]
+    pub lateness_seconds: u32,
+    pub connectors: Vec<ConnectorConfig>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ConnectorConfig {
+    pub bundle: PathBuf,
+    pub token_file: PathBuf,
+}
+
+fn default_listen() -> SocketAddr {
+    SocketAddr::from(([127, 0, 0, 1], 8787))
+}
+
+fn default_max_pending() -> u32 {
+    100_000
+}
+
+fn default_lateness() -> u32 {
+    60
+}
+
+impl Config {
+    /// Paths in the file are relative to its directory.
+    pub fn load(path: &Path) -> Result<Self, String> {
+        let text = std::fs::read_to_string(path)
+            .map_err(|error| format!("{}: {error}", path.display()))?;
+        let mut config: Self =
+            yaml_serde::from_str(&text).map_err(|error| format!("{}: {error}", path.display()))?;
+        if !config.listen.ip().is_loopback() && !config.behind_tls_proxy {
+            return Err(format!(
+                "{}: `listen` is reachable from other hosts, which needs a TLS proxy and `behind_tls_proxy: true`",
+                path.display()
+            ));
+        }
+        let base = path.parent().unwrap_or(Path::new("."));
+        config.database = base.join(&config.database);
+        config.api_token_file = base.join(&config.api_token_file);
+        for connector in &mut config.connectors {
+            connector.bundle = base.join(&connector.bundle);
+            connector.token_file = base.join(&connector.token_file);
+        }
+        Ok(config)
+    }
+
+    /// Loads every bundle and token. One token opens one thing only.
+    pub fn sources(&self, api: &Token) -> Result<BTreeMap<String, Source>, String> {
+        let mut sources: BTreeMap<String, Source> = BTreeMap::new();
+        for entry in &self.connectors {
+            let connector = Connector::load(&entry.bundle)
+                .map_err(|error| format!("{}: {}", entry.bundle.display(), error.0))?;
+            let token = Token::from_file(&entry.token_file)?;
+            if token.same(api) || sources.values().any(|other| other.token.same(&token)) {
+                return Err(format!(
+                    "{}: the token is used elsewhere",
+                    entry.token_file.display()
+                ));
+            }
+            let name = connector.name().to_owned();
+            if sources
+                .insert(name.clone(), Source { connector, token })
+                .is_some()
+            {
+                return Err(format!("two connectors are named `{name}`"));
+            }
+        }
+        Ok(sources)
+    }
+}
