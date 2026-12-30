@@ -92,7 +92,7 @@ class Workspace(unittest.TestCase):
             )
 
     def test_a_listed_package_that_left_the_workspace_fails(self):
-        rest = {n: p for n, p in self.packages.items() if n != "pasu-daemon"}
+        rest = {n: p for n, p in self.packages.items() if n != "pasu-cli"}
         self.assertTrue(any("not a workspace member" in line for line in classify(rest)))
 
     def test_the_rollout_document_lists_every_member_in_its_class(self):

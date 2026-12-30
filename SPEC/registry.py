@@ -33,7 +33,6 @@ IMAGES = (
     "pasu-ebpf",
     "pasu-egress",
     "pasu-cli",
-    "pasu-daemon",
 )
 # Not distributed. Their manifests set `publish = false`.
 INTERNAL = (

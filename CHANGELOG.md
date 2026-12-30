@@ -59,6 +59,14 @@ All notable changes to pasu are documented here. The format follows
   new path. A pair that does not verify is refused the same way.
   ([#158](https://github.com/CharmingGroot/pasu/issues/158))
 
+### Changed
+
+- **`pasu-daemon` is built from the `pasu-cli` package.** The binary keeps its
+  name, options and `journal` feature. Build it with
+  `cargo build -p pasu-cli --bin pasu-daemon`; `-p pasu-daemon` no longer
+  selects a package. The container image still holds both programs.
+  ([#231](https://github.com/CharmingGroot/pasu/issues/231))
+
 ### Added
 
 - **`pasu-journal`**, an opt-in SQLite store for `pasu-events` records with a

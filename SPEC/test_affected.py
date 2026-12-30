@@ -30,7 +30,7 @@ class Narrowed(unittest.TestCase):
     def test_egress_reaches_the_linux_jobs(self):
         found = run(["crates/pasu-egress/src/guard.rs"])
         self.assertFalse(found.full)
-        self.assertEqual(found.affected, ["pasu-cli", "pasu-daemon", "pasu-egress"])
+        self.assertEqual(found.affected, ["pasu-cli", "pasu-egress"])
         self.assertEqual(sorted(found.jobs), ["ebpf", "ebpf-e2e", "supply-chain"])
 
     def test_the_proxy_reaches_envoy_and_its_package(self):
@@ -46,7 +46,7 @@ class Narrowed(unittest.TestCase):
         found = run(["crates/pasu-events/src/lib.rs"])
         self.assertFalse(found.full)
         # pasu-audit takes pasu-events only with its journal feature.
-        for crate in ("pasu-audit", "pasu-proxy", "pasu-egress", "pasu-cli", "pasu-daemon",
+        for crate in ("pasu-audit", "pasu-proxy", "pasu-egress", "pasu-cli",
                       "pasu-journal", "pasu-observe", "pasu-correlation", "pasu-analyze"):
             self.assertIn(crate, found.affected)
         self.assertNotIn("pasu-core", found.affected)
@@ -96,8 +96,8 @@ class Narrowed(unittest.TestCase):
         self.assertIn("package:plain", found.jobs)
 
     def test_a_deleted_file_counts(self):
-        found = run(["crates/pasu-daemon/tests/gone.rs"])
-        self.assertEqual(sorted(found.jobs), ["ebpf", "supply-chain"])
+        found = run(["crates/pasu-cli/tests/gone.rs"])
+        self.assertEqual(sorted(found.jobs), ["ebpf", "ebpf-e2e", "supply-chain"])
 
     def test_an_edge_present_only_before_the_change_is_followed(self):
         # The change removes the edge. What used the crate at the base is

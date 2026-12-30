@@ -29,8 +29,8 @@ RUN cargo install bpf-linker --locked --version 0.10.4
 
 WORKDIR /src
 COPY . .
-# pasu: wrap-any-agent CLI · pasu-egress: flag/TOML loader · pasu-daemon: policy daemon
-RUN cargo build -p pasu-egress -p pasu-daemon -p pasu-cli --release
+# pasu: wrap-any-agent CLI · pasu-daemon: policy daemon (both in pasu-cli) · pasu-egress: flag/TOML loader
+RUN cargo build -p pasu-egress -p pasu-cli --release
 
 ########## runtime ##########
 FROM docker.io/library/debian:bookworm-slim AS runtime

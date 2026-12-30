@@ -14,7 +14,6 @@ members = [
     "crates/pasu-ebpf-common",
     "crates/pasu-ebpf",
     "crates/pasu-egress",
-    "crates/pasu-daemon",
     "crates/pasu-cli",
     "crates/pasu-proxy",
     "crates/pasu-pii-kr",

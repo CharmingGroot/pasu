@@ -102,9 +102,8 @@ jobs:
       - name: build + unit-test eBPF stack
         run: |
           cargo test -p pasu-egress --lib
-          cargo test -p pasu-daemon
           cargo test -p pasu-cli
-          cargo build -p pasu-cli -p pasu-daemon --features pasu-cli/journal,pasu-daemon/journal
+          cargo build -p pasu-cli --features journal
 
   ebpf-e2e:
     name: eBPF E2E (linux)
