@@ -66,9 +66,52 @@ fn All() -> impl IntoView {
                         <b>{move || count(state)}</b>
                     </button>
                 }).collect_view()}
+                <Automatic/>
             </aside>
             <section><Table list state=Signal::derive(move || Some(shared.state.get()))/></section>
         </main>
+    }
+}
+
+/// The playbooks that start without a person, and one switch for all.
+#[component]
+fn Automatic() -> impl IntoView {
+    let shared = expect_context::<Shared>();
+    let known = Memo::new(move |_| {
+        shared
+            .overview
+            .with(|one| one.as_ref().map(|one| one.automation.clone()))
+            .unwrap_or_default()
+    });
+    let stopped = Memo::new(move |_| known.with(|one| one.stopped));
+    let busy = RwSignal::new(false);
+    let failed = RwSignal::new(None::<&'static str>);
+    let turn = move |_| {
+        busy.set(true);
+        spawn_local(async move {
+            let answer = api::automate(!stopped.get_untracked()).await;
+            // The page can be closed by now.
+            let _ = busy.try_set(false);
+            let _ = failed.try_set(answer.err().map(api::Problem::text));
+            shared.refresh();
+        });
+    };
+    let names = move || {
+        let names = known.with(|one| one.playbooks.clone());
+        let row = |id: String| view! { <li>{shared.playbook(&id)}</li> };
+        names.into_iter().map(row).collect_view()
+    };
+    view! {
+        <Show when=move || known.with(|one| one.stopped || !one.playbooks.is_empty())>
+            <div class="auto">
+                <h3>"자동 실행"{move || stopped.get().then(|| view! { <small class="bad">"멈춤"</small> })}</h3>
+                <ul class="kinds">{names}</ul>
+                <button class="b" disabled=busy on:click=turn>
+                    {move || if stopped.get() { "다시 켜기" } else { "모두 멈추기" }}
+                </button>
+                {move || failed.get().map(|text| view! { <p class="bad" role="alert">{text}</p> })}
+            </div>
+        </Show>
     }
 }
 
@@ -481,6 +524,7 @@ fn About(one: IncidentStory) -> impl IntoView {
         events,
         changes,
         runs,
+        held,
         ..
     } = one;
     let mut kinds: Vec<(&str, i64)> = Vec::new();
@@ -507,11 +551,12 @@ fn About(one: IncidentStory) -> impl IntoView {
         })
         .collect();
     for run in &runs {
-        log.push((
-            run.started_at,
-            format!("{} 승인", shared.playbook(&run.playbook)),
-            "사람",
-        ));
+        let (what, who) = match run.automatic {
+            true => ("자동 실행", names::who("playbook")),
+            false => ("승인", names::who("person")),
+        };
+        let name = shared.playbook(&run.playbook);
+        log.push((run.started_at, format!("{name} {what}"), who));
         for one in &run.changes {
             let step = run.steps.iter().find(|step| step.number == one.step);
             let name = step.map_or(String::new(), |step| handling::label(shared, &step.task).0);
@@ -524,6 +569,10 @@ fn About(one: IncidentStory) -> impl IntoView {
                 names::who(&one.actor),
             ));
         }
+    }
+    if let Some(held) = held {
+        let text = names::held(&held.reason).to_owned();
+        log.push((held.at, text, names::who("playbook")));
     }
     log.sort_by_key(|(at, ..)| std::cmp::Reverse(*at));
     let log = log

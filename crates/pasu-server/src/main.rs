@@ -4,7 +4,7 @@ use std::sync::{Arc, Mutex};
 use anyhow::{anyhow, Context, Result};
 use clap::{Parser, Subcommand};
 use pasu_server::api::{router, App};
-use pasu_server::bus::Bus;
+use pasu_server::bus::{lock, Bus};
 use pasu_server::config::Config;
 use pasu_server::correlate::{self, Correlation};
 use pasu_server::names::Names;
@@ -70,6 +70,13 @@ fn main() -> Result<()> {
             }
             let (playbooks, warnings) =
                 Config::playbooks(&sources, &detector).map_err(|error| anyhow!(error))?;
+            for one in playbooks.automatic() {
+                let actions = match &one.actions[..] {
+                    [] => "asks no connector".to_owned(),
+                    actions => format!("asks for {}", actions.join(", ")),
+                };
+                println!("runs without approval: {}, {actions}", one.name);
+            }
             let connectors = sources.values().map(|source| &source.connector);
             let (_, more) = Names::new(connectors, &detector.rules(), &playbooks);
             for warning in warnings.into_iter().chain(more) {
@@ -103,6 +110,7 @@ async fn serve(config: &Config) -> Result<()> {
     let connectors = sources.values().map(|source| &source.connector);
     let (playbooks, _) = Config::playbooks(&sources, &detector).map_err(|error| anyhow!(error))?;
     let (names, _) = Names::new(connectors, &detector.rules(), &playbooks);
+    let playbooks = Arc::new(playbooks);
     let correlation = Arc::new(Correlation::new(detector, config.lateness_seconds));
     let store = Store::open(&config.database).context("the database")?;
     let store = Arc::new(Mutex::new(store));
@@ -116,6 +124,9 @@ async fn serve(config: &Config) -> Result<()> {
         "listening",
         json!({"address": listener.local_addr()?.to_string()}),
     );
+    lock(&store)
+        .set_automatic(&playbooks.automatic(), log::now())
+        .context("the automatic playbooks")?;
     let (stop, stopped) = watch::channel(false);
     let normalized = Arc::new(Notify::new());
     let normalizer = tokio::spawn(worker::normalize(
@@ -135,6 +146,7 @@ async fn serve(config: &Config) -> Result<()> {
         Arc::new(Responder {
             store: Arc::clone(&store),
             sources: Arc::clone(&sources),
+            playbooks: Arc::clone(&playbooks),
             client: webhook::client().context("the client for actions")?,
         }),
         Arc::clone(&wake),
@@ -147,7 +159,7 @@ async fn serve(config: &Config) -> Result<()> {
         sources,
         correlation,
         names,
-        playbooks: Arc::new(playbooks),
+        playbooks,
         respond: wake,
         token,
         started_at: log::now(),

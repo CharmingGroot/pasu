@@ -92,6 +92,12 @@ async fn change(connection: State<'_, Connection>, number: i64, step: Step) -> R
 }
 
 #[tauri::command]
+async fn automate(connection: State<'_, Connection>, stopped: bool) -> Result<(), Problem> {
+    let server = connection.get().ok_or(Problem::NotConnected)?;
+    blocking(move || server.automate(stopped)).await
+}
+
+#[tauri::command]
 async fn start(
     connection: State<'_, Connection>,
     number: i64,
@@ -165,7 +171,7 @@ fn main() {
         .menu(menu::new)
         .on_menu_event(|app, event| menu::chosen(app, event.id().as_ref()));
     app.invoke_handler(tauri::generate_handler![
-        known, connect, disconnect, read, change, start, decide
+        known, connect, disconnect, read, change, automate, start, decide
     ])
     .setup(move |app| {
         let directory = app.path().app_config_dir()?;

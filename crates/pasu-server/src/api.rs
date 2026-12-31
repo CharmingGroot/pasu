@@ -30,7 +30,7 @@ use crate::overview::{Overview, Period};
 use crate::playbook::{Plan, Playbooks};
 use crate::run::{Decision, RunState};
 use crate::search::Search;
-use crate::store::{Error, Filter, Handled, Page, Stepped, Store};
+use crate::store::{Error, Filter, Handled, Page, Stepped, Store, Switch};
 use crate::token::Token;
 
 /// Raised when an older client can no longer read the answers.
@@ -83,6 +83,7 @@ pub fn router(app: Arc<App>) -> Router {
             "/v1/incidents/{number}/runs/{run}/steps/{step}",
             patch(decide_step),
         )
+        .route("/v1/automation", get(automation).patch(switch_automation))
         .route("/v1/candidates", get(candidates))
         .fallback(|| async { Failure(StatusCode::NOT_FOUND, "no such resource") })
         .method_not_allowed_fallback(|| async {
@@ -369,6 +370,7 @@ struct Front<'a> {
     #[serde(flatten)]
     overview: Overview,
     names: &'a Names,
+    automation: Automation,
 }
 
 /// Everything the first page of a client shows, in one answer.
@@ -380,7 +382,10 @@ async fn overview(
     authorize(&app, &headers)?;
     let now = log::now();
     let bars = since.period.bars(now);
-    let totals = stored(&app, move |store| store.totals(bars)).await?;
+    let (totals, switch) = stored(&app, move |store| {
+        Ok((store.totals(bars)?, store.switch()?))
+    })
+    .await?;
     let overview = Overview::new(
         &app.sources,
         &app.correlation,
@@ -389,8 +394,12 @@ async fn overview(
         now,
         app.started_at,
     );
-    let names = &app.names;
-    Ok(Json(Front { overview, names }).into_response())
+    let front = Front {
+        overview,
+        names: &app.names,
+        automation: Automation::new(&app, switch),
+    };
+    Ok(Json(front).into_response())
 }
 
 /// Results that a later event can still prevent, soonest decided first.
@@ -531,6 +540,7 @@ async fn one_incident(
             "changes": store.incident_changes(number, MAX_CHANGES)?,
             "plans": plans(&playbooks, store, &incident)?,
             "runs": store.runs(number, MAX_RUNS)?,
+            "held": store.held(number)?,
             "incident": incident,
         })))
     })
@@ -616,6 +626,46 @@ async fn decide_step(
     .await??;
     app.respond.notify_one();
     Ok(Json(run).into_response())
+}
+
+/// Playbooks that start without a person, and whether they may now.
+#[derive(Serialize)]
+struct Automation {
+    #[serde(flatten)]
+    switch: Switch,
+    playbooks: Vec<String>,
+}
+
+impl Automation {
+    fn new(app: &App, switch: Switch) -> Self {
+        let playbooks = app.playbooks.automatic();
+        let playbooks = playbooks.into_iter().map(|one| one.name).collect();
+        Self { switch, playbooks }
+    }
+}
+
+async fn automation(State(app): State<Arc<App>>, headers: HeaderMap) -> Result<Response, Failure> {
+    authorize(&app, &headers)?;
+    let switch = stored(&app, |store| store.switch()).await?;
+    Ok(Json(Automation::new(&app, switch)).into_response())
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Wanted {
+    stopped: bool,
+}
+
+async fn switch_automation(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Result<Response, Failure> {
+    authorize(&app, &headers)?;
+    let Wanted { stopped } = read_body(&body)?;
+    let switch = stored(&app, move |store| store.set_switch(stopped, log::now())).await?;
+    log::info("automatic playbooks", json!({"stopped": stopped}));
+    Ok(Json(Automation::new(&app, switch)).into_response())
 }
 
 const NO_STEP: Failure = Failure(StatusCode::NOT_FOUND, "no such step");

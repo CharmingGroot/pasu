@@ -95,6 +95,19 @@ impl Store {
     /// Begins a plan that a person approved. One incident has one run at work.
     pub fn start_run(&mut self, incident: i64, plan: &Plan, now: Millis) -> Result<Handled, Error> {
         let tx = Transaction::begin(&self.db)?;
+        let handled = self.begin(incident, plan, Actor::Person, now)?;
+        tx.commit()?;
+        Ok(handled)
+    }
+
+    /// The caller has a transaction.
+    pub(super) fn begin(
+        &self,
+        incident: i64,
+        plan: &Plan,
+        actor: Actor,
+        now: Millis,
+    ) -> Result<Handled, Error> {
         let Some(one) = self.incident(incident)? else {
             return Ok(Handled::Unknown);
         };
@@ -102,13 +115,14 @@ impl Store {
             return Ok(Handled::Elsewhere);
         }
         let mut insert = self.db.prepare(
-            "INSERT INTO run(incident,playbook,state,quiet_for,started_at)
-             VALUES(?,?,'running',?,?) RETURNING number",
+            "INSERT INTO run(incident,playbook,state,quiet_for,started_at,automatic)
+             VALUES(?,?,'running',?,?,?) RETURNING number",
         )?;
         insert.bind((1, incident))?;
         insert.bind((2, plan.playbook.as_str()))?;
         insert.bind((3, plan.quiet_for))?;
         insert.bind((4, now))?;
+        insert.bind((5, i64::from(actor != Actor::Person)))?;
         insert.next()?;
         let run: i64 = insert.read(0)?;
         while insert.next()? != sqlite::State::Done {}
@@ -131,8 +145,7 @@ impl Store {
             insert.next()?;
         }
         drop(insert);
-        self.put(incident, State::Running, None, Actor::Person, now)?;
-        tx.commit()?;
+        self.put(incident, State::Running, None, actor, now)?;
         Ok(Handled::Done)
     }
 
@@ -383,7 +396,7 @@ impl Store {
         self.put(incident, State::Resolved, verdict, Actor::Playbook, now)
     }
 
-    fn end(&self, run: i64, state: RunState, now: Millis) -> Result<(), Error> {
+    pub(super) fn end(&self, run: i64, state: RunState, now: Millis) -> Result<(), Error> {
         let mut update = self
             .db
             .prepare("UPDATE run SET state=?,ended_at=? WHERE number=?")?;
@@ -450,7 +463,8 @@ impl Store {
     /// The last runs of an incident, oldest first.
     pub fn runs(&self, incident: i64, limit: usize) -> Result<Vec<Run>, Error> {
         let mut rows = self.db.prepare(
-            "SELECT number,playbook,state,quiet_for,started_at,watched_from,ended_at FROM run
+            "SELECT number,playbook,state,quiet_for,started_at,watched_from,ended_at,automatic
+             FROM run
              WHERE incident=? ORDER BY number DESC LIMIT ?",
         )?;
         rows.bind((1, incident))?;
@@ -466,6 +480,7 @@ impl Store {
                 started_at: rows.read(4)?,
                 watched_from: rows.read(5)?,
                 ended_at: rows.read(6)?,
+                automatic: rows.read::<i64, _>(7)? != 0,
                 steps: self.run_steps(number)?,
                 changes: self.run_changes(number)?,
             });

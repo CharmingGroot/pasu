@@ -16,6 +16,7 @@ use tokio::task::JoinSet;
 use crate::bus::lock;
 use crate::ingest::Source;
 use crate::log;
+use crate::playbook::Playbooks;
 use crate::run::Order;
 use crate::store::{Error, Store};
 use crate::webhook::{self, Answer, Reason};
@@ -29,6 +30,7 @@ const SAVE_ATTEMPTS: usize = 30;
 pub struct Responder {
     pub store: Arc<Mutex<Store>>,
     pub sources: Arc<BTreeMap<String, Source>>,
+    pub playbooks: Arc<Playbooks>,
     pub client: Client,
 }
 
@@ -113,9 +115,14 @@ pub async fn run(responder: Arc<Responder>, wake: Arc<Notify>, mut stop: watch::
     }
     while !*stop.borrow() {
         let free = MAX_SENDING - sending.len();
+        let playbooks = Arc::clone(&responder.playbooks);
         let orders = responder
             .stored(move |store| {
                 store.settle_runs(log::now())?;
+                let started = store.start_automatic(&playbooks, log::now())?;
+                if started > 0 {
+                    log::info("started without a person", json!({"runs": started}));
+                }
                 store.take_steps(free, log::now())
             })
             .await;

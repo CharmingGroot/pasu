@@ -114,6 +114,15 @@ pub struct Overview {
     /// A server without them is shown with ids.
     #[serde(default)]
     pub names: Labels,
+    #[serde(default)]
+    pub automation: Automation,
+}
+
+/// Playbooks that start without a person, and whether all of them are stopped.
+#[derive(Clone, Default, PartialEq, Deserialize)]
+pub struct Automation {
+    pub stopped: bool,
+    pub playbooks: Vec<String>,
 }
 
 /// What waits and runs, however old, and what was resolved in the period.
@@ -276,6 +285,15 @@ pub struct IncidentStory {
     /// Oldest first.
     #[serde(default)]
     pub runs: Vec<Run>,
+    #[serde(default)]
+    pub held: Option<Held>,
+}
+
+/// An automatic playbook that was left to a person.
+#[derive(Clone, PartialEq, Deserialize)]
+pub struct Held {
+    pub at: i64,
+    pub reason: String,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Deserialize)]
@@ -304,6 +322,9 @@ pub struct Plan {
     pub playbook: String,
     pub steps: Vec<Planned>,
     pub quiet_for: Option<i64>,
+    /// How often in one hour it starts without a person, if it does.
+    #[serde(default)]
+    pub automatic: Option<i64>,
 }
 
 #[derive(Clone, PartialEq, Deserialize)]
@@ -333,6 +354,8 @@ pub enum Task {
 pub struct Run {
     pub number: i64,
     pub playbook: String,
+    #[serde(default)]
+    pub automatic: bool,
     pub state: RunState,
     pub quiet_for: Option<i64>,
     pub started_at: i64,
@@ -457,6 +480,15 @@ pub async fn change(
         verdict,
     };
     call("change", &Change { number, step }).await.map(|_| ())
+}
+
+/// Stops all automatic playbooks, or lets them start again.
+pub async fn automate(stopped: bool) -> Result<(), Problem> {
+    #[derive(Serialize)]
+    struct Automate {
+        stopped: bool,
+    }
+    call("automate", &Automate { stopped }).await.map(|_| ())
 }
 
 /// Starts a playbook as it was shown.

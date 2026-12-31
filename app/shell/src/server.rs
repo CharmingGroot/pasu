@@ -258,6 +258,15 @@ impl Server {
         self.send(self.agent.patch(url.as_str()), step)
     }
 
+    pub fn automate(&self, stopped: bool) -> Result<(), Problem> {
+        #[derive(Serialize)]
+        struct Switch {
+            stopped: bool,
+        }
+        let url = self.url("v1/automation")?;
+        self.send(self.agent.patch(url.as_str()), &Switch { stopped })
+    }
+
     pub fn start(&self, number: i64, approval: &Approval) -> Result<(), Problem> {
         let url = self.url(&format!("v1/incidents/{number}/runs"))?;
         self.send(self.agent.post(url.as_str()), approval)
@@ -453,7 +462,7 @@ mod tests {
 
     #[test]
     fn a_playbook_is_started_as_it_was_shown() {
-        let (address, asked) = answer(vec!["201 {}", "200 {}", "409 {}"]);
+        let (address, asked) = answer(vec!["201 {}", "200 {}", "409 {}", "200 {}"]);
         let server = Server::new(&address, "t").unwrap();
         let approval = Approval {
             playbook: "box-stop".into(),
@@ -466,7 +475,10 @@ mod tests {
         assert_eq!(server.start(3, &approval), Ok(()));
         assert_eq!(server.decide(3, 5, 1, &decision), Ok(()));
         assert_eq!(server.start(3, &approval), Err(Problem::Changed));
+        assert_eq!(server.automate(true), Ok(()));
         let asked = asked.join().unwrap();
+        assert!(asked[3].starts_with("PATCH /v1/automation "));
+        assert!(asked[3].ends_with(r#"{"stopped":true}"#));
         assert!(asked[0].starts_with("POST /v1/incidents/3/runs "));
         assert!(asked[0].ends_with(r#"{"playbook":"box-stop","plan":"0a"}"#));
         assert!(asked[1].starts_with("PATCH /v1/incidents/3/runs/5/steps/1 "));

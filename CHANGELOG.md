@@ -84,6 +84,13 @@ All notable changes to pasu are documented here. The format follows
   and addresses of its events, and how many events of each kind, instead of the
   one entity that the rule compared. `GET /v1/incidents` has them as `targets`
   and `kinds`. The database moves to schema 4.
+- **Playbooks that start without a person.** `automatic: { per_hour: 5 }` in a
+  playbook starts it for a new incident that it fits, once, and for so many
+  incidents in an hour. With two that fit, above the limit, or with a step
+  that cannot be done, a person decides as before. The incident list of the
+  desktop app and `PATCH /v1/automation` stop all of them at once, with those
+  that are at work. `pasu-server check` names each and what it asks for. The
+  database moves to schema 5.
 - **Playbooks.** A connector bundle can have `playbooks/*.yaml`: when one
   fits, and its steps, for a connector or for a person. A person approves the
   steps with their targets on the page of the incident, and `pasu-server` runs

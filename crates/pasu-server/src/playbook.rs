@@ -15,6 +15,8 @@ const MAX_STEPS: usize = 20;
 const MAX_TEXT: usize = 200;
 /// A step for more targets than this is one that nobody can check.
 pub const MAX_TARGETS: usize = 20;
+/// A limit above this is none.
+const MAX_PER_HOUR: u32 = 100;
 const MAX_QUIET: Millis = 7 * 24 * 60 * 60 * 1000;
 
 /// The part of an event that an action is about.
@@ -58,6 +60,28 @@ struct Playbook {
     when: When,
     steps: Vec<Step>,
     verify: Option<Verify>,
+    /// Without it, a person approves each run.
+    automatic: Option<Limit>,
+    /// Another one when the file changes.
+    #[serde(skip)]
+    version: String,
+}
+
+/// What an automatic playbook may do at most.
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Limit {
+    /// Incidents that it is started for in any hour.
+    per_hour: u32,
+}
+
+/// A playbook that starts without a person.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Automatic {
+    pub name: String,
+    pub version: String,
+    /// What it asks connectors for.
+    pub actions: Vec<String>,
 }
 
 /// Both parts have to fit. A part that is left out is not looked at.
@@ -116,6 +140,8 @@ pub struct Plan {
     pub steps: Vec<Planned>,
     /// How long nothing new may happen before the incident is resolved.
     pub quiet_for: Option<Millis>,
+    /// How often in one hour it starts without a person, if it does.
+    pub automatic: Option<u32>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -238,6 +264,22 @@ impl Playbooks {
     }
 
     #[must_use]
+    pub fn automatic(&self) -> Vec<Automatic> {
+        let automatic = self.playbooks.iter().filter(|one| one.automatic.is_some());
+        automatic
+            .map(|one| Automatic {
+                name: one.name.clone(),
+                version: one.version.clone(),
+                actions: one
+                    .steps
+                    .iter()
+                    .filter_map(|step| step.run.clone())
+                    .collect(),
+            })
+            .collect()
+    }
+
+    #[must_use]
     pub fn actions(&self) -> Vec<&str> {
         self.actions.keys().map(String::as_str).collect()
     }
@@ -285,6 +327,7 @@ impl Playbooks {
             playbook: playbook.name.clone(),
             steps,
             quiet_for: playbook.quiet_for(),
+            automatic: playbook.automatic.map(|limit| limit.per_hour),
         };
         plan.id = digest(incident, &plan);
         plan
@@ -315,7 +358,10 @@ impl Playbooks {
 }
 
 fn digest(incident: i64, plan: &Plan) -> String {
-    let text = serde_json::json!([incident, plan]).to_string();
+    hash(&serde_json::json!([incident, plan]).to_string())
+}
+
+fn hash(text: &str) -> String {
     let digest = Sha256::digest(text);
     digest[..16]
         .iter()
@@ -325,7 +371,7 @@ fn digest(incident: i64, plan: &Plan) -> String {
 
 impl Playbook {
     fn read(bundle: &str, text: &str) -> Result<Self, String> {
-        let one: Self = yaml_serde::from_str(text).map_err(|error| error.to_string())?;
+        let mut one: Self = yaml_serde::from_str(text).map_err(|error| error.to_string())?;
         let is_name = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-';
         if !one.name.starts_with(&format!("{bundle}-")) || !one.name.chars().all(is_name) {
             return Err(format!(
@@ -350,6 +396,12 @@ impl Playbook {
                 return Err("`quiet_for` must be a time such as 30m or 2h, up to 7d".to_owned());
             }
         }
+        if let Some(limit) = one.automatic {
+            if !(1..=MAX_PER_HOUR).contains(&limit.per_hour) {
+                return Err(format!("`per_hour` must be 1 to {MAX_PER_HOUR}"));
+            }
+        }
+        one.version = hash(text);
         Ok(one)
     }
 
@@ -454,6 +506,9 @@ mod tests {
             "when: {}\nsteps: [{manual: 확인}]\nverify: {quiet_for: 8d}",
             "when: {kinds: {any: [a], all: [b]}}\nsteps: [{manual: 확인}]",
             "when: {}\nsteps: [{manual: 확인}]\nmode: auto",
+            "when: {}\nsteps: [{manual: 확인}]\nautomatic: {}",
+            "when: {}\nsteps: [{manual: 확인}]\nautomatic: {per_hour: 0}",
+            "when: {}\nsteps: [{manual: 확인}]\nautomatic: {per_hour: 101}",
         ] {
             assert!(read(rest).is_err(), "{rest}");
         }

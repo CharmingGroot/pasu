@@ -65,7 +65,7 @@ struct Server {
     dir: tempfile::TempDir,
 }
 
-fn bundle(dir: &Path, playbook: &str) -> Connector {
+fn bundle(dir: &Path, playbooks: &[&str]) -> Connector {
     let shipped = Path::new(env!("CARGO_MANIFEST_DIR")).join("connectors/generic-alert");
     let bundle = dir.join("box");
     std::fs::create_dir_all(bundle.join("rules")).unwrap();
@@ -87,12 +87,19 @@ actions: {block: {target: src_ip}, lock: {target: user}}\n",
     relate: [{same: host, of: [one]}]
     emit: {kind: burst, entity: one, keep: [host]}\n",
     );
-    write("playbooks/stop.yaml", playbook);
+    for (at, text) in playbooks.iter().enumerate() {
+        write(&format!("playbooks/{at}.yaml"), text);
+    }
     Connector::load(&bundle).unwrap()
 }
 
 impl Server {
     async fn new(answers: &[u16]) -> Self {
+        Self::with(&[PLAYBOOK], answers).await
+    }
+
+    /// Automatic playbooks are so from the start of the time in the tests.
+    async fn with(playbooks: &[&str], answers: &[u16]) -> Self {
         let receiver = Shared::default();
         receiver.lock().unwrap().answers = answers.iter().copied().collect();
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -105,7 +112,7 @@ impl Server {
         let dir = tempfile::tempdir().unwrap();
         let store = Arc::new(Mutex::new(Store::open(&dir.path().join("db")).unwrap()));
         let source = Source {
-            connector: bundle(dir.path(), PLAYBOOK),
+            connector: bundle(dir.path(), playbooks),
             token: Token::new("sender-token-sender-token-sender-token").unwrap(),
             silent_after: None,
             actions: Some(Endpoint::new(&url, SECRET).unwrap()),
@@ -114,9 +121,15 @@ impl Server {
         let detector = Config::detector(&sources).unwrap();
         let (playbooks, warnings) = Config::playbooks(&sources, &detector).unwrap();
         assert_eq!(warnings, [""; 0]);
+        let playbooks = Arc::new(playbooks);
+        let automatic = playbooks.automatic();
+        let mut opened = store.lock().unwrap();
+        opened.set_automatic(&automatic, START).unwrap();
+        drop(opened);
         let responder = Arc::new(Responder {
             store: Arc::clone(&store),
             sources: Arc::clone(&sources),
+            playbooks: Arc::clone(&playbooks),
             client: webhook::client().unwrap(),
         });
         let app = Arc::new(App {
@@ -125,7 +138,7 @@ impl Server {
             sources,
             correlation: Arc::new(Correlation::new(detector, 60)),
             names: Names::default(),
-            playbooks: Arc::new(playbooks),
+            playbooks,
             respond: Arc::default(),
             token: Token::new(API).unwrap(),
             started_at: log::now(),
@@ -141,9 +154,20 @@ impl Server {
     /// Receives alerts about failed logins, each with an address, and
     /// evaluates them.
     fn failures(&self, ids: &[&str], minute: i64) {
+        self.failures_of("web-01", ids, minute);
+    }
+
+    /// Lets automatic playbooks start at a minute.
+    fn automatic(&self, minute: i64) -> usize {
+        let mut store = self.app.store.lock().unwrap();
+        let now = START + minute * MINUTE;
+        store.start_automatic(&self.app.playbooks, now).unwrap()
+    }
+
+    fn failures_of(&self, host: &str, ids: &[&str], minute: i64) {
         let source = &self.app.sources["box"];
         for id in ids {
-            let body = json!({"id": id, "message": "Failed login", "host": "web-01",
+            let body = json!({"id": id, "message": "Failed login", "host": host,
                 "source_ip": format!("192.0.2.{id}"), "user": "deploy"});
             let at = START + minute * MINUTE;
             let body = body.to_string();
@@ -408,12 +432,152 @@ async fn an_incident_that_happens_again_waits_for_a_person() {
 fn a_playbook_can_only_use_what_there_is() {
     let check = |text: &str, usable: bool| {
         let dir = tempfile::tempdir().unwrap();
-        let connector = bundle(dir.path(), text);
+        let connector = bundle(dir.path(), &[text]);
         pasu_server::playbook::Playbooks::new(&[(&connector, usable)], &[])
             .map(|(_, warnings)| warnings.join("\n"))
     };
     let refused = check(&PLAYBOOK.replace("box.lock", "box.open"), true).unwrap_err();
-    assert!(refused.contains("playbooks/stop.yaml: no connector has the action `box.open`"));
+    assert!(refused.contains("playbooks/0.yaml: no connector has the action `box.open`"));
     let odd = check(PLAYBOOK, false).unwrap();
     assert!(odd.contains("no rule `box-burst`") && odd.contains("`box.lock` has no address"));
+}
+
+const AUTOMATIC: &str = "
+name: box-auto
+when: {rules: {any: [box-burst]}}
+steps: [{run: box.lock}]
+verify: {quiet_for: 30m}
+automatic: {per_hour: 2}
+";
+
+impl Server {
+    async fn of(&self, incident: i64) -> Value {
+        let path = incident.to_string();
+        self.call("GET", &path, Value::Null).await.1
+    }
+
+    fn permit(&self, playbooks: &[pasu_server::playbook::Automatic], minute: i64) {
+        let mut store = self.app.store.lock().unwrap();
+        store
+            .set_automatic(playbooks, START + minute * MINUTE)
+            .unwrap();
+    }
+
+    fn switch(&self, stopped: bool, minute: i64) {
+        let mut store = self.app.store.lock().unwrap();
+        let now = START + minute * MINUTE;
+        assert_eq!(store.set_switch(stopped, now).unwrap().stopped, stopped);
+    }
+}
+
+#[tokio::test]
+async fn an_automatic_playbook_starts_once_and_not_too_often() {
+    let server = Server::with(&[PLAYBOOK, AUTOMATIC], &[204]).await;
+    server.failures(&["1", "2", "3"], 0);
+    assert_eq!((server.automatic(3), server.automatic(3)), (1, 0));
+    let one = server.work(1, "done").await;
+    let run = &one["runs"][0];
+    assert_eq!(
+        (&run["playbook"], &run["automatic"]),
+        (&json!("box-auto"), &json!(true))
+    );
+    assert_eq!(one["changes"][1]["actor"], "playbook");
+    assert_eq!(one["held"], Value::Null);
+
+    // The third within an hour waits for a person, also later.
+    server.failures_of("web-02", &["11", "12", "13"], 4);
+    server.failures_of("web-03", &["21", "22", "23"], 4);
+    assert_eq!(server.automatic(7), 1);
+    assert_eq!(server.automatic(62), 0);
+    let three = server.of(3).await;
+    assert_eq!(three["held"]["reason"], "limit");
+    assert_eq!(three["incident"]["state"], "waiting");
+    assert_eq!(three["plans"].as_array().unwrap().len(), 2);
+
+    // An hour after the first there is room for another one.
+    server.failures_of("web-04", &["31", "32", "33"], 61);
+    assert_eq!(server.automatic(64), 1);
+}
+
+#[tokio::test]
+async fn what_happened_before_or_was_touched_is_left_to_a_person() {
+    let server = Server::with(&[AUTOMATIC], &[]).await;
+    // Longer ago than an hour when the server gets to it.
+    server.failures(&["1", "2", "3"], 0);
+    assert_eq!(server.automatic(61), 0);
+
+    server.failures_of("web-02", &["11", "12", "13"], 70);
+    for (from, to) in [("waiting", "running"), ("running", "waiting")] {
+        let body = json!({"from": from, "state": to});
+        assert_eq!(server.call("PATCH", "2", body).await.0, StatusCode::OK);
+    }
+    assert_eq!(server.automatic(73), 0);
+
+    // The file changed: a new permission, for what comes from now on.
+    server.failures_of("web-03", &["21", "22", "23"], 80);
+    let mut changed = server.app.playbooks.automatic();
+    changed[0].version = "other".into();
+    server.permit(&changed, 83);
+    assert_eq!(server.automatic(84), 0);
+    server.failures_of("web-04", &["31", "32", "33"], 85);
+    assert_eq!(server.automatic(88), 1);
+    assert_eq!(server.of(4).await["incident"]["state"], "running");
+}
+
+#[tokio::test]
+async fn two_automatic_playbooks_are_a_choice_for_a_person() {
+    let other = AUTOMATIC.replace("box-auto", "box-other");
+    let server = Server::with(&[AUTOMATIC, &other], &[]).await;
+    server.failures(&["1", "2", "3"], 0);
+    assert_eq!(server.automatic(3), 0);
+    let incident = server.incident().await;
+    assert_eq!(incident["held"]["reason"], "several");
+    assert_eq!(incident["plans"][0]["automatic"], 2);
+}
+
+#[tokio::test]
+async fn the_switch_stops_all_automatic_playbooks() {
+    let steps = "steps: [{run: box.lock}, {manual: 확인}]";
+    let text = AUTOMATIC.replace("steps: [{run: box.lock}]", steps);
+    let server = Server::with(&[&text], &[]).await;
+    server.failures(&["1", "2", "3"], 0);
+    assert_eq!(server.automatic(3), 1);
+    server.switch(true, 4);
+    let one = server.incident().await;
+    assert_eq!(one["runs"][0]["state"], "stopped");
+    assert_eq!(one["incident"]["state"], "waiting");
+    let taken = server.app.store.lock().unwrap().take_steps(8, START * 2);
+    assert!(taken.unwrap().is_empty());
+
+    server.failures_of("web-02", &["11", "12", "13"], 5);
+    assert_eq!(server.automatic(8), 0);
+    // What was held back does not start when the switch is used again.
+    server.switch(false, 9);
+    assert_eq!(server.automatic(10), 0);
+    assert_eq!(server.of(2).await["held"]["reason"], "stopped");
+    server.failures_of("web-03", &["21", "22", "23"], 11);
+    assert_eq!(server.automatic(14), 1);
+
+    let call = |method: &'static str, token: &'static str, body: &'static str| {
+        let request = Request::builder()
+            .method(method)
+            .uri("/v1/automation")
+            .header(header::AUTHORIZATION, format!("Bearer {token}"))
+            .body(Body::from(body))
+            .unwrap();
+        router(Arc::clone(&server.app)).oneshot(request)
+    };
+    let stop = r#"{"stopped":true}"#;
+    let refused = call("PATCH", "sender-token-sender-token-sender-token", stop);
+    assert_eq!(refused.await.unwrap().status(), StatusCode::UNAUTHORIZED);
+    let bad = call("PATCH", API, "{}").await.unwrap();
+    assert_eq!(bad.status(), StatusCode::BAD_REQUEST);
+    for request in [call("PATCH", API, stop), call("GET", API, "")] {
+        let answer = request.await.unwrap();
+        assert_eq!(answer.status(), StatusCode::OK);
+        let bytes = axum::body::to_bytes(answer.into_body(), usize::MAX);
+        let body: Value = serde_json::from_slice(&bytes.await.unwrap()).unwrap();
+        assert_eq!(body["stopped"], true);
+        assert_eq!(body["playbooks"], json!(["box-auto"]));
+    }
 }
