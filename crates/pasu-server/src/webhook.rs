@@ -18,6 +18,7 @@ const PREFIX: &str = "whsec_";
 const MIN_SECRET: usize = 24;
 
 /// Where the actions of a connector go, and the key that signs them.
+#[derive(Clone)]
 pub struct Endpoint {
     url: Url,
     key: Vec<u8>,

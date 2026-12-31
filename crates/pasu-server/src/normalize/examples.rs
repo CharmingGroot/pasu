@@ -6,7 +6,7 @@ use moldette::config::{Config, ExampleEntry, Examples, ExpectedStatus, ExpectedV
 use moldette::{Pipeline, Response, Timestamp, Value};
 
 use super::check::Checked;
-use super::{context, Connector};
+use super::{context, Connector, CLASSIFIER};
 use crate::event::{Millis, Outcome, Raw};
 
 /// 2026-01-01T00:00:00Z. The same for every run, so that an example whose
@@ -64,7 +64,7 @@ pub(super) fn run(
     }
     Ok(untested
         .into_iter()
-        .map(|rule| format!("no example for the classification rule `{rule}`"))
+        .map(|rule| format!("{CLASSIFIER}: no example for the classification rule `{rule}`"))
         .collect())
 }
 

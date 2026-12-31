@@ -7,13 +7,10 @@ use axum::body::Body;
 use axum::http::{header, Request, StatusCode};
 use pasu_server::api::{router, App};
 use pasu_server::bus::Bus;
-use pasu_server::config::Config;
-use pasu_server::correlate::Correlation;
 use pasu_server::ingest::{self, Refusal, Source};
 use pasu_server::log;
-use pasu_server::names::Names;
 use pasu_server::normalize::Connector;
-use pasu_server::playbook::Playbooks;
+use pasu_server::setup::{Current, Setup};
 use pasu_server::store::Store;
 use pasu_server::token::Token;
 use pasu_server::worker::step;
@@ -79,7 +76,7 @@ impl Server {
             r#"[{name: one, record: '{"serial":"S","name":"a","macs":["m"]}', fields: {id: S, mac: [m]}}]"#,
         );
         let source = |path: &Path| Source {
-            connector: Connector::load(path).unwrap(),
+            connector: Arc::new(Connector::load(path).unwrap()),
             token: Token::new("sender-token-sender-token-sender-token").unwrap(),
             silent_after: Some(30 * MINUTE),
             actions: None,
@@ -87,18 +84,15 @@ impl Server {
         let sources = [&bundle("asset-list"), &protection, &bundle("generic-alert")]
             .map(|path| source(path))
             .map(|source| (source.connector.name().to_owned(), source));
-        let sources = Arc::new(std::collections::BTreeMap::from(sources));
+        let setup = Setup::new(sources.into(), 60).ok().unwrap();
         let store = Arc::new(Mutex::new(Store::open(&dir.path().join("db")).unwrap()));
-        let detector = Config::detector(&sources).unwrap();
         let now = log::now();
         let app = Arc::new(App {
             bus: Bus::new(Arc::clone(&store), 1000),
             store,
-            sources,
-            correlation: Arc::new(Correlation::new(detector, 60)),
-            names: Names::default(),
-            playbooks: Arc::new(Playbooks::default()),
+            current: Arc::new(Current::new(setup)),
             respond: Arc::default(),
+            correlate: Arc::default(),
             token: Token::new(API).unwrap(),
             started_at: now - 60 * MINUTE,
         });
@@ -107,12 +101,13 @@ impl Server {
 
     /// Receives a body some minutes ago.
     fn receive(&self, connector: &str, body: &str, ago: i64) {
-        let source = &self.app.sources[connector];
+        let setup = self.app.current.get();
+        let source = &setup.sources[connector];
         let at = self.now - ago * MINUTE;
         ingest::accept(&source.connector, &self.app.bus, body.as_bytes(), at)
             .ok()
             .unwrap();
-        while step(&self.app.bus, &self.app.sources).unwrap() > 0 {}
+        while step(&self.app.bus, &setup.sources).unwrap() > 0 {}
     }
 
     fn protected(&self, devices: &[(&str, &str, &str)], ago: i64) {
@@ -305,7 +300,7 @@ async fn an_open_incident_marks_its_assets() {
     for id in 0..12 {
         server.alert(&id.to_string(), &body, 5);
     }
-    let correlation = &server.app.correlation;
+    let correlation = &server.app.current.get().correlation;
     correlation.step(&server.app.store, server.now).unwrap();
 
     let all = server.assets().await;
@@ -340,7 +335,7 @@ async fn a_search_finds_values_of_every_source() {
 #[test]
 fn a_list_with_other_columns_is_refused_whole() {
     let server = Server::new();
-    let source = &server.app.sources["asset-list"];
+    let source = &server.app.current.get().sources["asset-list"];
     for body in [
         "id,name,kind,mac,ip,team,uses\nA-1,a,host,,,,",
         "A-1,host,a,,,,",

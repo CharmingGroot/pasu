@@ -1,16 +1,17 @@
 //! The settings a server starts with.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use serde::Deserialize;
 
-use crate::detect::Detector;
 use crate::event::Millis;
 use crate::ingest::Source;
-use crate::normalize::Connector;
-use crate::playbook::Playbooks;
+use crate::normalize::{Connector, ConnectorError, Files};
+use crate::setup::Setup;
+use crate::store::{Error, Origin, Store};
 use crate::token::Token;
 use crate::webhook::Endpoint;
 
@@ -93,11 +94,47 @@ impl Config {
     }
 
     /// Loads every bundle and token. One token opens one thing only.
-    pub fn sources(&self, api: &Token) -> Result<BTreeMap<String, Source>, String> {
+    ///
+    /// Without a `store`, the bundles are those of the directories. With one,
+    /// a bundle that a person changed is used as it was stored, unless it is
+    /// one of those to `take` from its directory.
+    pub fn start(
+        &self,
+        api: &Token,
+        store: Option<&Store>,
+        take: impl Fn(&str) -> bool,
+    ) -> Result<Start, String> {
         let mut sources: BTreeMap<String, Source> = BTreeMap::new();
+        let (mut taken, mut passed_over) = (Vec::new(), BTreeSet::new());
         for entry in &self.connectors {
-            let connector = Connector::load(&entry.bundle)
-                .map_err(|error| format!("{}: {}", entry.bundle.display(), error.0))?;
+            let place = |error: ConnectorError| format!("{}: {error}", entry.bundle.display());
+            let files = Files::open(&entry.bundle).map_err(place)?;
+            let name = files.name().map_err(place)?;
+            if sources.contains_key(&name) {
+                return Err(format!("two connectors are named `{name}`"));
+            }
+            let choice = match store {
+                Some(store) => choose(store, &name, &files, take(&name))
+                    .map_err(|error| format!("the stored bundle of `{name}`: {error}"))?,
+                None => Choice::Taken,
+            };
+            let connector = match choice {
+                Choice::Taken => {
+                    taken.push((name.clone(), files.clone()));
+                    Connector::read(files).map_err(place)?
+                }
+                Choice::Stored(revision, files, is_passed_over) => {
+                    if is_passed_over {
+                        passed_over.insert(name.clone());
+                    }
+                    Connector::read(files).map_err(|error| {
+                        format!(
+                            "revision {revision} of `{name}`: {error}\n\
+                             `pasu-server import` takes the files of the directory instead"
+                        )
+                    })?
+                }
+            };
             let token = Token::from_file(&entry.token_file)?;
             if token.same(api) || sources.values().any(|other| other.token.same(&token)) {
                 return Err(format!(
@@ -110,46 +147,63 @@ impl Config {
                 .as_ref()
                 .map(|one| Endpoint::from_file(&one.url, &one.secret_file))
                 .transpose()?;
-            let name = connector.name().to_owned();
-            if sources
-                .insert(
-                    name.clone(),
-                    Source {
-                        connector,
-                        token,
-                        silent_after: entry
-                            .silent_after_seconds
-                            .map(|seconds| Millis::from(seconds) * 1000),
-                        actions,
-                    },
-                )
-                .is_some()
-            {
-                return Err(format!("two connectors are named `{name}`"));
-            }
+            let silent_after = entry.silent_after_seconds;
+            let source = Source {
+                connector: Arc::new(connector),
+                token,
+                silent_after: silent_after.map(|seconds| Millis::from(seconds) * 1000),
+                actions,
+            };
+            sources.insert(name, source);
         }
-        Ok(sources)
+        let mut setup = Setup::new(sources, self.lateness_seconds).map_err(|problems| {
+            let problems: Vec<_> = problems.iter().map(ToString::to_string).collect();
+            problems.join("\n")
+        })?;
+        setup.passed_over = passed_over;
+        Ok(Start { setup, taken })
     }
+}
 
-    /// The playbooks of all connectors, and what is odd about them.
-    pub fn playbooks(
-        sources: &BTreeMap<String, Source>,
-        detector: &Detector,
-    ) -> Result<(Playbooks, Vec<String>), String> {
-        let sources = sources.values();
-        let connectors: Vec<_> = sources
-            .map(|source| (&source.connector, source.actions.is_some()))
-            .collect();
-        Playbooks::new(&connectors, &detector.rules())
-    }
+/// What a server starts with.
+pub struct Start {
+    pub setup: Setup,
+    /// The bundles that were taken from their directories and that the store
+    /// does not have yet.
+    pub taken: Vec<(String, Files)>,
+}
 
-    /// Reads the rules of all connectors together: a rule can use the events
-    /// of several ones.
-    pub fn detector(sources: &BTreeMap<String, Source>) -> Result<Detector, String> {
-        let rules: Vec<_> = sources
-            .values()
-            .flat_map(|source| source.connector.rules().iter().cloned())
-            .collect();
-        Detector::new(&rules).map_err(|error| error.to_string())
+impl Start {
+    /// Stores the bundles that were taken, and which playbooks start without a
+    /// person.
+    pub fn save(&self, store: &mut Store, now: Millis) -> Result<(), Error> {
+        let taken = self.taken.iter().map(|(name, files)| (&**name, files));
+        let taken: Vec<_> = taken.collect();
+        let automatic = self.setup.playbooks.automatic();
+        store.save_revisions(&taken, Origin::Files, &automatic, now)
     }
+}
+
+enum Choice {
+    /// The files of the directory, which are to be stored.
+    Taken,
+    /// The bundle that is stored, with its revision and whether the directory
+    /// has files that the server never took.
+    Stored(i64, Files, bool),
+}
+
+/// The directory counts until a person changes the bundle over the API.
+fn choose(store: &Store, name: &str, files: &Files, take: bool) -> Result<Choice, Error> {
+    let Some((revision, stored)) = store.revision(name)? else {
+        return Ok(Choice::Taken);
+    };
+    if stored == *files {
+        return Ok(Choice::Stored(revision.number, stored, false));
+    }
+    if take || revision.origin == Origin::Files {
+        return Ok(Choice::Taken);
+    }
+    let last = store.revision_of_files(name)?;
+    let is_passed_over = last.is_none_or(|(_, last)| last != *files);
+    Ok(Choice::Stored(revision.number, stored, is_passed_over))
 }

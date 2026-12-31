@@ -13,12 +13,10 @@ use axum::routing::post;
 use axum::Router;
 use pasu_server::api::{router, App};
 use pasu_server::bus::Bus;
-use pasu_server::config::Config;
-use pasu_server::correlate::Correlation;
 use pasu_server::ingest::Source;
-use pasu_server::names::Names;
 use pasu_server::normalize::Connector;
 use pasu_server::respond::{self, Responder};
+use pasu_server::setup::{Current, Setup};
 use pasu_server::store::Store;
 use pasu_server::token::Token;
 use pasu_server::webhook::{self, Endpoint};
@@ -115,34 +113,30 @@ impl Server {
         let dir = tempfile::tempdir().unwrap();
         let store = Arc::new(Mutex::new(Store::open(&dir.path().join("db")).unwrap()));
         let source = Source {
-            connector: bundle(dir.path(), playbooks),
+            connector: Arc::new(bundle(dir.path(), playbooks)),
             token: Token::new("sender-token-sender-token-sender-token").unwrap(),
             silent_after: None,
             actions: Some(Endpoint::new(&url, SECRET).unwrap()),
         };
-        let sources = Arc::new([("box".to_owned(), source)].into());
-        let detector = Config::detector(&sources).unwrap();
-        let (playbooks, warnings) = Config::playbooks(&sources, &detector).unwrap();
-        assert_eq!(warnings, [""; 0]);
-        let playbooks = Arc::new(playbooks);
-        let automatic = playbooks.automatic();
+        let setup = Setup::new([("box".to_owned(), source)].into(), 60);
+        let setup = setup.ok().unwrap();
+        assert_eq!(setup.warnings, []);
+        let automatic = setup.playbooks.automatic();
+        let current = Arc::new(Current::new(setup));
         let mut opened = store.lock().unwrap();
         opened.set_automatic(&automatic, START).unwrap();
         drop(opened);
         let responder = Arc::new(Responder {
             store: Arc::clone(&store),
-            sources: Arc::clone(&sources),
-            playbooks: Arc::clone(&playbooks),
+            current: Arc::clone(&current),
             client: webhook::client().unwrap(),
         });
         let app = Arc::new(App {
             bus: Bus::new(Arc::clone(&store), 100),
             store,
-            sources,
-            correlation: Arc::new(Correlation::new(detector, 60)),
-            names: Names::default(),
-            playbooks,
+            current,
             respond: Arc::default(),
+            correlate: Arc::default(),
             token: Token::new(API).unwrap(),
             started_at: log::now(),
         });
@@ -164,11 +158,14 @@ impl Server {
     fn automatic(&self, minute: i64) -> usize {
         let mut store = self.app.store.lock().unwrap();
         let now = START + minute * MINUTE;
-        store.start_automatic(&self.app.playbooks, now).unwrap()
+        store
+            .start_automatic(&self.app.current.get().playbooks, now)
+            .unwrap()
     }
 
     fn failures_of(&self, host: &str, ids: &[&str], minute: i64) {
-        let source = &self.app.sources["box"];
+        let setup = self.app.current.get();
+        let source = &setup.sources["box"];
         for id in ids {
             let body = json!({"id": id, "message": "Failed login", "host": host,
                 "source_ip": format!("192.0.2.{id}"), "user": "deploy"});
@@ -178,13 +175,14 @@ impl Server {
                 .ok()
                 .unwrap();
         }
-        while step(&self.app.bus, &self.app.sources).unwrap() > 0 {}
+        while step(&self.app.bus, &setup.sources).unwrap() > 0 {}
         self.evaluate(minute + 2);
     }
 
     fn evaluate(&self, minute: i64) {
         let now = START + minute * MINUTE;
-        self.app.correlation.step(&self.app.store, now).unwrap();
+        let setup = self.app.current.get();
+        setup.correlation.step(&self.app.store, now).unwrap();
     }
 
     async fn call(&self, method: &str, path: &str, body: Value) -> (StatusCode, Value) {
@@ -535,7 +533,7 @@ async fn what_happened_before_or_was_touched_is_left_to_a_person() {
 
     // The file changed: a new permission, for what comes from now on.
     server.failures_of("web-03", &["21", "22", "23"], 80);
-    let mut changed = server.app.playbooks.automatic();
+    let mut changed = server.app.current.get().playbooks.automatic();
     changed[0].version = "other".into();
     server.permit(&changed, 83);
     assert_eq!(server.automatic(84), 0);

@@ -6,6 +6,7 @@ use sha2::{Digest, Sha256};
 
 const MIN_LENGTH: usize = 32;
 
+#[derive(Clone)]
 pub struct Token([u8; 32]);
 
 impl Token {

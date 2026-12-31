@@ -16,6 +16,7 @@ use crate::bus::lock;
 use crate::detect::{divide, Candidate, Detector, Match, RuleError, RuleInfo, WINDOW_MARGIN};
 use crate::event::{Event, Millis};
 use crate::log;
+use crate::setup::Current;
 use crate::store::{Change, Error, Store};
 
 /// Events of one evaluation. All of them are held in memory.
@@ -225,18 +226,20 @@ struct Input {
     incomplete: Option<String>,
 }
 
-/// Runs until `stop` changes: after new events, when a candidate is decided,
-/// and at least every [`IDLE`].
+/// Runs until `stop` changes: after new events or other rules, when a
+/// candidate is decided, and at least every [`IDLE`].
 pub async fn run(
-    correlation: Arc<Correlation>,
+    current: Arc<Current>,
     store: Arc<Mutex<Store>>,
     normalized: Arc<Notify>,
     mut stop: watch::Receiver<bool>,
 ) {
     while !*stop.borrow() {
         let started = Instant::now();
-        let (work, with) = (Arc::clone(&correlation), Arc::clone(&store));
-        let done = tokio::task::spawn_blocking(move || work.step(&with, log::now())).await;
+        let setup = current.get();
+        let (work, with) = (Arc::clone(&setup), Arc::clone(&store));
+        let step = move || work.correlation.step(&with, log::now());
+        let done = tokio::task::spawn_blocking(step).await;
         let failure = match done {
             Ok(Ok(new)) => {
                 if new > 0 {
@@ -260,7 +263,7 @@ pub async fn run(
         if failure.is_none() {
             tokio::select! {
                 () = normalized.notified() => {}
-                () = tokio::time::sleep(correlation.quiet(log::now())) => {}
+                () = tokio::time::sleep(setup.correlation.quiet(log::now())) => {}
                 _ = stop.changed() => return,
             }
         }

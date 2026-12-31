@@ -4,7 +4,6 @@
 //! nobody knows whether it was carried out, so it is not sent again without a
 //! person.
 
-use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -14,10 +13,9 @@ use tokio::sync::{watch, Notify};
 use tokio::task::JoinSet;
 
 use crate::bus::lock;
-use crate::ingest::Source;
 use crate::log;
-use crate::playbook::Playbooks;
 use crate::run::Order;
+use crate::setup::Current;
 use crate::store::{Error, Store};
 use crate::webhook::{self, Answer, Reason};
 
@@ -29,8 +27,7 @@ const SAVE_ATTEMPTS: usize = 30;
 
 pub struct Responder {
     pub store: Arc<Mutex<Store>>,
-    pub sources: Arc<BTreeMap<String, Source>>,
-    pub playbooks: Arc<Playbooks>,
+    pub current: Arc<Current>,
     pub client: Client,
 }
 
@@ -72,8 +69,9 @@ impl Responder {
     }
 
     async fn send(&self, order: &Order) -> Answer {
+        let setup = self.current.get();
         let endpoint = order.action.split_once('.').and_then(|(name, action)| {
-            let source = self.sources.get(name)?;
+            let source = setup.sources.get(name)?;
             source.connector.actions().get(action)?;
             source.actions.as_ref()
         });
@@ -118,11 +116,11 @@ pub async fn run(responder: Arc<Responder>, wake: Arc<Notify>, mut stop: watch::
     }
     while !*stop.borrow() {
         let free = MAX_SENDING - sending.len();
-        let playbooks = Arc::clone(&responder.playbooks);
+        let current = Arc::clone(&responder.current);
         let orders = responder
             .stored(move |store| {
                 store.settle_runs(log::now())?;
-                let started = store.start_automatic(&playbooks, log::now())?;
+                let started = store.start_automatic(&current.get().playbooks, log::now())?;
                 if started > 0 {
                     log::info("started without a person", json!({"runs": started}));
                 }

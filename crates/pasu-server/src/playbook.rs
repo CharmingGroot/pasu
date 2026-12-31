@@ -68,6 +68,21 @@ struct Playbook {
     /// Another one when the file changes.
     #[serde(skip)]
     version: String,
+    /// The name of its file.
+    #[serde(skip)]
+    file: String,
+}
+
+/// What a playbook looks at and asks for.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct PlaybookInfo {
+    pub name: String,
+    pub file: String,
+    pub rules: Vec<String>,
+    pub kinds: Vec<String>,
+    pub actions: Vec<String>,
+    /// How often in one hour it starts without a person, if it does.
+    pub automatic: Option<u32>,
 }
 
 /// What an automatic playbook may do at most.
@@ -79,9 +94,10 @@ struct Limit {
 }
 
 /// A playbook that starts without a person.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Automatic {
     pub name: String,
+    #[serde(skip)]
     pub version: String,
     /// What it asks connectors for.
     pub actions: Vec<String>,
@@ -270,7 +286,7 @@ impl Playbooks {
         let mut names = BTreeSet::new();
         for (connector, _) in connectors {
             for (file, text) in connector.playbooks() {
-                let playbook = Playbook::read(connector.name(), text)
+                let mut playbook = Playbook::read(connector.name(), text)
                     .and_then(|one| out.check_actions(&one).map(|()| one))
                     .map_err(|reason| format!("{file}: {reason}"))?;
                 if !names.insert(playbook.name.clone()) {
@@ -286,6 +302,7 @@ impl Playbooks {
                         ));
                     }
                 }
+                playbook.file.clone_from(file);
                 out.playbooks.push(playbook);
             }
         }
@@ -307,17 +324,28 @@ impl Playbooks {
     }
 
     #[must_use]
+    pub fn infos(&self) -> Vec<PlaybookInfo> {
+        let playbooks = self.playbooks.iter();
+        playbooks
+            .map(|one| PlaybookInfo {
+                name: one.name.clone(),
+                file: one.file.clone(),
+                rules: one.when.rules().cloned().collect(),
+                kinds: one.when.kinds().cloned().collect(),
+                actions: one.actions(),
+                automatic: one.automatic.map(|limit| limit.per_hour),
+            })
+            .collect()
+    }
+
+    #[must_use]
     pub fn automatic(&self) -> Vec<Automatic> {
         let automatic = self.playbooks.iter().filter(|one| one.automatic.is_some());
         automatic
             .map(|one| Automatic {
                 name: one.name.clone(),
                 version: one.version.clone(),
-                actions: one
-                    .steps
-                    .iter()
-                    .filter_map(|step| step.run.clone())
-                    .collect(),
+                actions: one.actions(),
             })
             .collect()
     }
@@ -499,6 +527,11 @@ impl Playbook {
         Ok(one)
     }
 
+    fn actions(&self) -> Vec<String> {
+        let steps = self.steps.iter();
+        steps.filter_map(|step| step.run.clone()).collect()
+    }
+
     fn quiet_for(&self) -> Option<Millis> {
         duration(&self.verify.as_ref()?.quiet_for)
     }
@@ -508,13 +541,18 @@ impl Playbook {
         if self.when.rules.is_none() && self.when.kinds.is_none() {
             odd.push("`when` is empty, so the playbook never fits".to_owned());
         }
-        let named = self.when.rules.iter().flat_map(|rules| &rules.any);
-        for rule in named.filter(|rule| !rules.contains(rule.as_str())) {
+        for rule in self
+            .when
+            .rules()
+            .filter(|rule| !rules.contains(rule.as_str()))
+        {
             odd.push(format!("there is no rule `{rule}`"));
         }
-        let named = self.when.kinds.iter();
-        let named = named.flat_map(|kinds| kinds.any.iter().chain(&kinds.all).flatten());
-        for kind in named.filter(|kind| !kinds.contains(kind.as_str())) {
+        for kind in self
+            .when
+            .kinds()
+            .filter(|kind| !kinds.contains(kind.as_str()))
+        {
             odd.push(format!("no event is a `{kind}`"));
         }
         odd
@@ -522,6 +560,15 @@ impl Playbook {
 }
 
 impl When {
+    fn rules(&self) -> impl Iterator<Item = &String> {
+        self.rules.iter().flat_map(|rules| &rules.any)
+    }
+
+    fn kinds(&self) -> impl Iterator<Item = &String> {
+        let kinds = self.kinds.iter();
+        kinds.flat_map(|kinds| kinds.any.iter().chain(&kinds.all).flatten())
+    }
+
     fn fits(&self, incident: &Incident, facts: &Facts) -> bool {
         let rules = self
             .rules

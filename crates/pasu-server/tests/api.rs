@@ -7,14 +7,12 @@ use axum::body::{to_bytes, Body};
 use axum::http::{header, Request, StatusCode};
 use pasu_server::api::{router, App};
 use pasu_server::bus::Bus;
-use pasu_server::config::Config;
-use pasu_server::correlate::Correlation;
 use pasu_server::event::Raw;
 use pasu_server::ingest::Source;
 use pasu_server::log;
-use pasu_server::names::Names;
 use pasu_server::normalize::Connector;
 use pasu_server::overview::{Overview, Period};
+use pasu_server::setup::{Current, Setup};
 use pasu_server::store::{Store, Totals};
 use pasu_server::token::Token;
 use pasu_server::worker::step;
@@ -36,25 +34,20 @@ impl Server {
         let store = Arc::new(Mutex::new(Store::open(&dir.path().join("db")).unwrap()));
         let bundle = Path::new(env!("CARGO_MANIFEST_DIR")).join("connectors/generic-alert");
         let source = Source {
-            connector: Connector::load(&bundle).unwrap(),
+            connector: Arc::new(Connector::load(&bundle).unwrap()),
             token: Token::new(SENDER).unwrap(),
             silent_after: Some(60_000),
             actions: None,
         };
         let sources = [("generic-alert".to_owned(), source)].into();
-        let detector = Config::detector(&sources).unwrap();
-        let connectors = sources.values().map(|source: &Source| &source.connector);
-        let (playbooks, _) = Config::playbooks(&sources, &detector).unwrap();
-        let (names, _) = Names::new(connectors, &detector.rules(), &playbooks);
+        let setup = Setup::new(sources, 60).ok().unwrap();
         Self {
             app: Arc::new(App {
                 bus: Bus::new(Arc::clone(&store), max_pending),
                 store,
-                sources: Arc::new(sources),
-                correlation: Arc::new(Correlation::new(detector, 60)),
-                names,
-                playbooks: Arc::new(playbooks),
+                current: Arc::new(Current::new(setup)),
                 respond: Arc::default(),
+                correlate: Arc::default(),
                 token: Token::new(API).unwrap(),
                 started_at: log::now(),
             }),
@@ -90,8 +83,13 @@ impl Server {
         )
     }
 
+    fn evaluate(&self, at: i64) {
+        let correlation = &self.app.current.get().correlation;
+        correlation.step(&self.app.store, at).unwrap();
+    }
+
     fn normalize(&self) -> usize {
-        step(&self.app.bus, &self.app.sources).unwrap()
+        step(&self.app.bus, &self.app.current.get().sources).unwrap()
     }
 }
 
@@ -146,7 +144,10 @@ async fn repeated_failures_and_a_login_are_found() {
     send(5, 6, "Accepted password").await;
     server.normalize();
     let app = &server.app;
-    assert_eq!(app.correlation.step(&app.store, now).unwrap(), 2);
+    assert_eq!(
+        app.current.get().correlation.step(&app.store, now).unwrap(),
+        2
+    );
     let (_, findings) = server.send("/v1/findings", API, None).await;
     let findings = findings.as_array().unwrap();
     let rules: Vec<_> = findings.iter().map(|one| &one["rule"]).collect();
@@ -173,7 +174,7 @@ async fn the_overview_joins_what_arrived_with_what_is_configured() {
     server.app.bus.publish(&[removed]).unwrap();
     server.normalize();
     let at = 1_767_607_200_000; // 2026-01-05T10:00:00Z, the time of the alerts
-    server.app.correlation.step(&server.app.store, at).unwrap();
+    server.evaluate(at);
 
     let (status, overview) = server.send("/v1/overview?period=hour", API, None).await;
     assert_eq!(status, StatusCode::OK);
@@ -241,7 +242,7 @@ async fn a_finding_is_read_with_its_events() {
     }
     server.normalize();
     let at = 1_767_607_200_000 + 120_000; // two minutes after the alerts
-    server.app.correlation.step(&server.app.store, at).unwrap();
+    server.evaluate(at);
 
     let (_, findings) = server.send("/v1/findings?order=newest", API, None).await;
     let number = findings[0]["number"].as_i64().unwrap();
@@ -268,7 +269,7 @@ async fn an_incident_is_read_and_changed() {
     }
     server.normalize();
     let at = 1_767_607_200_000 + 120_000; // two minutes after the alerts
-    server.app.correlation.step(&server.app.store, at).unwrap();
+    server.evaluate(at);
 
     let (_, waiting) = server.send("/v1/incidents?state=waiting", API, None).await;
     assert_eq!(waiting[0]["state"], "waiting");
@@ -427,7 +428,7 @@ async fn an_incident_is_found_by_its_entity_rule_and_events() {
     }
     server.normalize();
     let at = 1_767_607_200_000 + 120_000;
-    server.app.correlation.step(&server.app.store, at).unwrap();
+    server.evaluate(at);
     for (words, expected) in [
         ("10.0.0.9", 1),
         ("repeated-login", 1),
@@ -480,8 +481,8 @@ async fn a_connector_is_silent_after_its_limit_and_not_right_after_a_start() {
             ..Totals::default()
         };
         let overview = Overview::new(
-            &app.sources,
-            &app.correlation,
+            &app.current.get().sources,
+            &app.current.get().correlation,
             totals,
             Period::Hour.bars(now),
             now,

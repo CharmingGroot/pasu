@@ -112,6 +112,8 @@ pub struct RuleInfo {
     pub reads: Vec<String>,
     /// The kind of a match. `None` for a rule that only names a cause.
     pub creates: Option<String>,
+    /// The name of the rule file.
+    pub file: String,
 }
 
 impl Detector {
@@ -150,6 +152,7 @@ impl Detector {
                 name: name.clone(),
                 reads: fact.reads.clone(),
                 creates: fact.creates.clone(),
+                file: fact.file.clone(),
             })
             .collect()
     }

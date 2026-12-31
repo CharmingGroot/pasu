@@ -43,6 +43,11 @@ impl Store {
     /// changed does not reach the incidents before now.
     pub fn set_automatic(&mut self, playbooks: &[Automatic], now: Millis) -> Result<(), Error> {
         let tx = Transaction::begin(&self.db)?;
+        self.note_automatic(playbooks, now)?;
+        tx.commit()
+    }
+
+    pub(super) fn note_automatic(&self, playbooks: &[Automatic], now: Millis) -> Result<(), Error> {
         let mut rows = self.db.prepare("SELECT name FROM automatic_playbook")?;
         let mut gone: Vec<String> = Vec::new();
         while rows.next()? == sqlite::State::Row {
@@ -70,8 +75,7 @@ impl Store {
             insert.bind((3, now))?;
             insert.next()?;
         }
-        drop(insert);
-        tx.commit()
+        Ok(())
     }
 
     /// Starts the automatic playbooks of new incidents. Each incident gets one

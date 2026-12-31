@@ -3,6 +3,7 @@
 mod assets;
 mod automatic;
 mod incidents;
+mod revisions;
 mod runs;
 mod search;
 mod undo;
@@ -18,6 +19,7 @@ use crate::event::{Event, Millis, Outcome, Raw, Severity};
 use crate::search::Search;
 pub use automatic::Switch;
 pub use incidents::{IncidentFilter, IncidentTotal, StateCount, Stepped};
+pub use revisions::{Origin, Revision};
 pub use runs::Handled;
 
 const APPLICATION: i64 = 0x5053_5256;
@@ -81,6 +83,7 @@ const MIGRATIONS: &[&str] = &[
     automatic::TABLES,
     undo::TABLES,
     assets::TABLES,
+    revisions::TABLES,
 ];
 
 #[derive(Debug)]
@@ -1046,6 +1049,7 @@ mod tests {
         MIGRATIONS[4],
         MIGRATIONS[5],
         MIGRATIONS[6],
+        MIGRATIONS[7],
         "ALTER TABLE raw ADD COLUMN note TEXT",
     ];
 
@@ -1102,8 +1106,8 @@ mod tests {
         assert_eq!(store.read_after(0, 9).unwrap().len(), 1);
         drop(store);
 
-        let backup = dir.path().join("db.schema-7.backup");
-        assert!(matches!(Store::open(&path), Err(Error::TooNew(8))));
+        let backup = dir.path().join("db.schema-8.backup");
+        assert!(matches!(Store::open(&path), Err(Error::TooNew(9))));
         assert_eq!(
             Store::open(&backup)
                 .unwrap()
@@ -1127,6 +1131,7 @@ mod tests {
             MIGRATIONS[4],
             MIGRATIONS[5],
             MIGRATIONS[6],
+            MIGRATIONS[7],
             "CREATE TABLE extra(x); not sql",
         ];
         assert!(Store::open_with(&path, broken).is_err());

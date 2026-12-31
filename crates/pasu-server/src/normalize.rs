@@ -34,7 +34,8 @@ use crate::asset::Kind;
 use crate::event::{Millis, Outcome, Raw};
 use crate::names::Bundle;
 use crate::playbook::Action;
-use files::Files;
+use files::error;
+pub use files::Files;
 use records::Framing;
 
 const MANIFEST: &str = "connector.yaml";
@@ -48,6 +49,7 @@ const MAX_LABEL: usize = 64;
 #[derive(Debug)]
 pub struct Connector {
     manifest: Manifest,
+    files: Files,
     pipeline: Pipeline,
     rules: Vec<(String, String)>,
     playbooks: Vec<(String, String)>,
@@ -95,12 +97,29 @@ pub struct Assets {
     pub covers: Vec<Kind>,
 }
 
-#[derive(Debug)]
-pub struct ConnectorError(pub String);
+/// Why a bundle cannot be used.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ConnectorError {
+    /// The path in the bundle. `None` if the bundle as a whole is meant.
+    pub file: Option<String>,
+    pub reason: String,
+}
+
+impl ConnectorError {
+    pub(crate) fn new(file: Option<&str>, reason: impl fmt::Display) -> Self {
+        Self {
+            file: file.filter(|file| !file.is_empty()).map(str::to_owned),
+            reason: reason.to_string(),
+        }
+    }
+}
 
 impl fmt::Display for ConnectorError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.0)
+        match &self.file {
+            Some(file) => write!(f, "{file}: {}", self.reason),
+            None => f.write_str(&self.reason),
+        }
     }
 }
 
@@ -109,36 +128,41 @@ impl std::error::Error for ConnectorError {}
 impl Connector {
     /// Reads and checks a bundle directory, and runs its examples.
     pub fn load(directory: &Path) -> Result<Self, ConnectorError> {
-        let files = Files::open(directory)?;
+        Self::read(Files::open(directory)?)
+    }
 
-        let manifest: Manifest = yaml_serde::from_str(&files.read(MANIFEST)?)
-            .map_err(|error| files.error(MANIFEST, error))?;
-        manifest
-            .check()
-            .map_err(|reason| files.error(MANIFEST, reason))?;
+    /// Checks a bundle and runs its examples.
+    pub fn read(files: Files) -> Result<Self, ConnectorError> {
+        let manifest: Manifest = yaml_serde::from_str(files.text(MANIFEST)?)
+            .map_err(|reason| error(MANIFEST, reason))?;
+        manifest.check().map_err(|reason| error(MANIFEST, reason))?;
 
-        let fields = files.read(CONFIGURATION)?;
+        let fields = files.text(CONFIGURATION)?;
         let (pipeline, checked) = if manifest.assets.is_none() {
-            configuration::read(&fields, &files.read(CLASSIFIER)?)
-                .map_err(|error| files.error(error.file, error.reason))?
-        } else if files.read_optional(CLASSIFIER)?.is_some() {
-            return Err(files.error(CLASSIFIER, "a connector for assets has no classifier"));
+            configuration::read(fields, files.text(CLASSIFIER)?)
+                .map_err(|refused| error(refused.file, refused.reason))?
+        } else if files.optional(CLASSIFIER).is_some() {
+            return Err(error(
+                CLASSIFIER,
+                "a connector for assets has no classifier",
+            ));
         } else {
-            assets::read(&fields).map_err(|reason| files.error(CONFIGURATION, reason))?
+            assets::read(fields).map_err(|reason| error(CONFIGURATION, reason))?
         };
         if pipeline.has_header() && manifest.records != Framing::Lines {
             let reason = "parser.header needs `records: lines` in connector.yaml";
-            return Err(files.error(CONFIGURATION, reason));
+            return Err(error(CONFIGURATION, reason));
         }
 
-        let rules = files.rules(&manifest.name)?;
-        let playbooks = files.playbooks(&manifest.name)?;
-        let names = match files.read_optional(NAMES)? {
-            Some(text) => Bundle::read(&text).map_err(|reason| files.error(NAMES, reason))?,
+        let rules = files.rules(&manifest.name);
+        let playbooks = files.playbooks(&manifest.name);
+        let names = match files.optional(NAMES) {
+            Some(text) => Bundle::read(text).map_err(|reason| error(NAMES, reason))?,
             None => Bundle::default(),
         };
         let connector = Self {
             manifest,
+            files,
             pipeline,
             rules,
             playbooks,
@@ -146,8 +170,8 @@ impl Connector {
             names,
             warnings: Vec::new(),
         };
-        let untested = examples::run(&connector, &files.read(EXAMPLES)?, &checked)
-            .map_err(|reason| files.error(EXAMPLES, reason))?;
+        let untested = examples::run(&connector, connector.files.text(EXAMPLES)?, &checked)
+            .map_err(|reason| error(EXAMPLES, reason))?;
         Ok(Self {
             warnings: [checked.warnings, untested].concat(),
             ..connector
@@ -157,6 +181,12 @@ impl Connector {
     #[must_use]
     pub fn name(&self) -> &str {
         &self.manifest.name
+    }
+
+    /// What the bundle was read from.
+    #[must_use]
+    pub fn files(&self) -> &Files {
+        &self.files
     }
 
     #[must_use]

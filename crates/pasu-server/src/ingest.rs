@@ -1,5 +1,7 @@
 //! Turns a request of a source into stored raw records.
 
+use std::sync::Arc;
+
 use sha2::{Digest, Sha256};
 
 use crate::bus::{Bus, PublishError};
@@ -12,8 +14,9 @@ use crate::webhook::Endpoint;
 const MAX_SOURCE_ID: usize = 200;
 
 /// A connector with the token its sender uses.
+#[derive(Clone)]
 pub struct Source {
-    pub connector: Connector,
+    pub connector: Arc<Connector>,
     pub token: Token,
     /// How long nothing may arrive before the connector is reported as silent.
     pub silent_after: Option<Millis>,

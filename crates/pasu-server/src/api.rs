@@ -4,6 +4,8 @@
 //! `after` and `limit`. Every error is `{"error": "..."}`, except below
 //! `otlp`, where the answers are those of the protocol.
 
+mod connectors;
+
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
@@ -21,7 +23,6 @@ use tokio::sync::{Notify, Semaphore};
 
 use crate::asset::{AssetSource, Inventory};
 use crate::bus::{lock, Bus, PublishError};
-use crate::correlate::Correlation;
 use crate::event::{Event, Millis, Severity};
 use crate::incident::{self, Actor, Incident, Step};
 use crate::ingest::{self, accept, Refusal, Source};
@@ -32,6 +33,7 @@ use crate::overview::{Overview, Period};
 use crate::playbook::{Plan, Playbooks};
 use crate::run::{Decision, RunState};
 use crate::search::Search;
+use crate::setup::{Current, Setup};
 use crate::store::{Error, Filter, Handled, IncidentFilter, Page, Stepped, Store, Switch};
 use crate::token::Token;
 
@@ -60,12 +62,11 @@ const RETRY_AFTER_SECONDS: &str = "5";
 pub struct App {
     pub store: Arc<Mutex<Store>>,
     pub bus: Bus,
-    pub sources: Arc<BTreeMap<String, Source>>,
-    pub correlation: Arc<Correlation>,
-    pub names: Names,
-    pub playbooks: Arc<Playbooks>,
+    pub current: Arc<Current>,
     /// Notified when a run has something to do.
     pub respond: Arc<Notify>,
+    /// Notified when there are other rules.
+    pub correlate: Arc<Notify>,
     pub token: Token,
     pub started_at: Millis,
 }
@@ -78,6 +79,17 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/v1/connectors/{name}/records", post(ingest))
         .route("/v1/connectors/{name}/otlp/v1/logs", post(otlp_logs))
         .route("/v1/connectors/{name}/otlp/v1/traces", post(otlp_traces))
+        .route("/v1/connectors/{name}", get(connectors::one))
+        .route("/v1/connectors/{name}/checks", post(connectors::check))
+        .route(
+            "/v1/connectors/{name}/revisions",
+            get(connectors::revisions).post(connectors::apply),
+        )
+        .route(
+            "/v1/connectors/{name}/revisions/{number}",
+            get(connectors::revision),
+        )
+        .route("/v1/setup", get(connectors::setup))
         .route("/v1/status", get(status))
         .route("/v1/overview", get(overview))
         .route("/v1/events", get(events))
@@ -223,24 +235,18 @@ async fn ingest(
     headers: HeaderMap,
     body: Bytes,
 ) -> Result<Response, Failure> {
-    sender(&app, &name, &headers)?;
-    let connector = name.clone();
-    let result = blocking(move || {
-        let source = app.sources.get(&name)?;
-        Some(accept(&source.connector, &app.bus, &body, log::now()))
-    })
-    .await?
-    .ok_or(UNAUTHORIZED)?;
+    let source = sender(&app, &name, &headers)?;
+    let result = blocking(move || accept(&source.connector, &app.bus, &body, log::now())).await?;
     match result {
         Ok(appended) => Ok(Json(appended).into_response()),
         Err(Refusal::Unreadable(reason)) => {
             log::error(
                 "request refused",
-                json!({"connector": connector, "reason": reason}),
+                json!({"connector": name, "reason": reason}),
             );
             Err(Failure(StatusCode::BAD_REQUEST, "the body cannot be read"))
         }
-        Err(Refusal::Publish(error)) => Err(not_stored(&connector, &error)),
+        Err(Refusal::Publish(error)) => Err(not_stored(&name, &error)),
     }
 }
 
@@ -281,7 +287,8 @@ async fn store_otlp(
 ) -> Result<usize, Failure> {
     let (parts, body) = request.into_parts();
     // Before the body is read: it can be larger than that of other requests.
-    if !sender(&app, &name, &parts.headers)?.connector.takes_otlp() {
+    let source = sender(&app, &name, &parts.headers)?;
+    if !source.connector.takes_otlp() {
         return Err(Failure(
             StatusCode::NOT_FOUND,
             "the connector does not take OTLP",
@@ -300,12 +307,10 @@ async fn store_otlp(
     // Reading a request takes many times its size in memory.
     static READING: Semaphore = Semaphore::const_new(1);
     let permit = READING.acquire().await.map_err(|_| UNAVAILABLE)?;
-    let connector = name.clone();
     let result = blocking(move || {
         let _permit = permit;
         let body = otlp::decompress(&parts.headers, body.into())?;
         let read = otlp::records(signal, encoding, &body)?;
-        let source = &app.sources[&name];
         let stored = ingest::store(&source.connector, &app.bus, &body, read.records, log::now());
         Ok(stored.map(|appended| read.rejected + appended.conflicts))
     })
@@ -318,15 +323,15 @@ async fn store_otlp(
         };
         log::error(
             "request refused",
-            json!({"connector": connector, "reason": reason}),
+            json!({"connector": name, "reason": reason}),
         );
         Failure(status, reason)
     })?;
-    let rejected = stored.map_err(|error| not_stored(&connector, &error))?;
+    let rejected = stored.map_err(|error| not_stored(&name, &error))?;
     if rejected > 0 {
         log::error(
             "records refused",
-            json!({"connector": connector, "records": rejected}),
+            json!({"connector": name, "records": rejected}),
         );
     }
     Ok(rejected)
@@ -334,10 +339,12 @@ async fn store_otlp(
 
 /// The connector that a request is for. An unknown one and a wrong token get
 /// the same answer.
-fn sender<'a>(app: &'a App, name: &str, headers: &HeaderMap) -> Result<&'a Source, Failure> {
-    app.sources
-        .get(name)
+fn sender(app: &App, name: &str, headers: &HeaderMap) -> Result<Source, Failure> {
+    let setup = app.current.get();
+    let source = setup.sources.get(name);
+    source
         .filter(|source| bearer(headers).is_some_and(|secret| source.token.matches(secret)))
+        .cloned()
         .ok_or(UNAUTHORIZED)
 }
 
@@ -358,12 +365,13 @@ async fn status(State(app): State<Arc<App>>, headers: HeaderMap) -> Result<Respo
     authorize(&app, &headers)?;
     let consumer = app.bus.consumer();
     let counts = stored(&app, move |store| store.counts(consumer)).await?;
-    let connectors: BTreeMap<_, _> = app
+    let setup = app.current.get();
+    let connectors: BTreeMap<_, _> = setup
         .sources
         .iter()
         .map(|(name, source)| (name, source.connector.version()))
         .collect();
-    let correlation = app.correlation.status();
+    let correlation = setup.correlation.status();
     Ok(Json(json!({
         "counts": counts,
         "connectors": connectors,
@@ -406,9 +414,10 @@ async fn overview(
         Ok((store.totals(bars)?, store.switch()?))
     })
     .await?;
+    let setup = app.current.get();
     let overview = Overview::new(
-        &app.sources,
-        &app.correlation,
+        &setup.sources,
+        &setup.correlation,
         totals,
         bars,
         now,
@@ -416,8 +425,8 @@ async fn overview(
     );
     let front = Front {
         overview,
-        names: &app.names,
-        automation: Automation::new(&app, switch),
+        names: &setup.names,
+        automation: Automation::new(&setup, switch),
     };
     Ok(Json(front).into_response())
 }
@@ -425,14 +434,15 @@ async fn overview(
 /// Results that a later event can still prevent, soonest decided first.
 async fn candidates(State(app): State<Arc<App>>, headers: HeaderMap) -> Result<Response, Failure> {
     authorize(&app, &headers)?;
-    let mut candidates = app.correlation.status().candidates;
+    let mut candidates = app.current.get().correlation.status().candidates;
     candidates.truncate(MAX_PAGE);
     Ok(Json(candidates).into_response())
 }
 
 fn search(app: &App, text: Option<&str>) -> Result<Option<Search>, Failure> {
-    let connectors: Vec<_> = app.sources.keys().map(String::as_str).collect();
-    Search::new(text.unwrap_or_default(), &app.names, &connectors)
+    let setup = app.current.get();
+    let connectors: Vec<_> = setup.sources.keys().map(String::as_str).collect();
+    Search::new(text.unwrap_or_default(), &setup.names, &connectors)
         .map_err(|reason| Failure(StatusCode::BAD_REQUEST, reason))
 }
 
@@ -574,18 +584,19 @@ async fn one_incident(
 ) -> Result<Response, Failure> {
     authorize(&app, &headers)?;
     let number: i64 = number.parse().map_err(|_| NO_INCIDENT)?;
-    let playbooks = Arc::clone(&app.playbooks);
+    let current = Arc::clone(&app.current);
     let answer = stored(&app, move |store| {
+        let playbooks = &current.get().playbooks;
         let Some(incident) = store.incident(number)? else {
             return Ok(None);
         };
         Ok(Some(json!({
             "events": numbered(&store.incident_events(number, MAX_FINDING_EVENTS)?),
             "changes": store.incident_changes(number, MAX_CHANGES)?,
-            "plans": plans(&playbooks, store, &incident)?,
+            "plans": plans(playbooks, store, &incident)?,
             "runs": store.runs(number, MAX_RUNS)?,
             "held": store.held(number)?,
-            "undos": store.undos(number, &playbooks, MAX_RUNS)?,
+            "undos": store.undos(number, playbooks, MAX_RUNS)?,
             "incident": incident,
         })))
     })
@@ -629,15 +640,16 @@ async fn start_run(
     authorize(&app, &headers)?;
     let number: i64 = number.parse().map_err(|_| NO_INCIDENT)?;
     let approval: Approval = read_body(&body)?;
-    let playbooks = Arc::clone(&app.playbooks);
+    let current = Arc::clone(&app.current);
     // One lock over all of it: nothing changes between the check and the start.
     let started = stored(&app, move |store| {
+        let playbooks = &current.get().playbooks;
         let Some(incident) = store.incident(number)? else {
             return Ok(Err(NO_INCIDENT));
         };
         let handled = match (approval.playbook, approval.undoes) {
             (Some(playbook), None) => {
-                let plans = plans(&playbooks, store, &incident)?;
+                let plans = plans(playbooks, store, &incident)?;
                 let plan = plans.iter().find(|plan| plan.playbook == playbook);
                 let Some(plan) = plan.filter(|plan| plan.id == approval.plan) else {
                     return Ok(Err(CHANGED));
@@ -648,7 +660,7 @@ async fn start_run(
                 store.start_run(number, plan, log::now())?
             }
             (None, Some(run)) => {
-                let undos = store.undos(number, &playbooks, MAX_RUNS)?;
+                let undos = store.undos(number, playbooks, MAX_RUNS)?;
                 let undo = undos.iter().find(|undo| undo.run == run);
                 let Some(undo) = undo.filter(|undo| undo.id == approval.plan) else {
                     return Ok(Err(CHANGED));
@@ -706,8 +718,8 @@ struct Automation {
 }
 
 impl Automation {
-    fn new(app: &App, switch: Switch) -> Self {
-        let playbooks = app.playbooks.automatic();
+    fn new(setup: &Setup, switch: Switch) -> Self {
+        let playbooks = setup.playbooks.automatic();
         let playbooks = playbooks.into_iter().map(|one| one.name).collect();
         Self { switch, playbooks }
     }
@@ -716,7 +728,7 @@ impl Automation {
 async fn automation(State(app): State<Arc<App>>, headers: HeaderMap) -> Result<Response, Failure> {
     authorize(&app, &headers)?;
     let switch = stored(&app, |store| store.switch()).await?;
-    Ok(Json(Automation::new(&app, switch)).into_response())
+    Ok(Json(Automation::new(&app.current.get(), switch)).into_response())
 }
 
 #[derive(Deserialize)]
@@ -734,7 +746,7 @@ async fn switch_automation(
     let Wanted { stopped } = read_body(&body)?;
     let switch = stored(&app, move |store| store.set_switch(stopped, log::now())).await?;
     log::info("automatic playbooks", json!({"stopped": stopped}));
-    Ok(Json(Automation::new(&app, switch)).into_response())
+    Ok(Json(Automation::new(&app.current.get(), switch)).into_response())
 }
 
 /// The assets as they are now.
@@ -750,7 +762,8 @@ async fn inventory(app: &Arc<App>) -> Result<Inventory, Failure> {
         ))
     })
     .await?;
-    let sources = app.sources.iter().filter_map(|(name, source)| {
+    let setup = app.current.get();
+    let sources = setup.sources.iter().filter_map(|(name, source)| {
         let last = last.get(name).copied();
         Some(AssetSource {
             connector: name.clone(),
