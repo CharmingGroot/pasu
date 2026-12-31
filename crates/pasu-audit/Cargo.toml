@@ -23,9 +23,10 @@ log = { workspace = true }
 
 # OpenTelemetry export is heavy and optional — gated behind `otel` so the
 # default build stays pure stable (mirrors the proxy/egress isolation pattern).
-opentelemetry = { version = "0.27", optional = true }
-opentelemetry_sdk = { version = "0.27", optional = true, features = ["rt-tokio"] }
-opentelemetry-otlp = { version = "0.27", optional = true, features = ["grpc-tonic"] }
+# Sent as OTLP/HTTP with protobuf bodies, the default of the specification.
+opentelemetry = { version = "0.33.1", default-features = false, features = ["trace"], optional = true }
+opentelemetry_sdk = { version = "0.33.1", default-features = false, features = ["trace"], optional = true }
+opentelemetry-otlp = { version = "0.33.1", default-features = false, features = ["http-proto", "reqwest-blocking-client", "reqwest-rustls", "trace"], optional = true }
 
 # Storing decisions needs SQLite — gated behind `journal` for the same reason.
 pasu-events = { workspace = true, optional = true }

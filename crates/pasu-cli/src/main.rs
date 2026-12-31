@@ -72,6 +72,17 @@ struct RunArgs {
     #[clap(long, default_value_t = 100_000)]
     #[cfg(feature = "journal")]
     journal_limit: u32,
+    /// Send every kernel drop pasu reports to this OTLP receiver as an OpenTelemetry
+    /// span, over HTTP with protobuf bodies. The base URL, for example
+    /// `http://localhost:4318`. A receiver that does not answer never changes
+    /// a verdict; what it did not take is counted and reported at shutdown.
+    #[clap(long, value_name = "URL")]
+    #[cfg(feature = "otel")]
+    otlp_endpoint: Option<String>,
+    /// A file with the bearer token for the OTLP receiver.
+    #[clap(long, value_name = "PATH", requires = "otlp_endpoint")]
+    #[cfg(feature = "otel")]
+    otlp_token_file: Option<PathBuf>,
     /// The agent command to guard (everything after `--`).
     #[clap(last = true, required = true)]
     command: Vec<String>,
@@ -147,6 +158,31 @@ fn close_journal(journal: Option<std::sync::Arc<pasu_audit::JournalSink>>) {
             stats.gaps,
             stats.failed + stats.dropped
         );
+    }
+}
+
+/// Add the OTLP receiver the operator asked for to the guard's sinks.
+#[cfg(feature = "otel")]
+fn open_otel(
+    endpoint: Option<&str>,
+    token_file: Option<&std::path::Path>,
+    cfg: &mut GuardConfig,
+) -> anyhow::Result<Option<std::sync::Arc<pasu_audit::OtelSink>>> {
+    let Some(endpoint) = endpoint else {
+        return Ok(None);
+    };
+    let (sink, otel) = pasu_audit::add_otel(cfg.audit.clone(), endpoint, token_file)
+        .map_err(|error| anyhow::anyhow!("--otlp-endpoint: {error}"))?;
+    cfg.audit = Some(sink);
+    println!("otlp: {endpoint}");
+    Ok(Some(otel))
+}
+
+/// Send what is still queued and report the totals.
+#[cfg(feature = "otel")]
+fn close_otel(otel: Option<std::sync::Arc<pasu_audit::OtelSink>>) {
+    if let Some(stats) = otel.map(|sink| sink.finish()) {
+        println!("otlp sent {} decision(s), lost {}", stats.sent, stats.lost);
     }
 }
 
@@ -245,6 +281,8 @@ async fn run(args: RunArgs) -> anyhow::Result<i32> {
 
     #[cfg(feature = "journal")]
     let mut journal = None;
+    #[cfg(feature = "otel")]
+    let mut otel = None;
     // Attach BEFORE the agent starts — from its first instruction it is guarded.
     let attached = async {
         let mut cfg = lower(&args, cgroup.clone())?;
@@ -254,6 +292,14 @@ async fn run(args: RunArgs) -> anyhow::Result<i32> {
                 args.journal.as_deref(),
                 args.journal_limit,
                 "pasu-run",
+                &mut cfg,
+            )?;
+        }
+        #[cfg(feature = "otel")]
+        {
+            otel = open_otel(
+                args.otlp_endpoint.as_deref(),
+                args.otlp_token_file.as_deref(),
                 &mut cfg,
             )?;
         }
@@ -309,6 +355,8 @@ async fn run(args: RunArgs) -> anyhow::Result<i32> {
     // guard dropped here (hold returned) -> eBPF detaches.
     #[cfg(feature = "journal")]
     close_journal(journal);
+    #[cfg(feature = "otel")]
+    close_otel(otel);
     if let Some(log) = log {
         // A record file that stopped during the run was reported then. Its
         // run has no end record, and that is not reported a second time.
@@ -371,6 +419,10 @@ mod tests {
             journal: None,
             #[cfg(feature = "journal")]
             journal_limit: 1,
+            #[cfg(feature = "otel")]
+            otlp_endpoint: None,
+            #[cfg(feature = "otel")]
+            otlp_token_file: None,
             command: vec!["true".into()],
         }
     }

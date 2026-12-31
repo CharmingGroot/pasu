@@ -29,6 +29,8 @@ tokio = { workspace = true, features = ["macros", "rt", "rt-multi-thread", "sync
 [features]
 # `--journal`: keep kernel drops, with their time, in a pasu-journal database.
 journal = ["pasu-audit/journal"]
+# `--otlp-endpoint`: send kernel drops to an OpenTelemetry receiver.
+otel = ["pasu-audit/otel"]
 
 [[bin]]
 name = "pasu"
