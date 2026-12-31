@@ -226,6 +226,18 @@ pub struct AssetStory {
     /// The assets that fail with it.
     pub affected: Vec<i64>,
     pub incidents: Vec<Incident>,
+    /// An older server does not say them.
+    #[serde(default)]
+    pub rules: Vec<Watched>,
+}
+
+/// A rule that waits with events about an asset.
+#[derive(Clone, PartialEq, Deserialize)]
+pub struct Watched {
+    pub rule: String,
+    /// The number of events of each kind.
+    pub kinds: BTreeMap<String, i64>,
+    pub until: i64,
 }
 
 #[derive(Clone, PartialEq, Deserialize)]

@@ -80,6 +80,16 @@ pub fn length(milliseconds: i64) -> String {
     }
 }
 
+/// How long until something ends.
+pub fn left(milliseconds: i64) -> String {
+    match milliseconds / 60_000 {
+        ..1 => "1분 미만 남음".to_owned(),
+        minutes @ 1..60 => format!("{minutes}분 남음"),
+        minutes @ 60..2880 => format!("{}시간 남음", minutes / 60),
+        minutes => format!("{}일 남음", minutes / 1440),
+    }
+}
+
 /// The name of a device without its domain. An address stays as it is.
 pub fn host(name: &str) -> &str {
     match name.split_once('.') {
@@ -134,6 +144,15 @@ pub fn plain(value: &serde_json::Value) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_is_left_has_one_unit() {
+        const MINUTE: i64 = 60_000;
+        assert_eq!(left(-1), "1분 미만 남음");
+        assert_eq!(left(59 * MINUTE), "59분 남음");
+        assert_eq!(left(119 * MINUTE), "1시간 남음");
+        assert_eq!(left(48 * 60 * MINUTE), "2일 남음");
+    }
 
     #[test]
     fn numbers_and_names_are_short() {

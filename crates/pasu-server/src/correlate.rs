@@ -4,7 +4,7 @@
 //! events of the last period again and compares its results with the stored
 //! ones, so a crash or a repeated evaluation adds no second finding.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -13,8 +13,8 @@ use serde_json::json;
 use tokio::sync::{watch, Notify};
 
 use crate::bus::lock;
-use crate::detect::{divide, Candidate, Detector, Match, RuleError, RuleInfo, WINDOW_MARGIN};
-use crate::event::{Event, Millis};
+use crate::detect::{divide, Candidate, Detector, Match, Open, RuleError, RuleInfo, WINDOW_MARGIN};
+use crate::event::{Event, Millis, Subject};
 use crate::log;
 use crate::setup::Current;
 use crate::store::{Change, Error, Store};
@@ -46,13 +46,29 @@ pub struct Status {
     /// Until when the absence of an event is decided.
     pub as_of: Option<Millis>,
     pub candidates: Vec<Candidate>,
-    /// For each rule, the entities that [`Detector::waiting`] counts.
+    /// For each rule, the number of entities with something in
+    /// [`Detector::open`].
     pub waiting: BTreeMap<String, usize>,
+    /// The same by what the events are about.
+    #[serde(skip)]
+    pub watches: Arc<Vec<Watch>>,
     /// Rules that were not evaluated, with the reason.
     pub skipped: Vec<(String, String)>,
     pub invalid_events: Vec<String>,
     /// Why the last evaluation did not cover all events it should have.
     pub incomplete: Option<String>,
+}
+
+/// Events that a rule waits with, and that are about the same things.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Watch {
+    pub rule: String,
+    pub kind: String,
+    /// Fields of the subject with their values, such as `host` and `web-01`.
+    pub about: BTreeSet<(&'static str, String)>,
+    pub events: usize,
+    /// When the last of them stops to count.
+    pub until: Millis,
 }
 
 #[derive(Debug)]
@@ -162,7 +178,13 @@ impl Correlation {
         store.save_findings(&changes, as_of, input.seq, now)?;
         drop(store);
         let matches = [matches, evaluation.matches].concat();
-        let waiting = self.detector.waiting(&input.events, &matches, as_of);
+        let open = self.detector.open(&input.events, &matches, as_of);
+        let mut entities: BTreeMap<&str, HashSet<&str>> = BTreeMap::new();
+        for one in &open {
+            entities.entry(one.rule).or_default().insert(&one.entity);
+        }
+        let waiting = entities.into_iter();
+        let waiting = waiting.map(|(rule, entities)| (rule.to_owned(), entities.len()));
 
         Ok((
             new,
@@ -170,7 +192,8 @@ impl Correlation {
                 took_ms: 0,
                 as_of: Some(as_of),
                 candidates: evaluation.candidates,
-                waiting,
+                waiting: waiting.collect(),
+                watches: Arc::new(watches(&input.events, &open, self.lateness)),
                 skipped: evaluation.skipped,
                 invalid_events: evaluation.invalid_events,
                 incomplete: input.incomplete,
@@ -217,6 +240,39 @@ impl Correlation {
         });
         Duration::from_millis(u64::try_from(next.clamp(0, IDLE)).unwrap_or(0))
     }
+}
+
+fn watches(events: &[Event], open: &[Open<'_>], lateness: Millis) -> Vec<Watch> {
+    let wanted: HashSet<&str> = open
+        .iter()
+        .flat_map(|one| one.events)
+        .map(String::as_str)
+        .collect();
+    let subjects = events.iter().filter(|one| wanted.contains(one.id.as_str()));
+    let subjects: HashMap<&str, &Subject> = subjects
+        .map(|event| (event.id.as_str(), &event.subject))
+        .collect();
+    let mut watches: HashMap<_, (usize, Millis)> = HashMap::new();
+    for one in open {
+        let subjects = one.events.iter().filter_map(|id| subjects.get(id.as_str()));
+        let about: BTreeSet<_> = subjects.flat_map(|subject| subject.assets()).collect();
+        let (events, until) = watches.entry((one.rule, one.kind, about)).or_default();
+        *events += 1;
+        *until = one.until.saturating_add(lateness).max(*until);
+    }
+    watches
+        .into_iter()
+        .map(|((rule, kind, about), (events, until))| Watch {
+            rule: rule.to_owned(),
+            kind: kind.to_owned(),
+            about: about
+                .into_iter()
+                .map(|(field, value)| (field, value.to_owned()))
+                .collect(),
+            events,
+            until,
+        })
+        .collect()
 }
 
 struct Input {

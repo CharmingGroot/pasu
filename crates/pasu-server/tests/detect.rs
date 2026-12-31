@@ -940,7 +940,13 @@ fn an_entity_waits_until_a_match_uses_its_events_or_they_are_too_old() {
     let waiting = |events: &[Event], as_of: Millis| {
         let as_of = START + as_of;
         let matches = detector.evaluate(events, as_of).unwrap().matches;
-        detector.waiting(events, &matches, as_of)
+        let open = detector.open(events, &matches, as_of);
+        let all: BTreeSet<_> = open.iter().map(|one| (one.rule, &one.entity)).collect();
+        let mut rules = BTreeMap::new();
+        for (rule, _) in all {
+            *rules.entry(rule.to_owned()).or_default() += 1;
+        }
+        rules
     };
     let count = |rule: &str, count| BTreeMap::from([(rule.to_owned(), count)]);
 
@@ -954,6 +960,9 @@ fn an_entity_waits_until_a_match_uses_its_events_or_they_are_too_old() {
     // The match of one rule waits for the next event of the other one.
     let mut events = failures(&[("e1", 0), ("e2", 1), ("e3", 2)]);
     assert_eq!(waiting(&events, 3 * MINUTE), count("takeover", 1));
+    // A login alone is not the beginning of anything.
+    let alone = event("e5", "login", "web-2", 2 * MINUTE);
+    assert_eq!(waiting(&[alone], 3 * MINUTE), BTreeMap::new());
     events.push(event("e4", "login", "web-1", 3 * MINUTE));
     assert_eq!(waiting(&events, 4 * MINUTE), BTreeMap::new());
 }

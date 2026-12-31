@@ -17,6 +17,8 @@ const TOTAL_LIMIT: usize = 8 * 1024 * 1024;
 /// The engine compares each two rules when it reads them.
 const MAX_RULES: usize = 2_000;
 const MAX_ENTRIES: usize = 32;
+/// Between two events without a limit.
+const UNKNOWN: Millis = Millis::MAX;
 /// The longest time of a rule. All events of the window are held in memory.
 const MAX_REACH: Millis = 366 * 24 * 60 * 60 * 1000;
 
@@ -37,6 +39,8 @@ pub(super) struct Fact {
     preventable: bool,
     /// The kinds of its events, in the order of the rule.
     pub(super) reads: Vec<String>,
+    /// Those of `reads` that do not need an earlier event of another entry.
+    pub(super) begins: Vec<String>,
     /// The kind of the event it creates, in contrast to a rule with a `cause`.
     pub(super) creates: Option<String>,
     /// The name of its file.
@@ -140,9 +144,11 @@ fn facts(set: &RuleSet, texts: &BTreeMap<String, (&str, Rule)>) -> Result<Facts,
         let previous = text.previous.iter().filter_map(|id| alone.get(id.as_str()));
         let previous = previous.copied().max();
 
+        let unread = || fail("a time cannot be read");
+        let later = text.later(set.settings()).ok_or_else(unread)?;
         let own = text
-            .extent(set.settings())
-            .ok_or_else(|| fail("a time cannot be read"))?
+            .extent(&later, set.settings())
+            .ok_or_else(unread)?
             .saturating_add(sources.before)
             .saturating_add(sources.after);
         alone.insert(rule.id(), own);
@@ -175,6 +181,7 @@ fn facts(set: &RuleSet, texts: &BTreeMap<String, (&str, Rule)>) -> Result<Facts,
             reach,
             preventable,
             reads,
+            begins: text.begins(&later),
             creates: text.emit.as_ref().map(|emit| emit.kind.clone()),
             file: (*file).to_owned(),
         };
@@ -297,13 +304,11 @@ impl Entry {
 }
 
 impl Rule {
-    /// The longest time between two events that have an effect on a match,
-    /// without the events under a created one. `None` if a time is not valid.
-    fn extent(&self, settings: &BTreeMap<String, Setting>) -> Option<Millis> {
-        const UNKNOWN: Millis = Millis::MAX;
+    /// How much later than the first entry the second one can be, or
+    /// [`UNKNOWN`]. `None` if a time is not valid.
+    fn later(&self, settings: &BTreeMap<String, Setting>) -> Option<Vec<Vec<Millis>>> {
         let entries = self.events.len();
         let place = |name: &str| self.events.iter().position(|entry| entry.name == name);
-        // How much later than the first entry the second one can be.
         let mut later = vec![vec![UNKNOWN; entries]; entries];
         for limit in &self.time {
             let (from, to) = (place(&limit.from)?, place(&limit.to)?);
@@ -314,8 +319,7 @@ impl Rule {
             later[to][from] = later[to][from].min(min.saturating_neg());
         }
         // An absent event does not limit the other ones.
-        let present = |entry: &usize| !self.events[*entry].is_absent();
-        for over in (0..entries).filter(present) {
+        for over in (0..entries).filter(|&entry| !self.events[entry].is_absent()) {
             for from in 0..entries {
                 for to in 0..entries {
                     let (first, second) = (later[from][over], later[over][to]);
@@ -326,6 +330,32 @@ impl Rule {
             }
         }
 
+        Some(later)
+    }
+
+    /// The kinds that an event can have before all others of a match.
+    fn begins(&self, later: &[Vec<Millis>]) -> Vec<String> {
+        let present = |entry: usize| !self.events[entry].is_absent();
+        let follows = |entry: usize, other: usize| {
+            present(other) && later[entry][other] <= 0 && later[other][entry] > 0
+        };
+        let entries = 0..self.events.len();
+        let first = entries
+            .clone()
+            .filter(|&entry| present(entry) && !entries.clone().any(|other| follows(entry, other)));
+        let kinds: BTreeSet<&str> = first.flat_map(|entry| self.events[entry].kinds()).collect();
+        kinds.into_iter().map(str::to_owned).collect()
+    }
+
+    /// The longest time between two events that have an effect on a match,
+    /// without the events under a created one. `None` if a time is not valid.
+    fn extent(
+        &self,
+        later: &[Vec<Millis>],
+        settings: &BTreeMap<String, Setting>,
+    ) -> Option<Millis> {
+        let entries = self.events.len();
+        let present = |entry: &usize| !self.events[*entry].is_absent();
         let mut extent = 0;
         for (index, entry) in self.events.iter().enumerate() {
             let others = || (0..entries).filter(|&other| other != index);

@@ -12,10 +12,11 @@ use super::search::{Choice, Field, Search, Sign};
 use super::Shared;
 use crate::api::{
     self, Asset, AssetKind, AssetRecord, AssetStory, Doubt, Incident, Inventory, Link, Resource,
+    Watched,
 };
 use crate::map::{self, Around, Map, Side, Size};
 use crate::names::{self, KINDS};
-use crate::text::{number, short, time, width};
+use crate::text::{left, number, short, time, width};
 
 /// A longer list on the left is cut.
 const ROWS: usize = 100;
@@ -964,23 +965,43 @@ fn Overall(screen: Screen) -> impl IntoView {
     }
 }
 
-/// What each source says of the open asset, and its incidents.
+/// What each source says of the open asset, the rules that wait with its
+/// events, and its incidents.
 #[component]
 fn One(screen: Screen) -> impl IntoView {
     let shared = expect_context::<Shared>();
     let story = Memo::new(move |_| screen.story.get());
-    let events = move |_| {
+    let events = move |kind: Option<String>| {
         if let Some(name) =
-            story.with_untracked(|one| one.as_ref().map(|one| one.asset.name.clone()))
+            story.with_untracked(|one| one.as_ref().map(|one| one.asset.called().to_owned()))
         {
-            shared.show_events(None, None);
+            shared.show_events(None, kind);
             shared.in_events.find(name);
+        }
+    };
+    let rule = move |one: Watched| {
+        let kinds: Vec<_> = one.kinds.keys().cloned().collect();
+        let only = (kinds.len() == 1).then(|| kinds[0].clone());
+        let icons = one.kinds.into_iter().map(|(id, count)| {
+            let (name, icon) = shared.kind(&id);
+            view! { <em title=format!("{name} {}건", number(count))><Icon path=icon/></em> }
+        });
+        let rest = left(one.until - js_sys::Date::now() as i64);
+        view! {
+            <button class="wt" on:click=move |_| events(only.clone())>
+                <div>{icons.collect_view()}</div><span>{shared.rule(&one.rule)}</span><time>{rest}</time>
+            </button>
         }
     };
     let incident = move |one: Incident| {
         let (at, rule) = (one.number, one.rule().to_owned());
+        let title = format!(
+            "{} · {}",
+            shared.rule(&rule),
+            names::severity(&one.severity).0
+        );
         view! {
-            <button on:click=move |_| shared.show_incident(at)>
+            <button title=title on:click=move |_| shared.show_incident(at)>
                 <span class="state"><i class=names::state(one.state).1></i></span>
                 <span>{move || shared.rule(&rule)}</span><Severity id=one.severity.clone()/><time>{time(one.last_at)}</time>
             </button>
@@ -990,7 +1011,16 @@ fn One(screen: Screen) -> impl IntoView {
         <footer>
             <div class="wide"><h3>"소스별 값"</h3>{move || story.get().map(|one| view! { <Values story=one/> })}</div>
             <div>
-                <h3>"인시던트"<button class="to" on:click=events>"이벤트 보기"</button></h3>
+                <h3>"상관분석 중"</h3>
+                <div class="rk">
+                    {move || story.get().map(|one| match one.rules.is_empty() {
+                        true => view! { <p class="no">"없음"</p> }.into_any(),
+                        false => one.rules.into_iter().map(rule).collect_view().into_any(),
+                    })}
+                </div>
+            </div>
+            <div>
+                <h3>"인시던트"<button class="to" on:click=move |_| events(None)>"이벤트 보기"</button></h3>
                 <div class="rk">
                     {move || story.get().map(|one| match one.incidents.is_empty() {
                         true => view! { <p class="no">"없음"</p> }.into_any(),

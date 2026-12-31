@@ -314,6 +314,42 @@ async fn an_open_incident_marks_its_assets() {
 }
 
 #[tokio::test]
+async fn an_asset_names_the_rules_that_wait_with_its_events() {
+    let server = Server::new();
+    server.receive("asset-list", LIST, 9);
+    let correlation = &server.app.current.get().correlation;
+    let rules = async |name: &str| {
+        correlation.step(&server.app.store, server.now).unwrap();
+        let number = named(&server.assets().await, name)["number"].clone();
+        server.get(&format!("/{number}")).await.1["rules"].clone()
+    };
+    // The address of web-01 is in the list, so each event names it twice.
+    let body = json!({"source_ip": "192.0.2.31", "user": "deploy", "host": "WEB-01"});
+    for id in 0..3 {
+        server.alert(&id.to_string(), &body, 2);
+    }
+    let failures = "generic-alert-repeated-login-failures";
+    for name in ["web-01.example.com", "deploy"] {
+        let one = rules(name).await;
+        assert_eq!(one.as_array().unwrap().len(), 1, "{one}");
+        assert_eq!(one[0]["rule"], failures);
+        assert_eq!(one[0]["kinds"], json!({"login_failed": 3}));
+        // Five minutes for the rule and one for late events.
+        assert_eq!(one[0]["until"], server.now + 4 * MINUTE);
+    }
+    assert_eq!(rules("db-01").await, json!([]));
+
+    // What one rule found is what the next one waits with.
+    for id in 3..5 {
+        server.alert(&id.to_string(), &body, 2);
+    }
+    let one = rules("web-01.example.com").await;
+    assert_eq!(one.as_array().unwrap().len(), 1, "{one}");
+    assert_eq!(one[0]["rule"], "generic-alert-login-after-failures");
+    assert_eq!(one[0]["kinds"], json!({"repeated_login_failures": 1}));
+}
+
+#[tokio::test]
 async fn a_search_finds_values_of_every_source() {
     let server = Server::new();
     server.receive("asset-list", LIST, 5);
