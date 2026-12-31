@@ -68,22 +68,20 @@ impl Store {
         targets: impl IntoIterator<Item = Target>,
     ) -> Result<Facts, Error> {
         let mut facts = Facts::default();
-        let mut rows = self.db.prepare(
-            "SELECT DISTINCT kind FROM incident_event JOIN event ON seq=event
-             WHERE incident=? AND kind IS NOT NULL",
-        )?;
+        let mut rows = self
+            .db
+            .prepare("SELECT value FROM incident_part WHERE incident=? AND field='kind'")?;
         rows.bind((1, incident))?;
         while rows.next()? == sqlite::State::Row {
             facts.kinds.insert(rows.read(0)?);
         }
         let mut rows = self.db.prepare(
-            "SELECT DISTINCT json_extract(body,?2) AS one FROM incident_event
-             JOIN event ON seq=event WHERE incident=?1 AND one IS NOT NULL ORDER BY one LIMIT ?3",
+            "SELECT value FROM incident_part WHERE incident=? AND field=? ORDER BY value LIMIT ?",
         )?;
         for target in targets {
             rows.reset()?;
             rows.bind((1, incident))?;
-            rows.bind((2, format!("$.subject.{}", target.field()).as_str()))?;
+            rows.bind((2, target.field()))?;
             rows.bind((3, count(MAX_TARGETS + 1)))?;
             let mut values = Vec::new();
             while rows.next()? == sqlite::State::Row {

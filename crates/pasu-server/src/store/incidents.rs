@@ -8,7 +8,7 @@ use serde::Serialize;
 use super::search::{bind, incident_condition};
 use super::{count, numbered, Bars, Error, Page, Store, Transaction};
 use crate::event::{Event, Millis, Severity};
-use crate::incident::{Actor, Change, Incident, State, Step, Verdict, JOIN_WITHIN};
+use crate::incident::{Actor, Change, Incident, Named, State, Step, Verdict, JOIN_WITHIN, NAMED};
 use crate::search::Search;
 
 pub(super) const TABLES: &str = "
@@ -45,6 +45,25 @@ pub(super) const TABLES: &str = "
         state TEXT NOT NULL,
         verdict TEXT);
     CREATE INDEX incident_change_by_incident ON incident_change(incident);
+";
+
+/// What the events of an incident are about, counted when they are added: the
+/// lists ask for it every few seconds. The kind of an event is a field too.
+pub(super) const PARTS: &str = "
+    CREATE TABLE incident_part(
+        incident INTEGER NOT NULL REFERENCES incident(number),
+        field TEXT NOT NULL,
+        value TEXT NOT NULL,
+        events INTEGER NOT NULL,
+        PRIMARY KEY(incident,field,value)) WITHOUT ROWID;
+    INSERT INTO incident_part
+        SELECT incident,key,value,count(*) FROM (
+            SELECT incident,key,atom AS value FROM incident_event
+                JOIN event ON seq=event, json_each(body,'$.subject') WHERE atom IS NOT NULL
+            UNION ALL
+            SELECT incident,'kind',kind FROM incident_event
+                JOIN event ON seq=event WHERE kind IS NOT NULL)
+        GROUP BY incident,key,value;
 ";
 
 /// What became of a [`Step`].
@@ -253,11 +272,25 @@ impl Store {
         let mut insert = self
             .db
             .prepare("INSERT OR IGNORE INTO incident_event(incident,event) VALUES(?,?)")?;
+        let mut parts = self.db.prepare(
+            "INSERT INTO incident_part
+             SELECT ?1,key,atom,1 FROM event,json_each(body,'$.subject')
+                 WHERE seq=?2 AND atom IS NOT NULL
+             UNION ALL SELECT ?1,'kind',kind,1 FROM event WHERE seq=?2 AND kind IS NOT NULL
+             ON CONFLICT DO UPDATE SET events=events+1",
+        )?;
         for event in events {
             insert.reset()?;
             insert.bind((1, number))?;
             insert.bind((2, event.seq))?;
             insert.next()?;
+            if self.db.change_count() == 0 {
+                continue;
+            }
+            parts.reset()?;
+            parts.bind((1, number))?;
+            parts.bind((2, event.seq))?;
+            parts.next()?;
         }
         let mut known = self
             .db
@@ -389,6 +422,13 @@ impl Store {
             "SELECT rule FROM incident_finding JOIN finding ON number=finding
              WHERE incident=? GROUP BY rule ORDER BY min(number)",
         )?;
+        let mut parts = self.db.prepare(
+            "SELECT field,value,events,total FROM (
+                 SELECT field,value,events,count(*) OVER (PARTITION BY field) AS total,
+                     row_number() OVER (PARTITION BY field ORDER BY events DESC,value) AS place
+                 FROM incident_part WHERE incident=?1)
+             WHERE place<=?2 OR field='kind' ORDER BY field,place",
+        )?;
         let mut incidents = Vec::new();
         while rows.next()? == sqlite::State::Row {
             let number = rows.read(0)?;
@@ -398,7 +438,24 @@ impl Store {
             while rules.next()? == sqlite::State::Row {
                 names.push(rules.read(0)?);
             }
+            parts.reset()?;
+            parts.bind((1, number))?;
+            parts.bind((2, count(NAMED)))?;
+            let mut kinds = BTreeMap::new();
+            let mut targets: BTreeMap<String, Named> = BTreeMap::new();
+            while parts.next()? == sqlite::State::Row {
+                let field: String = parts.read(0)?;
+                if field == "kind" {
+                    kinds.insert(parts.read(1)?, parts.read(2)?);
+                } else {
+                    let named = targets.entry(field).or_default();
+                    named.values.push(parts.read(1)?);
+                    named.count = parts.read(3)?;
+                }
+            }
             incidents.push(Incident {
+                targets,
+                kinds,
                 number,
                 entity: rows.read(1)?,
                 severity: value(&rows.read::<String, _>(2)?)?,

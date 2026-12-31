@@ -73,6 +73,7 @@ const MIGRATIONS: &[&str] = &[
 ",
     incidents::TABLES,
     runs::TABLES,
+    incidents::PARTS,
 ];
 
 #[derive(Debug)]
@@ -1018,6 +1019,7 @@ mod tests {
         MIGRATIONS[0],
         MIGRATIONS[1],
         MIGRATIONS[2],
+        MIGRATIONS[3],
         "ALTER TABLE raw ADD COLUMN note TEXT",
     ];
 
@@ -1031,6 +1033,40 @@ mod tests {
     }
 
     #[test]
+    fn an_upgrade_counts_what_the_incidents_are_about() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("db");
+        let mut store = Store::open_with(&path, &MIGRATIONS[..3]).unwrap();
+        let raws = ["1", "2", "3", "4", "5"].map(raw);
+        store.append(&raws).unwrap();
+        store
+            .db
+            .execute(
+                r#"INSERT INTO event SELECT seq,id,1,'login',
+                       json_object('subject',json_object('user','u','host',NULL,'src_ip','10.0.0.'||seq))
+                       FROM raw;
+                   UPDATE event SET kind=NULL WHERE seq=5;
+                   INSERT INTO incident(entity,severity,state,state_since,first_at,last_at,opened_at)
+                       VALUES('user:u','low','waiting',1,1,1,1);
+                   INSERT INTO incident_event SELECT 1,seq FROM event"#,
+            )
+            .unwrap();
+        drop(store);
+
+        let one = Store::open(&path).unwrap().incident(1).unwrap().unwrap();
+        assert_eq!(one.kinds, [("login".to_owned(), 4)].into());
+        assert_eq!(one.targets.len(), 2);
+        assert_eq!(
+            (one.targets["user"].count, one.targets["src_ip"].count),
+            (1, 5)
+        );
+        assert_eq!(
+            one.targets["src_ip"].values,
+            ["10.0.0.1", "10.0.0.2", "10.0.0.3"]
+        );
+    }
+
+    #[test]
     fn an_upgrade_keeps_the_records_and_a_backup_of_the_old_schema() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("db");
@@ -1040,8 +1076,8 @@ mod tests {
         assert_eq!(store.read_after(0, 9).unwrap().len(), 1);
         drop(store);
 
-        let backup = dir.path().join("db.schema-3.backup");
-        assert!(matches!(Store::open(&path), Err(Error::TooNew(4))));
+        let backup = dir.path().join("db.schema-4.backup");
+        assert!(matches!(Store::open(&path), Err(Error::TooNew(5))));
         assert_eq!(
             Store::open(&backup)
                 .unwrap()
@@ -1061,6 +1097,7 @@ mod tests {
             MIGRATIONS[0],
             MIGRATIONS[1],
             MIGRATIONS[2],
+            MIGRATIONS[3],
             "CREATE TABLE extra(x); not sql",
         ];
         assert!(Store::open_with(&path, broken).is_err());
