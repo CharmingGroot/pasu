@@ -1,5 +1,7 @@
 //! Incidents: which results belong to one, and its states.
 
+use std::collections::BTreeMap;
+
 use serde::de::DeserializeOwned;
 use serde::Serialize;
 
@@ -31,6 +33,7 @@ pub(super) const TABLES: &str = "
         incident INTEGER NOT NULL REFERENCES incident(number),
         event INTEGER NOT NULL REFERENCES event(seq),
         PRIMARY KEY(incident,event)) WITHOUT ROWID;
+    CREATE INDEX incident_by_event ON incident_event(event);
     CREATE TABLE incident_change(
         seq INTEGER PRIMARY KEY AUTOINCREMENT,
         incident INTEGER NOT NULL REFERENCES incident(number),
@@ -104,9 +107,20 @@ impl Store {
         let (Some(first), Some(last)) = (times.clone().min(), times.max()) else {
             return Ok(());
         };
-        let number = match self.open_incident(finding, first, last)? {
+        // The same events are the same work, also when another rule names the
+        // account and not the host.
+        let shared = self.incidents_with(&events)?;
+        let open = shared.iter().find(|one| one.1 != State::Resolved);
+        let number = match open {
+            Some((number, _)) => Some(*number),
+            None => self.open_incident(finding, first, last)?,
+        };
+        let number = match number {
             Some(number) => number,
-            None => self.create(finding, previous, (first, last), now)?,
+            None => {
+                let previous = previous.or(shared.last().map(|one| one.0));
+                self.create(finding, previous, (first, last), now)?
+            }
         };
         self.add(number, finding, &events)
     }
@@ -138,6 +152,23 @@ impl Store {
             });
         }
         Ok(added)
+    }
+
+    /// The incidents that have one of the events, the oldest first.
+    fn incidents_with(&self, events: &[Added]) -> Result<Vec<(i64, State)>, Error> {
+        let mut rows = self.db.prepare(
+            "SELECT number,state FROM incident_event JOIN incident ON number=incident
+             WHERE event=?",
+        )?;
+        let mut found = BTreeMap::new();
+        for event in events {
+            rows.reset()?;
+            rows.bind((1, event.seq))?;
+            while rows.next()? == sqlite::State::Row {
+                found.insert(rows.read(0)?, value(&rows.read::<String, _>(1)?)?);
+            }
+        }
+        Ok(found.into_iter().collect())
     }
 
     fn open_incident(

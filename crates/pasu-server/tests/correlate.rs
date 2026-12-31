@@ -21,6 +21,13 @@ rules:
     relate: [{same: entity, of: [stop, start]}]
     time: [{from: stop, to: start, max: 10m}]
     emit: {kind: silent, entity: stop}
+  - id: entered
+    events:
+      - {as: tries, kind: failure, count: {gte: 3}, span: 5m}
+      - {as: login, kind: login}
+    relate: [{same: user, of: [tries, login]}]
+    time: [{from: tries, to: login, max: 10m}]
+    emit: {kind: entered, entity: login}
 ";
 const LATENESS: u32 = 60;
 const MINUTE: Millis = 60_000;
@@ -126,8 +133,10 @@ fn event(id: &str, kind: &str, at: Millis) -> Event {
             rule: kind.into(),
             techniques: Vec::new(),
         }),
+        // A login that the identity provider reports has no host.
         subject: Subject {
-            host: Some("a".into()),
+            host: (kind != "login").then(|| "a".into()),
+            user: Some("u".into()),
             ..Subject::default()
         },
         values: [].into(),
@@ -308,6 +317,39 @@ fn results_of_one_entity_close_in_time_are_one_incident() {
     assert_eq!((two.event_count, two.previous), (3, None));
     server.at(95);
     assert_eq!(server.restart().incidents().len(), 2);
+}
+
+#[test]
+fn results_with_the_same_events_are_one_incident_whatever_they_name() {
+    let server = Server::new();
+    server.events(&BURST);
+    assert_eq!(server.at(3), 1);
+    server.events(&[("login", "login", 4)]);
+    assert_eq!(server.at(5), 1);
+    let entities: Vec<_> = server
+        .findings()
+        .into_iter()
+        .map(|one| one.entity)
+        .collect();
+    assert_eq!(entities, ["host:a", "user:u"]);
+    let [one] = &server.incidents()[..] else {
+        panic!("{:?}", server.incidents());
+    };
+    assert_eq!((one.entity.as_str(), one.event_count), ("host:a", 4));
+    assert_eq!(one.rules, ["burst", "entered"]);
+}
+
+#[test]
+fn a_result_with_events_of_a_resolved_incident_names_it() {
+    let server = Server::new();
+    server.events(&BURST);
+    server.at(3);
+    server.resolve(1, 3);
+    server.events(&[("login", "login", 4)]);
+    assert_eq!(server.at(5), 1);
+    let two = &server.incidents()[1];
+    assert_eq!((two.entity.as_str(), two.previous), ("user:u", Some(1)));
+    assert_eq!((two.state, two.event_count), (State::Waiting, 4));
 }
 
 #[test]
