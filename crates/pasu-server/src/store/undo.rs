@@ -4,6 +4,7 @@
 use super::runs::NewStep;
 use super::{Error, Store, Transaction};
 use crate::event::Millis;
+use crate::incident::By;
 use crate::playbook::{Playbooks, Task, Undo};
 
 /// Other incidents that are named at most.
@@ -74,9 +75,15 @@ impl Store {
 
     /// Begins what a person approved. The caller has it from [`Store::undos`]
     /// and has kept the store since.
-    pub fn start_undo(&mut self, incident: i64, undo: &Undo, now: Millis) -> Result<(), Error> {
+    pub fn start_undo(
+        &mut self,
+        incident: i64,
+        undo: &Undo,
+        by: &By,
+        now: Millis,
+    ) -> Result<(), Error> {
         let tx = Transaction::begin(&self.db)?;
-        let run = self.insert_run(incident, &undo.playbook, None, false, Some(undo.run), now)?;
+        let run = self.insert_run(incident, &undo.playbook, None, Some(undo.run), by, now)?;
         let steps = undo.steps.iter().map(|step| NewStep {
             task: &step.task,
             keep_going: false,

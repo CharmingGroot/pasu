@@ -6,6 +6,7 @@ use leptos::leptos_dom::helpers::TimeoutHandle;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 
+use super::parts::Reason;
 use super::review::Review;
 use super::setup::{on_escape, Draft, Trouble};
 use super::Shared;
@@ -68,6 +69,7 @@ pub fn Applying(setup: Memo<Setup>) -> impl IntoView {
     });
     let refused = RwSignal::new(None::<Problem>);
     let busy = RwSignal::new(false);
+    let note = RwSignal::new(String::new());
     let asking = RwSignal::new(false);
     let review = settings.review;
     let settled = RwSignal::new(false);
@@ -146,8 +148,12 @@ pub fn Applying(setup: Memo<Setup>) -> impl IntoView {
         spawn_local(async move {
             let automatic = check.automatic.into_iter().map(|one| one.name).collect();
             let base = draft.revision.number;
-            let answer = api::apply(&connector, base, &draft.files, automatic).await;
+            let why = note.get_untracked();
+            let answer = api::apply(&connector, base, &draft.files, automatic, &why).await;
             busy.try_set(false);
+            if answer.is_ok() {
+                note.try_set(String::new());
+            }
             match answer {
                 Ok(()) => settings.drafts.update(|drafts| {
                     if let Some(now) = drafts.get_mut(&connector) {
@@ -221,6 +227,7 @@ pub fn Applying(setup: Memo<Setup>) -> impl IntoView {
                     <button class="b" disabled=move || !changed.get() || busy.get() on:click=move |_| asking.set(true)>"되돌리기"</button>
                     <button class="b p" disabled=move || !ready.get() on:click=look>"변경 확인"</button>
                 }>
+                    <Reason note/>
                     <button class="b" disabled=move || busy.get() on:click=move |_| review.set(false)>"취소"</button>
                     <button class="b p" disabled=move || !ready.get() || !settled.get() on:click=move |_| apply()>
                         {move || if automatic.get() { "자동 실행으로 적용" } else { "적용" }}

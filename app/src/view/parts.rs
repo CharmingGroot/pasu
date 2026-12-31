@@ -44,6 +44,15 @@ pub fn Periods() -> impl IntoView {
     }
 }
 
+/// Why something is done, in the words of the person.
+#[component]
+pub fn Reason(note: RwSignal<String>) -> impl IntoView {
+    view! {
+        <input class="why" type="text" placeholder="사유" aria-label="사유" maxlength="500"
+            autocomplete="off" spellcheck="false" bind:value=note/>
+    }
+}
+
 /// How fresh the numbers are, or why they are not.
 #[component]
 pub fn Live() -> impl IntoView {

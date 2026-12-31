@@ -5,7 +5,7 @@ use std::future::Future;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 
-use super::parts::Icon;
+use super::parts::{Icon, Reason};
 use super::Shared;
 use crate::api::{
     self, IncidentStory, Plan, Planned, Problem, Run, RunState, RunStep, Start, State, StepState,
@@ -55,6 +55,8 @@ struct Hand {
     busy: RwSignal<bool>,
     refused: RwSignal<Option<&'static str>>,
     pointed: Pointed,
+    /// Why, for whatever is asked next.
+    note: RwSignal<String>,
 }
 
 /// The field and the values of the step under the pointer.
@@ -76,6 +78,9 @@ impl Hand {
         self.busy.set(true);
         spawn_local(async move {
             let answer = work.await;
+            if answer.is_ok() {
+                self.note.try_set(String::new());
+            }
             // The page can be closed by now.
             let _ = self.busy.try_set(false);
             let _ = self.refused.try_set(answer.err().map(Problem::text));
@@ -97,6 +102,7 @@ pub fn Handling(
         busy: RwSignal::new(false),
         refused,
         pointed,
+        note: RwSignal::new(String::new()),
     };
     let of = move |what: fn(&IncidentStory) -> Option<Run>| {
         answer.with(|one| one.as_ref().and_then(what))
@@ -297,10 +303,14 @@ fn Offered(
                 })}
             </ol>
             <div class="act">
+                <Reason note=hand.note/>
                 <button class="b p" disabled=move || !ready || hand.busy.get()
                     on:click=move |_| {
                         chosen.set(None);
-                        hand.ask(api::start(hand.number, id.get_value(), plan.with_value(|plan| plan.id.clone())));
+                        let plan = plan.with_value(|plan| plan.id.clone());
+                        hand.ask(async move {
+                            api::start(hand.number, id.get_value(), plan, &hand.note.get_untracked()).await
+                        });
                     }>{if undo { "승인하고 되돌리기" } else { "승인하고 실행" }}</button>
             </div>
         </Show>
@@ -400,9 +410,12 @@ fn Step(
             {became.map(|text| view! { <small class:bad=bad>{text}</small> })}
             <Show when=can>
                 <div class="act">
+                    <Reason note=hand.note/>
                     {choices.get_value().into_iter().map(|(name, to)| view! {
                         <button class="b" disabled=hand.busy
-                            on:click=move |_| hand.ask(api::decide(hand.number, run, at, from, to))>{name}</button>
+                            on:click=move |_| hand.ask(async move {
+                                api::decide(hand.number, run, at, from, to, &hand.note.get_untracked()).await
+                            })>{name}</button>
                     }).collect_view()}
                 </div>
             </Show>

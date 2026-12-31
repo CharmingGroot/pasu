@@ -8,12 +8,12 @@ use leptos::task::spawn_local;
 
 use super::events::{Fields, Severity};
 use super::handling::{self, Handling, Pointed};
-use super::parts::{Icon, Live, Periods};
+use super::parts::{Icon, Live, Periods, Reason};
 use super::search::{Choice, Field, Search, Sign};
 use super::Shared;
 use crate::api::{
     self, Incident, IncidentStory, Named, Numbered, Progress, Resource, Run, RunState, State,
-    Verdict,
+    StepState, Verdict,
 };
 use crate::graph::{Graph, HEIGHT, WIDTH};
 use crate::names::{self, STATES, SUBJECTS, VERDICTS};
@@ -161,7 +161,11 @@ fn Automatic() -> impl IntoView {
     view! {
         <Show when=move || known.with(|one| one.stopped || !one.playbooks.is_empty())>
             <div class="auto">
-                <h3>"자동 실행"{move || stopped.get().then(|| view! { <small class="bad">"멈춤"</small> })}</h3>
+                <h3>"자동 실행"{move || stopped.get().then(|| {
+                    let name = known.with(|one| one.name.clone());
+                    let name = name.map(|name| format!(", {name}"));
+                    view! { <small class="bad">"멈춤"{name}</small> }
+                })}</h3>
                 <ul class="kinds">{names}</ul>
                 <button class="b" disabled=busy on:click=turn>
                     {move || if stopped.get() { "다시 켜기" } else { "모두 멈추기" }}
@@ -421,6 +425,7 @@ fn Steps(
 ) -> impl IntoView {
     let shared = expect_context::<Shared>();
     let busy = RwSignal::new(false);
+    let note = RwSignal::new(String::new());
     let closed = window_event_listener(ev::click, move |_| choosing.set(false));
     on_cleanup(move || closed.remove());
     let change = move |to: State, verdict: Option<Verdict>| {
@@ -429,10 +434,15 @@ fn Steps(
         }
         busy.set(true);
         choosing.set(false);
+        // It was typed for a verdict, and not for the other button.
+        let why = verdict.map(|_| note.get_untracked()).unwrap_or_default();
         spawn_local(async move {
-            let answer = api::change(number, state, to, verdict).await;
+            let answer = api::change(number, state, to, verdict, &why).await;
             // The page can be closed, or show another state by now.
             let _ = busy.try_set(false);
+            if answer.is_ok() {
+                note.try_set(String::new());
+            }
             let _ = refused.try_set(answer.err().map(api::Problem::text));
             shared.refresh();
         });
@@ -462,6 +472,7 @@ fn Steps(
             <Show when=move || choosing.get()>
                 <div class="pop" on:click=|event| event.stop_propagation()>
                     <h3>"판정"</h3>
+                    <Reason note/>
                     {VERDICTS.into_iter().map(|(verdict, name)| view! {
                         <button class="b" on:click=move |_| change(State::Resolved, Some(verdict))>{name}</button>
                     }).collect_view()}
@@ -601,37 +612,55 @@ fn About(one: IncidentStory) -> impl IntoView {
             let verdict = one.verdict.map(names::verdict);
             let state = names::state(one.state).0;
             let text = verdict.map_or(state.to_owned(), |verdict| format!("{state}, {verdict}"));
-            (one.at, text, names::who(&one.actor))
+            (
+                one.at,
+                text,
+                names::who(&one.actor, one.name.as_deref()),
+                one.note.clone(),
+            )
         })
         .collect();
     for run in &runs {
-        let (what, who) = match run.automatic {
-            true => ("자동 실행", names::who("playbook")),
-            false => ("승인", names::who("person")),
+        let (what, actor) = match run.automatic {
+            true => ("자동 실행", "playbook"),
+            false => ("승인", run.actor.as_deref().unwrap_or("person")),
         };
+        let who = names::who(actor, run.name.as_deref());
         let name = handling::title(shared, &run.playbook, run.undoes.is_some());
-        log.push((run.started_at, format!("{name} {what}"), who));
+        log.push((
+            run.started_at,
+            format!("{name} {what}"),
+            who,
+            run.note.clone(),
+        ));
         for one in &run.changes {
             let step = run.steps.iter().find(|step| step.number == one.step);
             let name = step.map_or(String::new(), |step| handling::label(shared, &step.task).0);
-            let state = names::step(one.state);
+            let state = match one.state {
+                // A failed attempt that the server repeats is not recorded.
+                StepState::Pending => "이어서 실행",
+                state => names::step(state),
+            };
             let reason = one.reason.as_deref().map(names::reason);
             let reason = reason.map_or(String::new(), |reason| format!(", {reason}"));
             log.push((
                 one.at,
                 format!("{name} {state}{reason}"),
-                names::who(&one.actor),
+                names::who(&one.actor, one.name.as_deref()),
+                one.note.clone(),
             ));
         }
     }
     if let Some(held) = held {
         let text = names::held(&held.reason).to_owned();
-        log.push((held.at, text, names::who("playbook")));
+        log.push((held.at, text, names::who("playbook", None), None));
     }
     log.sort_by_key(|(at, ..)| std::cmp::Reverse(*at));
     let log = log
         .into_iter()
-        .map(|(at, text, who)| view! { <li><span>{text}</span><small>{who}</small><time>{time(at)}</time></li> })
+        .map(|(at, text, who, note)| view! {
+            <li><span>{text}</span><small>{who}</small><time>{time(at)}</time>{note.map(|note| view! { <q>{note}</q> })}</li>
+        })
         .collect_view();
     view! {
             <dl class="fl">

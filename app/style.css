@@ -60,6 +60,16 @@ p.no { padding: 12px; }
   body > .connect { gap: 10px; max-height: 100vh; overflow: auto; padding: 12px 2px; }
 }
 
+/* Why something is done, and how it is shown later. */
+.why { min-width: 0; height: 34px; font: inherit; color: var(--text); background: var(--rail); border: 1px solid var(--line); border-radius: 7px; padding: 0 11px; outline: 0; user-select: text; }
+.why:focus { border-color: var(--sub); }
+.why::placeholder { color: var(--dim); }
+.act .why { flex: 1 0 100%; }
+.do .pop .why { width: 100%; margin-bottom: 4px; }
+.ap .do .why { width: min(320px, 28vw); }
+q { quotes: none; color: var(--sub); font-size: 13px; overflow-wrap: anywhere; user-select: text; }
+.log q, .rv q { grid-column: 1 / -1; }
+
 /* Header */
 main { min-width: 0; height: 100vh; display: grid; grid-template-rows: 72px minmax(0, 1fr) 208px; position: relative; }
 header { display: flex; align-items: center; padding: 0 32px; gap: 26px; white-space: nowrap; min-width: 0; }
@@ -270,7 +280,7 @@ h3 small { margin-left: 10px; font-weight: 400; color: var(--sub); }
 /* One incident */
 .state { display: flex; align-items: center; gap: 9px; color: var(--sub); }
 .do { position: relative; display: flex; align-items: center; gap: 8px; }
-.do .pop { position: absolute; left: auto; right: 0; top: 40px; bottom: auto; display: grid; gap: 6px; width: 150px; }
+.do .pop { position: absolute; left: auto; right: 0; top: 40px; bottom: auto; display: grid; gap: 6px; width: 220px; }
 .to:hover { text-decoration: underline; text-underline-offset: 3px; }
 .log { padding: 0 12px; }
 .log li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 10px; padding: 5px 0; }

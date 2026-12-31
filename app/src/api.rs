@@ -287,6 +287,9 @@ pub struct Overview {
 #[derive(Clone, Default, PartialEq, Deserialize)]
 pub struct Automation {
     pub stopped: bool,
+    /// Who used the switch last.
+    #[serde(default)]
+    pub name: Option<String>,
     pub playbooks: Vec<String>,
 }
 
@@ -435,6 +438,10 @@ impl Incident {
 pub struct Change {
     pub at: i64,
     pub actor: String,
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub note: Option<String>,
     pub state: State,
     pub verdict: Option<Verdict>,
 }
@@ -540,6 +547,13 @@ pub struct Run {
     pub playbook: String,
     #[serde(default)]
     pub automatic: bool,
+    /// Who approved it. An older server does not say.
+    #[serde(default)]
+    pub actor: Option<String>,
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub note: Option<String>,
     /// The run that this one takes back.
     #[serde(default)]
     pub undoes: Option<i64>,
@@ -592,6 +606,10 @@ impl Run {
 pub struct StepChange {
     pub at: i64,
     pub actor: String,
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub note: Option<String>,
     pub step: i64,
     pub state: StepState,
     pub reason: Option<String>,
@@ -653,8 +671,12 @@ pub struct Fault {
 pub struct Revision {
     pub number: i64,
     pub at: i64,
-    /// `files` or `person`.
+    /// `files`, `person` or `program`.
     pub origin: String,
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub note: Option<String>,
     pub changed: Vec<String>,
 }
 
@@ -763,6 +785,11 @@ pub async fn check(connector: &str, files: &Files) -> Result<Check, Problem> {
     parsed(&call("check", &Draft { connector, files }).await?)
 }
 
+/// A reason as it is sent: `None` when nothing was typed.
+fn said(note: &str) -> Option<&str> {
+    Some(note.trim()).filter(|note| !note.is_empty())
+}
+
 /// Uses a changed bundle, if `base` is still the one in use. `automatic` are
 /// the playbooks that were shown to start without a person.
 pub async fn apply(
@@ -770,12 +797,14 @@ pub async fn apply(
     base: i64,
     files: &Files,
     automatic: Vec<String>,
+    note: &str,
 ) -> Result<(), Problem> {
     #[derive(Serialize)]
     struct New<'a> {
         base: i64,
         files: &'a Files,
         automatic: Vec<String>,
+        note: Option<&'a str>,
     }
     #[derive(Serialize)]
     struct Apply<'a> {
@@ -786,6 +815,7 @@ pub async fn apply(
         base,
         files,
         automatic,
+        note: said(note),
     };
     call("apply", &Apply { connector, bundle })
         .await
@@ -863,22 +893,25 @@ pub async fn change(
     from: State,
     state: State,
     verdict: Option<Verdict>,
+    note: &str,
 ) -> Result<(), Problem> {
     #[derive(Serialize)]
-    struct Step {
+    struct Step<'a> {
         from: State,
         state: State,
         verdict: Option<Verdict>,
+        note: Option<&'a str>,
     }
     #[derive(Serialize)]
-    struct Change {
+    struct Change<'a> {
         number: i64,
-        step: Step,
+        step: Step<'a>,
     }
     let step = Step {
         from,
         state,
         verdict,
+        note: said(note),
     };
     call("change", &Change { number, step }).await.map(|_| ())
 }
@@ -902,19 +935,21 @@ pub enum Start {
 }
 
 /// Starts something as it was shown: `plan` is the id of that.
-pub async fn start(number: i64, what: Start, plan: String) -> Result<(), Problem> {
+pub async fn start(number: i64, what: Start, plan: String, note: &str) -> Result<(), Problem> {
     #[derive(Serialize)]
-    struct Approval {
+    struct Approval<'a> {
         #[serde(flatten)]
         what: Start,
         plan: String,
+        note: Option<&'a str>,
     }
     #[derive(Serialize)]
-    struct Approved {
+    struct Approved<'a> {
         number: i64,
-        approval: Approval,
+        approval: Approval<'a>,
     }
-    let approval = Approval { what, plan };
+    let note = said(note);
+    let approval = Approval { what, plan, note };
     call("start", &Approved { number, approval })
         .await
         .map(|_| ())
@@ -927,20 +962,23 @@ pub async fn decide(
     step: i64,
     from: StepState,
     state: StepState,
+    note: &str,
 ) -> Result<(), Problem> {
     #[derive(Serialize)]
-    struct Decision {
+    struct Decision<'a> {
         from: StepState,
         state: StepState,
+        note: Option<&'a str>,
     }
     #[derive(Serialize)]
-    struct Decide {
+    struct Decide<'a> {
         number: i64,
         run: i64,
         step: i64,
-        decision: Decision,
+        decision: Decision<'a>,
     }
-    let decision = Decision { from, state };
+    let note = said(note);
+    let decision = Decision { from, state, note };
     let decide = Decide {
         number,
         run,

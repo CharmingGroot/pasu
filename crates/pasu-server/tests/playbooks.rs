@@ -14,6 +14,7 @@ use axum::Router;
 use pasu_server::account::Gate;
 use pasu_server::api::{router, App};
 use pasu_server::bus::Bus;
+use pasu_server::incident::Actor;
 use pasu_server::ingest::Source;
 use pasu_server::normalize::Connector;
 use pasu_server::respond::{self, Responder};
@@ -188,10 +189,32 @@ impl Server {
     }
 
     async fn call(&self, method: &str, path: &str, body: Value) -> (StatusCode, Value) {
+        self.call_as(API, method, path, body).await
+    }
+
+    /// The token of a session.
+    fn sign_in(&self, name: &str) -> String {
+        let mut store = self.app.store.lock().unwrap();
+        let now = log::now();
+        let account = store.add_account(name, "hash", now).unwrap().unwrap();
+        let (secret, token) = Token::random().unwrap();
+        assert!(store
+            .open_session(account.number, "hash", &token, now)
+            .unwrap());
+        secret
+    }
+
+    async fn call_as(
+        &self,
+        token: &str,
+        method: &str,
+        path: &str,
+        body: Value,
+    ) -> (StatusCode, Value) {
         let request = Request::builder()
             .method(method)
             .uri(format!("/v1/incidents/{path}"))
-            .header(header::AUTHORIZATION, format!("Bearer {API}"))
+            .header(header::AUTHORIZATION, format!("Bearer {token}"))
             .body(Body::from(body.to_string()))
             .unwrap();
         let response = router(Arc::clone(&self.app))
@@ -327,7 +350,7 @@ async fn an_approved_playbook_runs_to_the_end() {
     assert_eq!(run["state"], "watching");
     let who: Vec<_> = run["changes"].as_array().unwrap().iter().collect();
     assert_eq!(who.len(), 3);
-    assert_eq!(who[2]["actor"], "person");
+    assert_eq!(who[2]["actor"], "program");
 }
 
 #[tokio::test]
@@ -350,6 +373,71 @@ async fn a_step_that_fails_stops_the_run_unless_it_may() {
     let incident = server.work(2, "done").await;
     assert_eq!(incident["incident"]["state"], "running");
     assert_eq!(server.requests().len(), 3);
+}
+
+#[tokio::test]
+async fn what_a_person_does_has_the_name_and_the_note() {
+    let server = Server::new(&[204, 400, 204]).await;
+    server.failures(&["1", "2", "3"], 0);
+    let token = server.sign_in("김 a");
+    let ask = |method, path, body| server.call_as(&token, method, path, body);
+    let by = |one: &Value| {
+        (
+            one["actor"].clone(),
+            one["name"].clone(),
+            one["note"].clone(),
+        )
+    };
+    let named = |note: Value| (json!("person"), json!("김 a"), note);
+
+    let plan = server.incident().await["plans"][0]["id"].clone();
+    let approval = |note: Value| json!({"playbook": "box-stop", "plan": plan, "note": note});
+    for refused in [json!("a\nb"), json!("a".repeat(501)), json!(1)] {
+        let (status, _) = ask("POST", "1/runs", approval(refused)).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+    }
+    let (status, run) = ask("POST", "1/runs", approval(json!(" 확인함 "))).await;
+    assert_eq!(status, StatusCode::CREATED);
+    assert_eq!(by(&run), named(json!("확인함")));
+
+    server.work(2, "failed").await;
+    let again = json!({"from": "failed", "state": "pending", "note": "다시"});
+    let (status, _) = ask("PATCH", "1/runs/1/steps/2", again).await;
+    assert_eq!(status, StatusCode::OK);
+    let known = server.work(2, "done").await;
+    let steps = known["runs"][0]["changes"].as_array().unwrap();
+    assert_eq!(by(&steps[1]).0, "playbook");
+    assert_eq!(by(&steps[2]), named(json!("다시")));
+
+    let resolved = json!({"from": "running", "state": "resolved", "verdict": "false_positive",
+        "note": "점검"});
+    assert_eq!(ask("PATCH", "1", resolved).await.0, StatusCode::OK);
+    // The note of the approval and of the step is only there.
+    let changes = server.incident().await["changes"].clone();
+    let changes: Vec<_> = changes.as_array().unwrap().iter().map(by).collect();
+    let none = Value::Null;
+    assert_eq!(
+        changes,
+        [
+            (json!("rule"), none.clone(), none.clone()),
+            named(none.clone()),
+            (json!("playbook"), none.clone(), none.clone()),
+            named(none.clone()),
+            named(json!("점검")),
+        ]
+    );
+
+    // A program has no name, and the sender cannot give one.
+    let undecided = json!({"from": "resolved", "state": "resolved", "verdict": "undecided"});
+    let mut other = undecided.clone();
+    other["name"] = json!("b");
+    assert_eq!(
+        server.call("PATCH", "1", other).await.0,
+        StatusCode::BAD_REQUEST
+    );
+    assert_eq!(server.call("PATCH", "1", undecided).await.0, StatusCode::OK);
+    let changes = server.incident().await["changes"].clone();
+    assert_eq!(by(&changes[5]), (json!("program"), none.clone(), none));
 }
 
 #[tokio::test]
@@ -404,7 +492,9 @@ async fn watched(minute: i64) -> Server {
     let done = serde_json::from_value(json!({"from": "pending", "state": "done"})).unwrap();
     let now = START + minute * MINUTE;
     let mut store = server.app.store.lock().unwrap();
-    store.decide_step(1, 1, 3, done, now).unwrap();
+    store
+        .decide_step(1, 1, 3, done, &Actor::Person.into(), now)
+        .unwrap();
     drop(store);
     server
 }
@@ -486,7 +576,8 @@ impl Server {
     fn switch(&self, stopped: bool, minute: i64) {
         let mut store = self.app.store.lock().unwrap();
         let now = START + minute * MINUTE;
-        assert_eq!(store.set_switch(stopped, now).unwrap().stopped, stopped);
+        let switch = store.set_switch(stopped, &Actor::Person.into(), now);
+        assert_eq!(switch.unwrap().stopped, stopped);
     }
 }
 

@@ -26,7 +26,7 @@ use crate::account::{Account, Gate};
 use crate::asset::{AssetSource, Inventory};
 use crate::bus::{lock, Bus, PublishError};
 use crate::event::{Event, Millis, Severity};
-use crate::incident::{self, Actor, Incident, Step};
+use crate::incident::{self, Actor, By, Incident, Step};
 use crate::ingest::{self, accept, Refusal, Source};
 use crate::log;
 use crate::names::Names;
@@ -644,9 +644,10 @@ async fn start_run(
     Path(number): Path<String>,
     body: Bytes,
 ) -> Result<Response, Failure> {
-    authorize(&app, &headers).await?;
+    let caller = caller(&app, &headers).await?;
     let number: i64 = number.parse().map_err(|_| NO_INCIDENT)?;
-    let approval: Approval = read_body(&body)?;
+    let (approval, note): (Approval, _) = read_noted(&body)?;
+    let by = caller.by(note);
     let current = Arc::clone(&app.current);
     // One lock over all of it: nothing changes between the check and the start.
     let started = stored(&app, move |store| {
@@ -664,7 +665,7 @@ async fn start_run(
                 if !plan.is_ready() {
                     return Ok(Err(NOT_READY));
                 }
-                store.start_run(number, plan, log::now())?
+                store.start_run(number, plan, &by, log::now())?
             }
             (None, Some(run)) => {
                 let undos = store.undos(number, playbooks, MAX_RUNS)?;
@@ -675,7 +676,7 @@ async fn start_run(
                 if !undo.is_ready() {
                     return Ok(Err(NOT_READY));
                 }
-                store.start_undo(number, undo, log::now())?;
+                store.start_undo(number, undo, &by, log::now())?;
                 Handled::Done
             }
             _ => {
@@ -699,15 +700,16 @@ async fn decide_step(
     Path((number, run, step)): Path<(String, String, String)>,
     body: Bytes,
 ) -> Result<Response, Failure> {
-    authorize(&app, &headers).await?;
+    let caller = caller(&app, &headers).await?;
     let place = |text: String| text.parse::<i64>().map_err(|_| NO_STEP);
     let (number, run, step) = (place(number)?, place(run)?, place(step)?);
-    let decision: Decision = read_body(&body)?;
+    let (decision, note): (Decision, _) = read_noted(&body)?;
+    let by = caller.by(note);
     decision
         .check()
         .map_err(|reason| Failure(StatusCode::BAD_REQUEST, reason))?;
     let run = stored(&app, move |store| {
-        let handled = store.decide_step(number, run, step, decision, log::now())?;
+        let handled = store.decide_step(number, run, step, decision, &by, log::now())?;
         let run = store.runs(number, 1)?.pop();
         Ok(done(handled).map(|()| run))
     })
@@ -749,9 +751,12 @@ async fn switch_automation(
     headers: HeaderMap,
     body: Bytes,
 ) -> Result<Response, Failure> {
-    authorize(&app, &headers).await?;
+    let by = caller(&app, &headers).await?.by(None);
     let Wanted { stopped } = read_body(&body)?;
-    let switch = stored(&app, move |store| store.set_switch(stopped, log::now())).await?;
+    let switch = stored(&app, move |store| {
+        store.set_switch(stopped, &by, log::now())
+    })
+    .await?;
     log::info("automatic playbooks", json!({"stopped": stopped}));
     Ok(Json(Automation::new(&app.current.get(), switch)).into_response())
 }
@@ -871,9 +876,26 @@ fn done(handled: Handled) -> Result<(), Failure> {
     }
 }
 
-fn read_body<T: serde::de::DeserializeOwned>(body: &Bytes) -> Result<T, Failure> {
-    serde_json::from_slice(body)
-        .map_err(|_| Failure(StatusCode::BAD_REQUEST, "the body cannot be read"))
+const UNREADABLE: Failure = Failure(StatusCode::BAD_REQUEST, "the body cannot be read");
+
+fn read_body<T: DeserializeOwned>(body: &Bytes) -> Result<T, Failure> {
+    serde_json::from_slice(body).map_err(|_| UNREADABLE)
+}
+
+/// A body that can also say why in `note`.
+fn read_noted<T: DeserializeOwned>(body: &Bytes) -> Result<(T, Option<String>), Failure> {
+    let mut fields: serde_json::Map<String, serde_json::Value> = read_body(body)?;
+    let note: Option<String> = match fields.remove("note") {
+        Some(note) => read(note)?,
+        None => None,
+    };
+    let note = incident::note(note.as_deref().unwrap_or_default())
+        .map_err(|reason| Failure(StatusCode::BAD_REQUEST, reason))?;
+    Ok((read(fields.into())?, note))
+}
+
+fn read<T: DeserializeOwned>(value: serde_json::Value) -> Result<T, Failure> {
+    serde_json::from_value(value).map_err(|_| UNREADABLE)
 }
 
 async fn change_incident(
@@ -882,17 +904,14 @@ async fn change_incident(
     Path(number): Path<String>,
     body: Bytes,
 ) -> Result<Response, Failure> {
-    authorize(&app, &headers).await?;
+    let caller = caller(&app, &headers).await?;
     let number: i64 = number.parse().map_err(|_| NO_INCIDENT)?;
-    let step: Step = read_body(&body)?;
+    let (step, note): (Step, _) = read_noted(&body)?;
+    let by = caller.by(note);
     step.check()
         .map_err(|reason| Failure(StatusCode::BAD_REQUEST, reason))?;
     let now = log::now();
-    match stored(&app, move |store| {
-        store.step(number, step, Actor::Person, now)
-    })
-    .await?
-    {
+    match stored(&app, move |store| store.step(number, step, &by, now)).await? {
         Stepped::Done(incident) => Ok(Json(incident).into_response()),
         Stepped::Elsewhere => Err(Failure(
             StatusCode::CONFLICT,
@@ -907,6 +926,16 @@ enum Caller {
     /// A program, with the API token.
     Token,
     Account(Account),
+}
+
+impl Caller {
+    fn by(self, note: Option<String>) -> By {
+        let (actor, name) = match self {
+            Self::Token => (Actor::Program, None),
+            Self::Account(account) => (Actor::Person, Some(account.name)),
+        };
+        By { actor, name, note }
+    }
 }
 
 async fn caller(app: &Arc<App>, headers: &HeaderMap) -> Result<Caller, Failure> {

@@ -3,7 +3,7 @@
 use super::incidents::{text, value};
 use super::{count, Error, Store, Transaction};
 use crate::event::Millis;
-use crate::incident::{Actor, State, Verdict};
+use crate::incident::{Actor, By, State, Verdict};
 use crate::playbook::{Facts, Plan, Target, Task, MAX_TARGETS};
 use crate::run::{Decision, Order, Progress, Run, RunState, RunStep, StepChange, StepState};
 use crate::webhook::{Answer, Reason};
@@ -45,6 +45,18 @@ pub(super) const TABLES: &str = "
         state TEXT NOT NULL,
         reason TEXT);
     CREATE INDEX run_change_by_run ON run_change(run);
+";
+
+/// Who did something, by the name of the account, and why.
+pub(super) const NAMED: &str = "
+    ALTER TABLE incident_change ADD COLUMN note TEXT;
+    ALTER TABLE run_change ADD COLUMN note TEXT;
+    ALTER TABLE run ADD COLUMN actor TEXT NOT NULL DEFAULT 'person';
+    ALTER TABLE run ADD COLUMN actor_name TEXT;
+    ALTER TABLE run ADD COLUMN note TEXT;
+    UPDATE run SET actor='playbook' WHERE automatic;
+    ALTER TABLE bundle_revision ADD COLUMN actor_name TEXT;
+    ALTER TABLE bundle_revision ADD COLUMN note TEXT;
 ";
 
 /// The step that a run is at: the first one that is not over.
@@ -101,9 +113,15 @@ impl Store {
     }
 
     /// Begins a plan that a person approved. One incident has one run at work.
-    pub fn start_run(&mut self, incident: i64, plan: &Plan, now: Millis) -> Result<Handled, Error> {
+    pub fn start_run(
+        &mut self,
+        incident: i64,
+        plan: &Plan,
+        by: &By,
+        now: Millis,
+    ) -> Result<Handled, Error> {
         let tx = Transaction::begin(&self.db)?;
-        let handled = self.begin(incident, plan, Actor::Person, now)?;
+        let handled = self.begin(incident, plan, by, now)?;
         tx.commit()?;
         Ok(handled)
     }
@@ -113,7 +131,7 @@ impl Store {
         &self,
         incident: i64,
         plan: &Plan,
-        actor: Actor,
+        by: &By,
         now: Millis,
     ) -> Result<Handled, Error> {
         let Some(one) = self.incident(incident)? else {
@@ -122,22 +140,14 @@ impl Store {
         if one.state == State::Resolved || self.active_run(incident)?.is_some() {
             return Ok(Handled::Elsewhere);
         }
-        let automatic = actor != Actor::Person;
-        let run = self.insert_run(
-            incident,
-            &plan.playbook,
-            plan.quiet_for,
-            automatic,
-            None,
-            now,
-        )?;
+        let run = self.insert_run(incident, &plan.playbook, plan.quiet_for, None, by, now)?;
         let steps = plan.steps.iter().map(|step| NewStep {
             task: &step.task,
             keep_going: step.keep_going,
             undoes: None,
         });
         self.insert_steps(run, steps)?;
-        self.put(incident, State::Running, None, actor, now)?;
+        self.put(incident, State::Running, None, &by.without_note(), now)?;
         Ok(Handled::Done)
     }
 
@@ -146,20 +156,24 @@ impl Store {
         incident: i64,
         playbook: &str,
         quiet_for: Option<Millis>,
-        automatic: bool,
         undoes: Option<i64>,
+        by: &By,
         now: Millis,
     ) -> Result<i64, Error> {
         let mut insert = self.db.prepare(
-            "INSERT INTO run(incident,playbook,state,quiet_for,started_at,automatic,undoes)
-             VALUES(?,?,'running',?,?,?,?) RETURNING number",
+            "INSERT INTO run(incident,playbook,state,quiet_for,started_at,automatic,undoes,
+                 actor,actor_name,note)
+             VALUES(?,?,'running',?,?,?,?,?,?,?) RETURNING number",
         )?;
         insert.bind((1, incident))?;
         insert.bind((2, playbook))?;
         insert.bind((3, quiet_for))?;
         insert.bind((4, now))?;
-        insert.bind((5, i64::from(automatic)))?;
+        insert.bind((5, i64::from(by.actor == Actor::Playbook)))?;
         insert.bind((6, undoes))?;
+        insert.bind((7, text(&by.actor)?.as_str()))?;
+        insert.bind((8, by.name.as_deref()))?;
+        insert.bind((9, by.note.as_deref()))?;
         insert.next()?;
         let run = insert.read(0)?;
         while insert.next()? != sqlite::State::Done {}
@@ -281,7 +295,7 @@ impl Store {
             Answer::Unknown(reason) => (StepState::Unknown, Some(reason)),
         };
         self.mark(run, step, state, reason, now)?;
-        self.note(run, step, state, reason, Actor::Playbook, now)?;
+        self.note(run, step, state, reason, &Actor::Playbook.into(), now)?;
         if !running {
             return Ok(());
         }
@@ -292,7 +306,7 @@ impl Store {
         if self.is_undo(run)? {
             return Ok(());
         }
-        self.put(incident, State::Waiting, None, Actor::Playbook, now)
+        self.put(incident, State::Waiting, None, &Actor::Playbook.into(), now)
     }
 
     /// Steps that were sent when the server stopped. Called once at the start.
@@ -335,7 +349,7 @@ impl Store {
         for (run, incident, again) in over {
             if again {
                 self.end(run, RunState::Recurred, now)?;
-                self.put(incident, State::Waiting, None, Actor::Playbook, now)?;
+                self.put(incident, State::Waiting, None, &Actor::Playbook.into(), now)?;
             } else {
                 self.complete(run, incident, now)?;
             }
@@ -351,6 +365,7 @@ impl Store {
         run: i64,
         step: i64,
         decision: Decision,
+        by: &By,
         now: Millis,
     ) -> Result<Handled, Error> {
         let tx = Transaction::begin(&self.db)?;
@@ -389,15 +404,13 @@ impl Store {
         self.db.execute(format!(
             "UPDATE run_step SET attempts=0 WHERE run={run} AND number={step}"
         ))?;
-        if decision.from != decision.to {
-            self.note(run, step, decision.to, None, Actor::Person, now)?;
-        }
+        self.note(run, step, decision.to, None, by, now)?;
         if run_state == RunState::Stopped {
             self.db.execute(format!(
                 "UPDATE run SET state='running',ended_at=NULL WHERE number={run}"
             ))?;
             if !undo {
-                self.put(incident, State::Running, None, Actor::Person, now)?;
+                self.put(incident, State::Running, None, &by.without_note(), now)?;
             }
         }
         self.advance(run, incident, now)?;
@@ -451,7 +464,13 @@ impl Store {
             return Ok(());
         }
         let verdict = Some(Verdict::Undecided);
-        self.put(incident, State::Resolved, verdict, Actor::Playbook, now)
+        self.put(
+            incident,
+            State::Resolved,
+            verdict,
+            &Actor::Playbook.into(),
+            now,
+        )
     }
 
     pub(super) fn end(&self, run: i64, state: RunState, now: Millis) -> Result<(), Error> {
@@ -511,18 +530,21 @@ impl Store {
         step: i64,
         state: StepState,
         reason: Option<Reason>,
-        actor: Actor,
+        by: &By,
         now: Millis,
     ) -> Result<(), Error> {
         let mut insert = self.db.prepare(
-            "INSERT INTO run_change(run,at,actor,step,state,reason) VALUES(?,?,?,?,?,?)",
+            "INSERT INTO run_change(run,at,actor,step,state,reason,actor_name,note)
+             VALUES(?,?,?,?,?,?,?,?)",
         )?;
         insert.bind((1, run))?;
         insert.bind((2, now))?;
-        insert.bind((3, text(&actor)?.as_str()))?;
+        insert.bind((3, text(&by.actor)?.as_str()))?;
         insert.bind((4, step))?;
         insert.bind((5, text(&state)?.as_str()))?;
         insert.bind((6, reason.map(|one| one.to_string()).as_deref()))?;
+        insert.bind((7, by.name.as_deref()))?;
+        insert.bind((8, by.note.as_deref()))?;
         insert.next()?;
         Ok(())
     }
@@ -531,7 +553,7 @@ impl Store {
     pub fn runs(&self, incident: i64, limit: usize) -> Result<Vec<Run>, Error> {
         let mut rows = self.db.prepare(
             "SELECT number,playbook,state,quiet_for,started_at,watched_from,ended_at,automatic,
-                 undoes FROM run WHERE incident=? ORDER BY number DESC LIMIT ?",
+                 undoes,actor,actor_name,note FROM run WHERE incident=? ORDER BY number DESC LIMIT ?",
         )?;
         rows.bind((1, incident))?;
         rows.bind((2, count(limit)))?;
@@ -548,6 +570,9 @@ impl Store {
                 ended_at: rows.read(6)?,
                 automatic: rows.read::<i64, _>(7)? != 0,
                 undoes: rows.read(8)?,
+                actor: value(&rows.read::<String, _>(9)?)?,
+                name: rows.read(10)?,
+                note: rows.read(11)?,
                 steps: self.run_steps(number)?,
                 changes: self.run_changes(number)?,
             });
@@ -576,7 +601,8 @@ impl Store {
 
     fn run_changes(&self, run: i64) -> Result<Vec<StepChange>, Error> {
         let mut rows = self.db.prepare(
-            "SELECT at,actor,step,state,reason FROM run_change WHERE run=? ORDER BY seq",
+            "SELECT at,actor,step,state,reason,actor_name,note FROM run_change
+             WHERE run=? ORDER BY seq",
         )?;
         rows.bind((1, run))?;
         let mut changes = Vec::new();
@@ -587,6 +613,8 @@ impl Store {
                 step: rows.read(2)?,
                 state: value(&rows.read::<String, _>(3)?)?,
                 reason: rows.read(4)?,
+                name: rows.read(5)?,
+                note: rows.read(6)?,
             });
         }
         Ok(changes)

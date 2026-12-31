@@ -203,13 +203,15 @@ pub fn held(id: &str) -> &'static str {
     }
 }
 
-/// Who changed something.
-pub fn who(actor: &str) -> &'static str {
-    match actor {
+/// Who changed something: the person by name, if it is known.
+pub fn who(actor: &str, name: Option<&str>) -> String {
+    let kind = match actor {
         "person" => "사람",
+        "program" => "API",
         "playbook" => "플레이북",
         _ => "상관분석",
-    }
+    };
+    name.unwrap_or(kind).to_owned()
 }
 
 pub fn severity(id: &str) -> (&'static str, usize) {

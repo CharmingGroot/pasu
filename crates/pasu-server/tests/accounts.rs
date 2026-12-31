@@ -100,6 +100,11 @@ async fn an_account_opens_a_session_that_can_do_what_the_token_can() {
     let stop = json!({"stopped": true});
     let changed = server.status("PATCH", "/v1/automation", &token, stop);
     assert_eq!(changed.await, 200);
+    let (_, _, switch) = server.ask("GET", "/v1/automation", API, json!(0)).await;
+    assert_eq!(
+        (&switch["actor"], &switch["name"]),
+        (&json!("person"), &json!("김 a"))
+    );
 
     let other = server.sign_in("김 a", PASSWORD).await.unwrap();
     let left = server.status("DELETE", "/v1/session", &token, json!(0));
