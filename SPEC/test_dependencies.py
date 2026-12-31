@@ -154,6 +154,8 @@ class CompositionTest(unittest.TestCase):
             "pasu-audit --features journal": (audit | self.journal, {"storage": True}),
             "pasu-proxy --no-default-features --features journal":
                 (proxy | audit | self.journal, {"storage": True, "network": True}),
+            "pasu-proxy --no-default-features --features otel":
+                (proxy | audit | {"opentelemetry-otlp"}, net),
             "pasu-cli":
                 (self.linux | {"pasu-cli", "pasu-events", "pasu-observe", "pasu-integrity"},
                  {"network": True, "kernel": True}),

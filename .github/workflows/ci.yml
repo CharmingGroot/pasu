@@ -51,7 +51,8 @@ jobs:
           cargo clippy --locked -p pasu-server --all-targets -- -D warnings
           cargo test --locked -p pasu-audit --features journal
           cargo clippy --locked -p pasu-audit --features journal --all-targets -- -D warnings
-          cargo clippy --locked -p pasu-proxy --features journal --all-targets -- -D warnings
+          cargo clippy --locked -p pasu-proxy --features journal,otel --all-targets -- -D warnings
+          cargo clippy --locked -p pasu-audit --features otel --all-targets -- -D warnings
       - name: fmt
         run: cargo fmt --all --check
       # default-members only (core, rules, ui, audit, proxy). The eBPF stack needs nightly +
@@ -105,7 +106,7 @@ jobs:
         run: |
           cargo test -p pasu-egress --lib
           cargo test -p pasu-cli
-          cargo build -p pasu-cli --features journal
+          cargo build -p pasu-cli --features journal,otel
 
   ebpf-e2e:
     name: eBPF E2E (linux)

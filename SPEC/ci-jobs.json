@@ -58,13 +58,13 @@
         "pasu-server",
         "pasu-ui"
       ],
-      "features": "defaults; pasu-audit journal, otel; pasu-proxy journal, no defaults, pii-kr only, presidio only",
+      "features": "defaults; pasu-audit journal, otel; pasu-proxy journal, otel, no defaults, pii-kr only, presidio only",
       "inputs": ["SPEC/**"],
       "produces": "none"
     },
     "ebpf": {
       "crates": ["pasu-cli", "pasu-egress"],
-      "features": "defaults; pasu-cli journal",
+      "features": "defaults; pasu-cli journal, otel",
       "inputs": [],
       "produces": "none"
     },

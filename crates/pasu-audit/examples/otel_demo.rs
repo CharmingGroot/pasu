@@ -1,7 +1,7 @@
 //! Emit a few pasu verdicts as OTLP spans, for E2E against a real collector.
 //!
-//!   # terminal 1: an OTLP collector on :4317 (debug exporter prints spans)
-//!   docker run --rm -p 4317:4317 otel/opentelemetry-collector:latest
+//!   # terminal 1: an OTLP collector on :4318 (debug exporter prints spans)
+//!   docker run --rm -p 4318:4318 otel/opentelemetry-collector:latest
 //!   # terminal 2:
 //!   cargo run -p pasu-audit --features otel --example otel_demo
 //!
@@ -9,19 +9,15 @@
 //! collector output. Run without a collector and it still exits cleanly —
 //! telemetry never blocks the guard.
 
-use std::sync::Arc;
-
 use pasu_audit::OtelSink;
 use pasu_core::{AuditRecord, AuditSink, Event, EventKind, Verdict};
 
-#[tokio::main(flavor = "multi_thread")]
-async fn main() {
+fn main() {
     let endpoint = std::env::var("OTEL_EXPORTER_OTLP_ENDPOINT")
-        .unwrap_or_else(|_| "http://127.0.0.1:4317".to_string());
+        .unwrap_or_else(|_| "http://127.0.0.1:4318".to_string());
     println!("exporting demo spans to {endpoint}");
 
-    let sink: Arc<dyn AuditSink> =
-        Arc::new(OtelSink::new(Some(&endpoint)).expect("build OTLP exporter"));
+    let sink = OtelSink::new(Some(&endpoint)).expect("build OTLP exporter");
 
     let decisions = [
         (
@@ -56,9 +52,6 @@ async fn main() {
         println!("emitted: {layer} -> {verdict:?}");
     }
 
-    // Give the batch processor a moment, then drop the sink — OtelSink::drop
-    // runs shutdown(), flushing buffered spans to the collector.
-    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
-    drop(sink);
-    println!("done (spans flushed on shutdown)");
+    let stats = sink.finish();
+    println!("sent {}, lost {}", stats.sent, stats.lost);
 }

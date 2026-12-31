@@ -23,7 +23,7 @@ pub use journal::{add_journal, JournalError, JournalSink};
 #[cfg(feature = "otel")]
 pub mod otel;
 #[cfg(feature = "otel")]
-pub use otel::OtelSink;
+pub use otel::{add_otel, OtelSink, OtelStats};
 
 use std::io::Write;
 use std::sync::Mutex;
