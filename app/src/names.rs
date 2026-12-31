@@ -12,6 +12,7 @@ pub const PLUG: &str = "M9 3v5M15 3v5M6 8h12v3a6 6 0 0 1-12 0zM12 17v4";
 pub const BACK: &str = "M14 6l-6 6 6 6";
 pub const CLOSE: &str = "M6 6l12 12M18 6 6 18";
 pub const WIDEN: &str = "M8 8l-4 4 4 4M16 8l4 4-4 4M4 12h16";
+pub const NARROW: &str = "M3 12h6M6 9l3 3-3 3M21 12h-6M18 9l-3 3 3 3";
 pub const OFFLINE: &str = "M3.5 9.5c5-4.5 12-4.5 17 0M7 13c3-2.5 7-2.5 10 0M12 17.5v.1M4.5 4l15 16";
 
 const TOOL: &str = "M4 5h16v14H4zM8 10l2.5 2.5L8 15M13 15h3.5";

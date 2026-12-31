@@ -67,6 +67,14 @@ pub struct IncidentTotal {
     pub bars: Vec<i64>,
 }
 
+/// Incidents that a rule is a part of, counted as in [`IncidentTotal`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct StateCount {
+    pub waiting: i64,
+    pub running: i64,
+    pub resolved: i64,
+}
+
 struct Added {
     seq: i64,
     at: Millis,
@@ -407,6 +415,30 @@ impl Store {
             });
         }
         Ok(changes)
+    }
+
+    pub(super) fn incidents_by_rule(
+        &self,
+        since: Millis,
+    ) -> Result<BTreeMap<String, StateCount>, Error> {
+        let mut rows = self.db.prepare(
+            "SELECT rule,state,count(DISTINCT incident) FROM incident
+             JOIN incident_finding ON incident=incident.number
+             JOIN finding ON finding.number=finding
+             WHERE state<>'resolved' OR state_since>=? GROUP BY rule,state",
+        )?;
+        rows.bind((1, since))?;
+        let mut counts: BTreeMap<String, StateCount> = BTreeMap::new();
+        while rows.next()? == sqlite::State::Row {
+            let count = counts.entry(rows.read(0)?).or_default();
+            let count = match value(&rows.read::<String, _>(1)?)? {
+                State::Waiting => &mut count.waiting,
+                State::Running => &mut count.running,
+                State::Resolved => &mut count.resolved,
+            };
+            *count = rows.read(2)?;
+        }
+        Ok(counts)
     }
 
     pub(super) fn incident_total(&self, bars: Bars) -> Result<IncidentTotal, Error> {

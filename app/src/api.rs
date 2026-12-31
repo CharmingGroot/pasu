@@ -155,8 +155,19 @@ pub struct Rule {
     pub creates: String,
     pub findings: i64,
     pub bars: Vec<i64>,
+    /// An older server does not count them.
+    #[serde(default)]
+    pub incidents: StateCount,
     pub waiting: i64,
     pub skipped: Option<String>,
+}
+
+/// Incidents that a rule is a part of.
+#[derive(Clone, Copy, Default, PartialEq, Deserialize)]
+pub struct StateCount {
+    pub waiting: i64,
+    pub running: i64,
+    pub resolved: i64,
 }
 
 #[derive(Clone, PartialEq, Deserialize)]

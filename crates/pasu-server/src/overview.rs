@@ -8,7 +8,7 @@ use crate::correlate::Correlation;
 use crate::event::Millis;
 use crate::ingest::Source;
 use crate::normalize::Group;
-use crate::store::{Bars, Flow, IncidentTotal, Totals, TALLY_PERIOD};
+use crate::store::{Bars, Flow, IncidentTotal, StateCount, Totals, TALLY_PERIOD};
 
 const MINUTE: Millis = 60 * 1000;
 const HOUR: Millis = 60 * MINUTE;
@@ -84,6 +84,7 @@ pub struct RuleTotal {
     pub findings: i64,
     /// The same findings, by the time of their last event.
     pub bars: Vec<i64>,
+    pub incidents: StateCount,
     /// Entities with an event that a match can still use.
     pub waiting: usize,
     /// Matches that a later event can still prevent.
@@ -142,6 +143,10 @@ impl Overview {
             .map(|(findings, rule)| RuleTotal {
                 findings: findings.iter().flatten().sum(),
                 bars: findings.unwrap_or_else(|| vec![0; bars.count]),
+                incidents: totals
+                    .incidents_by_rule
+                    .remove(&rule.name)
+                    .unwrap_or_default(),
                 waiting: status.waiting.get(&rule.name).copied().unwrap_or(0),
                 candidates: status
                     .candidates

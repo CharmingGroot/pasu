@@ -1,12 +1,12 @@
 //! The frame of all screens: the menu, the connection and shared parts.
 
 mod events;
+mod flows;
 mod incidents;
 mod keys;
 mod moving;
 mod parts;
 mod status;
-mod wide;
 
 use std::time::Duration;
 

@@ -3,7 +3,7 @@
 use leptos::ev;
 use leptos::prelude::*;
 
-use crate::layout::{Frame, Layout};
+use crate::layout::{columns, Columns, Frame, Layout, Region};
 use crate::motion::{self, Moment};
 
 /// The system asks for less motion.
@@ -85,6 +85,87 @@ impl Moving {
             frame
         });
         Self { moment, layout }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+struct Turn {
+    from: Columns,
+    before: Option<Region>,
+    to: Option<Region>,
+    k: f64,
+}
+
+/// The columns of the main screen, which move when a region opens.
+#[derive(Clone, Copy)]
+pub struct Spread {
+    pub columns: Memo<Columns>,
+    turn: RwSignal<Turn>,
+}
+
+impl Spread {
+    pub fn new(frame: RwSignal<Frame>, open: Signal<Option<Region>>) -> Self {
+        let turn = RwSignal::new(Turn {
+            from: columns(frame.get_untracked().width, None),
+            before: None,
+            to: None,
+            k: 1.0,
+        });
+        let now_at = Memo::new(move |_| {
+            let to = |turn: Turn| columns(frame.get().width, turn.to);
+            match turn.get() {
+                turn if turn.k >= 1.0 => to(turn),
+                turn => turn.from.mix(to(turn), motion::ease(turn.k)),
+            }
+        });
+        let running = StoredValue::new(false);
+        let start = StoredValue::new(0.0);
+        Effect::new(move |_| {
+            let to = open.get();
+            let last = turn.get_untracked();
+            if last.to == to {
+                return;
+            }
+            let still = calm();
+            turn.set(Turn {
+                from: now_at.get_untracked(),
+                before: last.to,
+                to,
+                k: if still { 1.0 } else { 0.0 },
+            });
+            start.set_value(now());
+            if still || running.get_value() {
+                return;
+            }
+            running.set_value(true);
+            each_frame(move || {
+                // Nothing is left when the screen was closed.
+                let Some(start) = start.try_get_value() else {
+                    return false;
+                };
+                let k = ((now() - start) / motion::SPREAD).min(1.0);
+                turn.update(|turn| turn.k = k);
+                running.set_value(k < 1.0);
+                k < 1.0
+            });
+        });
+        Self {
+            columns: now_at,
+            turn,
+        }
+    }
+
+    /// How far a region is open, from 0 to 1.
+    pub fn of(self, region: Region) -> f64 {
+        let turn = self.turn.get();
+        let k = motion::ease(turn.k);
+        if turn.to == Some(region) {
+            k
+        } else if turn.before == Some(region) {
+            1.0 - k
+        } else {
+            0.0
+        }
     }
 }
 

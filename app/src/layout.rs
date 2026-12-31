@@ -1,9 +1,10 @@
 //! Where everything is drawn. No DOM, so it can be tested without a browser.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::Write;
 
 use crate::data::Model;
-use crate::motion::Ribbon;
+use crate::motion::{mix, Ribbon};
 use crate::names;
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
@@ -15,6 +16,27 @@ pub enum Key {
     Rule(usize),
     /// The rows of one list that do not fit: a connector group, kinds or rules.
     Rest(usize),
+    /// Incidents in a state, in the order of `names::STATES`.
+    State(usize),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Region {
+    Connectors,
+    Kinds,
+    Rules,
+    Incidents,
+}
+
+impl Region {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Connectors => "커넥터",
+            Self::Kinds => "이벤트",
+            Self::Rules => "상관분석",
+            Self::Incidents => "인시던트",
+        }
+    }
 }
 
 pub const REST_KINDS: usize = 3;
@@ -58,6 +80,8 @@ pub struct Layout {
     slots: BTreeMap<Key, Key>,
     /// Kinds and the rules that read them.
     pub links: BTreeSet<(Key, Key)>,
+    /// How many incidents of each state a rule is a part of.
+    pub outs: BTreeMap<(Key, usize), u64>,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -202,8 +226,14 @@ impl Layout {
                 let kind = out.slot(Key::Kind(*kind));
                 out.links.insert((kind, key));
             }
+            for (state, _) in names::STATES.iter().enumerate() {
+                let count = ids.iter().map(|i| model.rules[*i].incidents[state]).sum();
+                if count > 0 {
+                    out.outs.insert((key, state), count);
+                }
+            }
         }
-        out.ribbons(model, frame.width);
+        out.ribbons(model);
         out
     }
 
@@ -231,11 +261,21 @@ impl Layout {
                     .map(|(_, to)| *to),
             );
         };
-        if self.rules.contains(&key) {
-            for (kind, _) in self.links.iter().filter(|(_, rule)| *rule == key) {
+        let before = |out: &mut BTreeSet<Key>, rule: Key| {
+            for (kind, _) in self.links.iter().filter(|(_, to)| *to == rule) {
                 out.insert(*kind);
-                into(&mut out, *kind);
+                into(out, *kind);
             }
+        };
+        if let Key::State(state) = key {
+            for (rule, _) in self.outs.keys().filter(|(_, to)| *to == state) {
+                out.insert(*rule);
+                before(&mut out, *rule);
+            }
+            return out;
+        }
+        if self.rules.contains(&key) {
+            before(&mut out, key);
         } else if self.kinds.contains(&key) {
             into(&mut out, key);
             onward(&mut out, key);
@@ -245,7 +285,21 @@ impl Layout {
                 onward(&mut out, *kind);
             }
         }
+        let states = self.outs.keys().filter(|(rule, _)| out.contains(rule));
+        let states: Vec<_> = states.map(|(_, state)| Key::State(*state)).collect();
+        out.extend(states);
         out
+    }
+
+    /// The upper and the lower end of the lines that leave a connector.
+    pub fn outlet(&self, connector: Key) -> Option<(f64, f64)> {
+        let bands = self.bands.iter().filter(|(key, _)| key.0 == connector);
+        bands
+            .map(|(_, band)| {
+                let half = band.shape.wide.0.max(1.2) / 2.0;
+                (band.shape.y.0 - half, band.shape.y.0 + half)
+            })
+            .reduce(|a, b| (a.0.min(b.0), a.1.max(b.1)))
     }
 
     fn push(&mut self, row: Row) {
@@ -282,7 +336,8 @@ impl Layout {
         rows
     }
 
-    fn ribbons(&mut self, model: &Model, width: f64) {
+    /// Lines without a place from left to right: the columns can move.
+    fn ribbons(&mut self, model: &Model) {
         let mut sums: BTreeMap<(Key, Key), (u64, bool)> = BTreeMap::new();
         for flow in &model.flows {
             let from = self.slot(Key::Connector(flow.from));
@@ -322,7 +377,6 @@ impl Layout {
             .iter()
             .map(|(key, sum)| (*key, self.rows[key].y - sum * scale * narrow(key) / 2.0))
             .collect();
-        let (x0, x1) = (columns(width).ribbon, columns(width).kinds - 6.0);
         let mut got = Vec::new();
         for (key, (count, grew)) in bands {
             let a = (count as f64).sqrt() * scale;
@@ -335,7 +389,7 @@ impl Layout {
             *top += a;
             *end += b;
             let shape = Ribbon {
-                x: (x0, x1),
+                x: (0.0, 0.0),
                 y: (y0 + a / 2.0, y1 + b / 2.0),
                 wide: (a, b),
             };
@@ -360,7 +414,11 @@ impl Layout {
     }
 }
 
+/// Where the columns begin and end, from left to right. Outside of the width,
+/// a column is not visible.
+#[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Columns {
+    pub connectors: f64,
     pub ribbon: f64,
     pub kinds: f64,
     pub kinds_end: f64,
@@ -368,18 +426,82 @@ pub struct Columns {
     pub incidents: f64,
 }
 
-pub fn columns(width: f64) -> Columns {
-    // The lists of kinds and rules need their names more than a narrow window
-    // needs gaps.
-    let kinds = width * 0.325;
-    let kinds_end = (width * 0.475).max(kinds + 180.0);
-    Columns {
-        ribbon: (width * 0.155).max(212.0),
-        kinds,
-        kinds_end,
-        rules: kinds_end + width * 0.02,
-        incidents: (width * 0.78).max((width - 190.0).min(kinds_end + 330.0)),
+impl Columns {
+    pub fn mix(self, to: Self, k: f64) -> Self {
+        Self {
+            connectors: mix(self.connectors, to.connectors, k),
+            ribbon: mix(self.ribbon, to.ribbon, k),
+            kinds: mix(self.kinds, to.kinds, k),
+            kinds_end: mix(self.kinds_end, to.kinds_end, k),
+            rules: mix(self.rules, to.rules, k),
+            incidents: mix(self.incidents, to.incidents, k),
+        }
     }
+}
+
+/// The columns when `open` has the most room. The order stays, so that the
+/// lines between them stay lines.
+pub fn columns(width: f64, open: Option<Region>) -> Columns {
+    const EDGE: f64 = 26.0;
+    let gap = (width * 0.035).max(36.0);
+    let ribbon = (width * 0.155).max(212.0);
+    match open {
+        Some(Region::Connectors) => Columns {
+            connectors: EDGE,
+            ribbon: width * 0.5,
+            kinds: width - (width * 0.2).max(220.0),
+            kinds_end: width + 8.0,
+            rules: width + gap,
+            incidents: width * 1.4,
+        },
+        Some(Region::Kinds) => Columns {
+            connectors: EDGE,
+            ribbon,
+            kinds: width * 0.325,
+            kinds_end: width + 8.0,
+            rules: width + gap,
+            incidents: width * 1.4,
+        },
+        Some(Region::Rules) => {
+            let kinds_end = EDGE + (width * 0.16).max(190.0);
+            Columns {
+                connectors: EDGE - width * 0.4,
+                ribbon: ribbon - width * 0.4,
+                kinds: EDGE,
+                kinds_end,
+                rules: kinds_end + (width * 0.09).max(60.0),
+                incidents: width - 190.0,
+            }
+        }
+        // The lists of kinds and rules need their names more than a narrow
+        // window needs gaps.
+        Some(Region::Incidents) | None => {
+            let kinds = width * 0.325;
+            let kinds_end = (width * 0.475).max(kinds + 180.0);
+            Columns {
+                connectors: EDGE,
+                ribbon,
+                kinds,
+                kinds_end,
+                rules: kinds_end + gap,
+                incidents: (width * 0.78).max((width - 190.0).min(kinds_end + 330.0)),
+            }
+        }
+    }
+}
+
+/// Bars on a line at `base`, as one shape.
+pub fn bars(values: &[i64], (left, width): (f64, f64), base: f64, height: f64) -> String {
+    let most = values.iter().copied().max().unwrap_or(0).max(1) as f64;
+    let step = width / values.len().max(1) as f64;
+    let wide = if step > 3.0 { step - 1.0 } else { step };
+    let mut out = format!("M{left:.1} {base:.1}h{width:.1}v.6h-{width:.1}Z");
+    for (at, value) in values.iter().enumerate().filter(|(_, value)| **value > 0) {
+        let tall = (*value as f64 / most * height).max(1.5);
+        let x = left + step * at as f64;
+        let _ = write!(out, "M{x:.1} {base:.1}v-{tall:.1}h{wide:.1}v{tall:.1}Z");
+    }
+    out
 }
 
 /// Shares `slots` between lists. A list keeps two rows: one and the rest.
@@ -468,5 +590,39 @@ mod tests {
         assert!(related.contains(&Key::Kind(1)) && related.contains(&Key::Kind(2)));
         assert!(related.iter().any(|key| matches!(key, Key::Connector(_))));
         assert!(!related.contains(&Key::Rule(1)));
+        // Rule 0 has only a resolved incident, rule 1 only waiting ones.
+        assert!(related.contains(&Key::State(2)) && !related.contains(&Key::State(0)));
+        let waiting = layout.related(Key::State(0));
+        assert!(waiting.contains(&Key::Rule(1)) && !waiting.contains(&Key::Rule(0)));
+    }
+
+    #[test]
+    fn bars_share_the_width_and_the_largest_is_the_highest() {
+        assert_eq!(
+            bars(&[0, 2, 1], (10.0, 30.0), 20.0, 16.0),
+            "M10.0 20.0h30.0v.6h-30.0ZM20.0 20.0v-16.0h9.0v16.0ZM30.0 20.0v-8.0h9.0v8.0Z"
+        );
+    }
+
+    #[test]
+    fn columns_stay_in_order_while_a_region_opens() {
+        let regions = [Region::Connectors, Region::Kinds, Region::Rules];
+        for width in [900.0, 1376.0, 2500.0] {
+            for open in regions {
+                for step in 0..=10 {
+                    let k = f64::from(step) / 10.0;
+                    let c = columns(width, None).mix(columns(width, Some(open)), k);
+                    let order = [
+                        c.connectors,
+                        c.ribbon,
+                        c.kinds,
+                        c.kinds_end,
+                        c.rules,
+                        c.incidents,
+                    ];
+                    assert!(order.is_sorted(), "{open:?} {width} {k}: {order:?}");
+                }
+            }
+        }
     }
 }

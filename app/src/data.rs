@@ -10,6 +10,9 @@ pub struct Connector {
     pub icon: &'static str,
     pub group: usize,
     pub silent: bool,
+    pub quarantined: i64,
+    pub last: Option<i64>,
+    pub bars: Vec<i64>,
 }
 
 #[derive(Clone, PartialEq)]
@@ -17,6 +20,7 @@ pub struct Kind {
     pub id: String,
     pub name: String,
     pub icon: &'static str,
+    pub bars: Vec<i64>,
 }
 
 #[derive(Clone, PartialEq)]
@@ -26,7 +30,13 @@ pub struct Rule {
     /// Kinds of events that lead to a result, also through another rule.
     pub kinds: Vec<usize>,
     pub icons: Vec<&'static str>,
+    /// What the kinds of its conditions are called, in their order.
+    pub conditions: Vec<String>,
     pub findings: u64,
+    /// Incidents by state, in the order of `names::STATES`.
+    pub incidents: [u64; 3],
+    pub waiting: i64,
+    pub bars: Vec<i64>,
     pub grew: bool,
 }
 
@@ -45,10 +55,19 @@ pub struct Model {
     pub kinds: Vec<Kind>,
     pub rules: Vec<Rule>,
     pub flows: Vec<Flow>,
+    /// Events without a kind.
+    pub unclassified: Vec<i64>,
 }
 
 impl Model {
     pub fn new(now: &Overview, before: Option<&Overview>) -> Self {
+        let bars = |of: &dyn Fn(&crate::api::Flow) -> bool| {
+            sum(now
+                .flows
+                .iter()
+                .filter(|flow| of(flow))
+                .map(|flow| &flow.bars))
+        };
         let mut connectors: Vec<_> = now
             .connectors
             .iter()
@@ -60,6 +79,9 @@ impl Model {
                     icon,
                     group: names::group(&one.group),
                     silent: one.silent,
+                    quarantined: one.quarantined,
+                    last: one.last_received_at,
+                    bars: bars(&|flow| flow.connector == one.name),
                 }
             })
             .collect();
@@ -92,6 +114,7 @@ impl Model {
                     id: (*id).clone(),
                     name,
                     icon,
+                    bars: bars(&|flow| flow.kind.as_ref() == Some(*id)),
                 }
             })
             .collect();
@@ -120,7 +143,15 @@ impl Model {
                         .filter_map(|id| ids.iter().position(|kind| kind == id))
                         .collect(),
                     icons: rule.reads.iter().map(|id| now.names.kind(id).1).collect(),
+                    conditions: rule.reads.iter().map(|id| now.names.kind(id).0).collect(),
                     findings: count(rule.findings),
+                    incidents: [
+                        count(rule.incidents.waiting),
+                        count(rule.incidents.running),
+                        count(rule.incidents.resolved),
+                    ],
+                    waiting: rule.waiting,
+                    bars: rule.bars.clone(),
                     grew: before.is_some_and(|before| {
                         let same = before.rules.iter().find(|one| one.name == rule.name);
                         same.map_or(0, |one| one.findings) < rule.findings
@@ -152,11 +183,13 @@ impl Model {
                 })
             })
             .collect();
+        let unclassified = bars(&|flow| flow.kind.is_none());
         Self {
             connectors,
             kinds,
             rules,
             flows,
+            unclassified,
         }
     }
 }
@@ -193,6 +226,9 @@ pub mod tests {
                     icon: "",
                     group: i * 3 / connectors,
                     silent: i == 3,
+                    quarantined: 0,
+                    last: None,
+                    bars: vec![1, 2],
                 })
                 .collect(),
             kinds: (0..kinds)
@@ -200,6 +236,7 @@ pub mod tests {
                     id: text(i),
                     name: text(i),
                     icon: "",
+                    bars: vec![1, 2],
                 })
                 .collect(),
             rules: (0..rules)
@@ -208,10 +245,15 @@ pub mod tests {
                     name: text(i),
                     kinds: vec![(i + 1) % kinds, (i + 2) % kinds],
                     icons: vec!["", ""],
+                    conditions: vec![text(i + 1), text(i + 2)],
                     findings: i as u64,
+                    incidents: [i as u64, 0, u64::from(i == 0)],
+                    waiting: 0,
+                    bars: vec![0, i as i64],
                     grew: false,
                 })
                 .collect(),
+            unclassified: vec![1, 2],
             flows: (0..connectors)
                 .flat_map(|from| {
                     [Some(from % kinds), Some((from * 7 + 2) % kinds), None]
@@ -256,6 +298,9 @@ pub mod tests {
         let kinds: Vec<_> = model.kinds.iter().map(|kind| kind.id.as_str()).collect();
         assert_eq!(kinds, ["login_failed", "old"]);
         assert_eq!(model.rules[0].findings, 3);
+        assert_eq!(model.rules[0].conditions, ["login_failed"]);
+        assert_eq!(model.connectors[0].bars, [7]);
+        assert_eq!(model.kinds[0].bars, [5]);
         assert!(!model.rules[0].grew);
         // The second rule needs what the first one makes of failed logins.
         assert_eq!(model.rules[1].kinds, [0]);
