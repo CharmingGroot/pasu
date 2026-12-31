@@ -93,6 +93,7 @@ svg .big { font-size: 34px; font-weight: 300; letter-spacing: -.03em; animation:
 .k:hover .ic, .k.on .ic { stroke: var(--text); stroke-width: 1.6; }
 .bar { fill: var(--sub); opacity: .75; }
 .k:hover .bar, .k.on .bar { fill: var(--text); }
+.bar.own, .k:hover .bar.own, .k.on .bar.own { fill: currentColor; }
 svg.f .k, .band, .wire, .out, .node { transition: opacity .2s; }
 .fade { opacity: .3; }
 .band.fade, .node.fade, .out.fade, .wire.fade { opacity: .1; }

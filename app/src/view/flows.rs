@@ -5,13 +5,17 @@ use leptos::prelude::*;
 
 use super::moving::Spread;
 use super::Shared;
-use crate::layout::{bars, Columns, Frame, Key, Layout, Region, Row, REST_KINDS, REST_RULES};
+use crate::layout::{
+    bars, Columns, Frame, Key, Layout, Region, Row, REST_KINDS, REST_RULES, RULE_GAP,
+};
 use crate::motion::{ease, Moment, Ribbon};
 use crate::names;
 use crate::text::{self, number, short, time};
 
 const MAX_ICONS: usize = 3;
 const TAIL: usize = 7;
+/// Those that open within the picture.
+const REGIONS: [Region; 3] = [Region::Connectors, Region::Kinds, Region::Rules];
 
 #[derive(Clone, Copy)]
 pub struct Act {
@@ -61,6 +65,15 @@ pub fn Flows(act: Act) -> impl IntoView {
     };
     let lit = move |keys: &[Key]| related.with(Option::is_some) && !faded(keys);
     let cols = spread.columns;
+    // An open region is alone. The others and the lines leave.
+    let part = move |own: Option<Region>| {
+        move || {
+            let others = REGIONS.into_iter().filter(|one| Some(*one) != own);
+            let open = others.map(|one| spread.of(one)).fold(0.0, f64::max);
+            (1.0 - 1.5 * open).max(0.0)
+        }
+    };
+    let away = move |own: Option<Region>| move || part(own)() == 0.0;
     let ends = move |at: usize| 100.0 + at as f64 * ((frame.get().height - 160.0) / 2.0).min(150.0);
     // A new result counts when it has reached the incidents.
     let counts = Memo::new(move |before: Option<&[i64; 3]>| match before {
@@ -99,18 +112,16 @@ pub fn Flows(act: Act) -> impl IntoView {
                     <rect width="2" height="6" fill="var(--dim)"/>
                 </pattern>
             </defs>
+            <g opacity=part(None)>
             <rect x=move || cols.get().kinds - 14.0 width=move || cols.get().kinds_end - cols.get().kinds + 14.0 height="100%" fill="var(--rail)"/>
             <rect x=move || cols.get().incidents width="100%" height="100%" fill="var(--rail)"/>
+            </g>
             <Title act region=Region::Connectors x=Signal::derive(move || cols.get().connectors) end=Signal::derive(move || cols.get().kinds - 14.0)/>
             <Title act region=Region::Kinds x=Signal::derive(move || cols.get().kinds) end=Signal::derive(move || cols.get().kinds_end)/>
             <Title act region=Region::Rules x=Signal::derive(move || cols.get().rules) end=Signal::derive(move || cols.get().incidents)/>
             <Title act region=Region::Incidents x=Signal::derive(move || cols.get().incidents + 24.0)
                 end=Signal::derive(move || frame.get().width.max(cols.get().incidents + 150.0) - 8.0)/>
-            <For each=move || layout.with(|layout| layout.heads.clone()) key=|head| (head.0, head.1 as i64, head.2) let:head>
-                <text class="g" x=move || cols.get().connectors y=head.1>{names::GROUPS[head.0]}</text>
-                <text class="g" x=move || cols.get().ribbon - 14.0 y=head.1 text-anchor="end"
-                    opacity=move || 1.0 - spread.of(Region::Connectors)>{number(head.2 as i64)}</text>
-            </For>
+            <g opacity=part(None) class:gone=away(None)>
             <For each=move || layout.with(|layout| layout.bands.keys().copied().collect::<Vec<_>>()) key=|key| *key let:key>
                 {
                     let band = Memo::new(move |_| layout.with(|layout| layout.bands.get(&key).cloned()));
@@ -137,8 +148,6 @@ pub fn Flows(act: Act) -> impl IntoView {
             </For>
             <Moves act/>
             <For each=move || layout.with(|layout| layout.left.clone()) key=|key| *key let:key>
-                <Item key act faded=Signal::derive(move || faded(&[key])) x=Signal::derive(move || cols.get().connectors)
-                    width=Signal::derive(move || cols.get().ribbon - cols.get().connectors)/>
                 // Where the lines of a connector leave its row.
                 <rect class="node" class:fade=move || faded(&[key]) width="5" x=move || cols.get().ribbon - 5.0
                     y=move || layout.with(|layout| layout.outlet(key).map(|ends| ends.0))
@@ -147,10 +156,6 @@ pub fn Flows(act: Act) -> impl IntoView {
                         Key::Connector(at) if silent(at) => "var(--dim)".to_owned(),
                         _ => format!("var(--g{})", layout.with(|layout| layout.rows.get(&key).map_or(0, |row| row.group))),
                     }/>
-            </For>
-            <For each=move || layout.with(|layout| layout.kinds.clone()) key=|key| *key let:key>
-                <Item key act faded=Signal::derive(move || faded(&[key])) x=Signal::derive(move || cols.get().kinds)
-                    width=Signal::derive(move || cols.get().kinds_end - cols.get().kinds)/>
             </For>
             <For each=move || layout.with(|layout| layout.rules.clone()) key=|key| *key let:key>
                 // The way of a next result, and of the incidents there are.
@@ -165,8 +170,6 @@ pub fn Flows(act: Act) -> impl IntoView {
                         </Show>
                     }
                 }).collect_view()}
-                <Item key act faded=Signal::derive(move || faded(&[key])) x=Signal::derive(move || cols.get().rules)
-                    width=Signal::derive(move || cols.get().incidents - cols.get().rules - 56.0)/>
             </For>
             {names::STATES.into_iter().enumerate().map(|(at, (state, name, _))| view! {
                 <g class="k" class:fade=move || faded(&[Key::State(at)]) role="button" tabindex="0" aria-label=name
@@ -186,11 +189,35 @@ pub fn Flows(act: Act) -> impl IntoView {
                     }
                 </g>
             }).collect_view()}
+            </g>
+            <g opacity=part(Some(Region::Connectors)) class:gone=away(Some(Region::Connectors))>
+            <For each=move || layout.with(|layout| layout.heads.clone()) key=|head| (head.0, head.1 as i64, head.2) let:head>
+                <text class="g" x=move || cols.get().connectors y=head.1>{names::GROUPS[head.0]}</text>
+                <text class="g" x=move || cols.get().ribbon - 14.0 y=head.1 text-anchor="end"
+                    opacity=move || 1.0 - spread.of(Region::Connectors)>{number(head.2 as i64)}</text>
+            </For>
+            <For each=move || layout.with(|layout| layout.left.clone()) key=|key| *key let:key>
+                <Item key act faded=Signal::derive(move || faded(&[key])) x=Signal::derive(move || cols.get().connectors)
+                    width=Signal::derive(move || cols.get().ribbon - cols.get().connectors)/>
+            </For>
+            </g>
+            <g opacity=part(Some(Region::Kinds)) class:gone=away(Some(Region::Kinds))>
+            <For each=move || layout.with(|layout| layout.kinds.clone()) key=|key| *key let:key>
+                <Item key act faded=Signal::derive(move || faded(&[key])) x=Signal::derive(move || cols.get().kinds)
+                    width=Signal::derive(move || cols.get().kinds_end - cols.get().kinds)/>
+            </For>
+            </g>
+            <g opacity=part(Some(Region::Rules)) class:gone=away(Some(Region::Rules))>
+            <For each=move || layout.with(|layout| layout.rules.clone()) key=|key| *key let:key>
+                <Item key act faded=Signal::derive(move || faded(&[key])) x=Signal::derive(move || cols.get().rules)
+                    width=Signal::derive(move || cols.get().incidents - cols.get().rules - RULE_GAP)/>
+            </For>
+            </g>
         </svg>
     }
 }
 
-/// kinds to the rule under the pointer.
+/// What passes over the lines when something new arrived.
 #[component]
 fn Moves(act: Act) -> impl IntoView {
     let Act { layout, moment, .. } = act;
@@ -347,6 +374,10 @@ fn Title(act: Act, region: Region, x: Signal<f64>, end: Signal<f64>) -> impl Int
         }
         wide.update(|wide| *wide = (*wide != Some(region)).then_some(region));
     };
+    let left = move |own: bool| {
+        let others = REGIONS.into_iter().filter(|one| !own || *one != region);
+        (1.0 - 1.5 * others.map(|one| act.spread.of(one)).fold(0.0, f64::max)).max(0.0)
+    };
     let cells = move || Cells::new(region, act.spread.columns.get());
     let label = move |name: &'static str, at: fn(&Cells) -> f64, anchor: &'static str| {
         view! { <text class="g" x=move || x.get() + at(&cells()) y="43" text-anchor=anchor>{name}</text> }
@@ -366,7 +397,7 @@ fn Title(act: Act, region: Region, x: Signal<f64>, end: Signal<f64>) -> impl Int
         }
         .into_any(),
         Region::Rules => view! {
-            {move || (cells().bars.1 > 0.0).then(|| label("추이", |one| one.bars.0, "start"))}
+            {label("추이", |one| one.bars.0, "start")}
             {label("결과", |one| one.count, "end")}
             {label("상관분석 중", |one| one.last, "end")}
         }
@@ -374,11 +405,12 @@ fn Title(act: Act, region: Region, x: Signal<f64>, end: Signal<f64>) -> impl Int
         Region::Incidents => ().into_any(),
     };
     view! {
-        <text class="h" x=x y="24">{region.name()}</text>
+        // The heading of the page names an open region.
+        <text class="h" x=x y="24" opacity=move || left(false)>{region.name()}</text>
         <g opacity=move || act.spread.of(region)>{labels}</g>
-        <g class="k" class:on=pressed role="button" tabindex="0" aria-pressed=move || pressed().to_string()
+        <g class="k" class:gone=move || left(true) == 0.0 opacity=move || left(true) role="button" tabindex="0" aria-pressed=move || pressed().to_string()
             aria-label=format!("{} 넓게 보기", region.name())
-            transform=move || format!("translate({:.1} 9)", end.get() - 32.0)
+            transform=move || format!("translate({:.1} 9)", end.get().min(act.frame.get().width - 8.0) - 32.0)
             on:keydown=move |event| if event.key() == "Enter" { toggle() }
             on:click=move |event| { event.stop_propagation(); toggle() }>
             <rect class="hit" x="-5" y="-5" width="28" height="28" rx="6"/>
@@ -391,7 +423,7 @@ fn Title(act: Act, region: Region, x: Signal<f64>, end: Signal<f64>) -> impl Int
 struct Cells {
     /// Where the name has to end.
     name: f64,
-    /// Left end and width. No width when there is no room.
+    /// Left end and width.
     bars: (f64, f64),
     count: f64,
     third: f64,
@@ -410,27 +442,15 @@ impl Cells {
         match region {
             Region::Connectors => {
                 let width = cols.ribbon - cols.connectors;
-                place(width, 0.31, (0.33, 0.25), 0.69, 0.79, width - 18.0)
+                place(width, 0.2, (0.22, 0.42), 0.74, 0.83, width - 10.0)
             }
             Region::Kinds => {
                 let width = cols.kinds_end - cols.kinds;
-                place(width, 0.24, (0.26, 0.3), 0.64, 0.69, width - 12.0)
+                place(width, 0.2, (0.22, 0.42), 0.72, 0.75, width - 12.0)
             }
             Region::Rules | Region::Incidents => {
-                let width = cols.incidents - cols.rules - 56.0;
-                let bars = if width > 520.0 {
-                    (0.6, 0.18)
-                } else {
-                    (0.0, 0.0)
-                };
-                place(
-                    width,
-                    0.58,
-                    bars,
-                    if width > 520.0 { 0.87 } else { 0.76 },
-                    0.0,
-                    width - 8.0,
-                )
+                let width = cols.incidents - cols.rules - RULE_GAP;
+                place(width, 0.42, (0.44, 0.34), 0.86, 0.0, width - 10.0)
             }
         }
     }
@@ -565,10 +585,10 @@ fn Item(
             </Show>
             <Show when=move || 0.0 < wide.get()>
                 <g opacity=wide>
-                    <path class="bar" d=move || {
-                        let tall = (get(|row| row.h) - 10.0).clamp(12.0, 34.0);
+                    <path class="bar" class:own=region == Region::Connectors d=move || {
+                        let tall = (get(|row| row.h) - 10.0).clamp(12.0, 48.0);
                         let place = cells().bars;
-                        more.with(|more| if place.1 > 0.0 && !more.bars.is_empty() { bars(&more.bars, place, tall / 2.0, tall) } else { String::new() })
+                        more.with(|more| if !more.bars.is_empty() { bars(&more.bars, place, tall / 2.0, tall) } else { String::new() })
                     }/>
                     {move || (rule && !one_line()).then(|| view! {
                         <text class="s" x=text y="15">{move || more.with(|more| short(&more.below, room()))}</text>

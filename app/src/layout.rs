@@ -439,6 +439,9 @@ impl Columns {
     }
 }
 
+/// Between the rows of the rules and the incidents.
+pub const RULE_GAP: f64 = 56.0;
+
 /// The columns when `open` has the most room. The order stays, so that the
 /// lines between them stay lines.
 pub fn columns(width: f64, open: Option<Region>) -> Columns {
@@ -446,33 +449,31 @@ pub fn columns(width: f64, open: Option<Region>) -> Columns {
     let gap = (width * 0.035).max(36.0);
     let ribbon = (width * 0.155).max(212.0);
     match open {
+        // The open one takes the whole width, the others are beside the picture.
         Some(Region::Connectors) => Columns {
             connectors: EDGE,
-            ribbon: width * 0.5,
-            kinds: width - (width * 0.2).max(220.0),
-            kinds_end: width + 8.0,
-            rules: width + gap,
-            incidents: width * 1.4,
+            ribbon: width - EDGE,
+            kinds: width + gap,
+            kinds_end: width * 1.2,
+            rules: width * 1.3,
+            incidents: width * 1.6,
         },
         Some(Region::Kinds) => Columns {
-            connectors: EDGE,
-            ribbon,
-            kinds: width * 0.325,
-            kinds_end: width + 8.0,
+            connectors: EDGE - width * 0.5,
+            ribbon: ribbon - width * 0.5,
+            kinds: EDGE,
+            kinds_end: width - EDGE,
             rules: width + gap,
             incidents: width * 1.4,
         },
-        Some(Region::Rules) => {
-            let kinds_end = EDGE + (width * 0.16).max(190.0);
-            Columns {
-                connectors: EDGE - width * 0.4,
-                ribbon: ribbon - width * 0.4,
-                kinds: EDGE,
-                kinds_end,
-                rules: kinds_end + (width * 0.09).max(60.0),
-                incidents: width - 190.0,
-            }
-        }
+        Some(Region::Rules) => Columns {
+            connectors: EDGE - width * 0.7,
+            ribbon: ribbon - width * 0.7,
+            kinds: -width * 0.3,
+            kinds_end: -gap,
+            rules: EDGE,
+            incidents: width + RULE_GAP - EDGE,
+        },
         // The lists of kinds and rules need their names more than a narrow
         // window needs gaps.
         Some(Region::Incidents) | None => {
