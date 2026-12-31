@@ -109,32 +109,32 @@ impl Names {
             }
             for (id, label) in &names.kinds {
                 if !kinds.contains(id) {
-                    warnings.push(format!("{from}: names.yaml: no event is a `{id}`"));
+                    warnings.push(format!("{from}/names.yaml: no event is a `{id}`"));
                 }
                 let known = out.kinds.entry(id.clone()).or_insert_with(|| label.clone());
                 if known != label {
                     warnings.push(format!(
-                        "{from}: names.yaml: another connector calls `{id}` \"{}\"",
+                        "{from}/names.yaml: another connector calls `{id}` \"{}\"",
                         known.name
                     ));
                 }
             }
             for (id, label) in &names.rules {
                 if !rules.iter().any(|rule| rule.name == *id) {
-                    warnings.push(format!("{from}: names.yaml: there is no rule `{id}`"));
+                    warnings.push(format!("{from}/names.yaml: there is no rule `{id}`"));
                 }
                 out.rules.entry(id.clone()).or_insert_with(|| label.clone());
             }
             for (id, label) in &names.playbooks {
                 if !playbooks.names().contains(&id.as_str()) {
-                    warnings.push(format!("{from}: names.yaml: there is no playbook `{id}`"));
+                    warnings.push(format!("{from}/names.yaml: there is no playbook `{id}`"));
                 }
                 let known = out.playbooks.entry(id.clone());
                 known.or_insert_with(|| label.clone());
             }
             for (id, label) in &names.actions {
                 if !connector.actions().contains_key(id) {
-                    warnings.push(format!("{from}: names.yaml: there is no action `{id}`"));
+                    warnings.push(format!("{from}/names.yaml: there is no action `{id}`"));
                 }
                 out.actions.insert(format!("{from}.{id}"), label.clone());
             }

@@ -12,6 +12,8 @@ use crate::bus::Bus;
 use crate::event::{Millis, Outcome, Raw};
 use crate::ingest::Source;
 use crate::log;
+use crate::normalize::Connector;
+use crate::setup::Current;
 use crate::store::Error;
 
 const BATCH: usize = 256;
@@ -23,13 +25,13 @@ const MAX_AHEAD: Millis = 5 * 60 * 1000;
 /// the next start. `normalized` is notified after every batch.
 pub async fn normalize(
     bus: Bus,
-    sources: Arc<BTreeMap<String, Source>>,
+    current: Arc<Current>,
     normalized: Arc<Notify>,
     mut stop: watch::Receiver<bool>,
 ) {
     while !*stop.borrow() {
-        let (work, with) = (bus.clone(), Arc::clone(&sources));
-        let done = tokio::task::spawn_blocking(move || step(&work, &with)).await;
+        let (work, setup) = (bus.clone(), current.get());
+        let done = tokio::task::spawn_blocking(move || step(&work, &setup.sources)).await;
         let pause = match done {
             Ok(Ok(0)) => None,
             Ok(Ok(_)) => {
@@ -64,20 +66,23 @@ pub fn step(bus: &Bus, sources: &BTreeMap<String, Source>) -> Result<usize, Erro
     let outcomes: Vec<_> = bus
         .read(BATCH)?
         .into_iter()
-        .map(|(seq, raw)| (seq, outcome(sources, &raw)))
+        .map(|(seq, raw)| {
+            let outcome = match sources.get(&raw.connector) {
+                Some(source) => outcome(&source.connector, &raw),
+                None => Outcome::Quarantined {
+                    reason: "the connector is not configured".into(),
+                },
+            };
+            (seq, outcome)
+        })
         .collect();
     bus.finish(&outcomes)?;
     Ok(outcomes.len())
 }
 
 /// A record that cannot be processed must not stop the ones behind it.
-fn outcome(sources: &BTreeMap<String, Source>, raw: &Raw) -> Outcome {
-    let Some(source) = sources.get(&raw.connector) else {
-        return Outcome::Quarantined {
-            reason: "the connector is not configured".into(),
-        };
-    };
-    let outcome = catch_unwind(AssertUnwindSafe(|| source.connector.normalize(raw)));
+pub(crate) fn outcome(connector: &Connector, raw: &Raw) -> Outcome {
+    let outcome = catch_unwind(AssertUnwindSafe(|| connector.normalize(raw)));
     match outcome {
         Ok(outcome) => with_plausible_time(outcome),
         Err(_) => Outcome::Quarantined {

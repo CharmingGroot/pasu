@@ -17,12 +17,11 @@ use opentelemetry_proto::tonic::common::v1::{any_value::Value as Any, AnyValue, 
 use opentelemetry_proto::tonic::logs::v1::{LogRecord, ResourceLogs, ScopeLogs};
 use pasu_server::api::{router, App};
 use pasu_server::bus::Bus;
-use pasu_server::config::Config;
-use pasu_server::correlate::Correlation;
 use pasu_server::ingest::Source;
 use pasu_server::log;
 use pasu_server::normalize::Connector;
 use pasu_server::otlp::{self, Encoding, Signal};
+use pasu_server::setup::{Current, Setup};
 use pasu_server::store::{Filter, Page, Store};
 use pasu_server::token::Token;
 use pasu_server::worker::step;
@@ -55,7 +54,7 @@ impl Server {
                     .join("connectors")
                     .join(name);
                 let source = Source {
-                    connector: Connector::load(&bundle).unwrap(),
+                    connector: Arc::new(Connector::load(&bundle).unwrap()),
                     token: Token::new(TOKEN).unwrap(),
                     silent_after: None,
                     actions: None,
@@ -63,15 +62,13 @@ impl Server {
                 (name.to_owned(), source)
             })
             .into();
-        let detector = Config::detector(&sources).unwrap();
+        let setup = Setup::new(sources, 60).ok().unwrap();
         let app = App {
-            names: pasu_server::names::Names::default(),
-            playbooks: Arc::default(),
+            current: Arc::new(Current::new(setup)),
+            correlate: Arc::default(),
             respond: Arc::default(),
             bus: Bus::new(Arc::clone(&store), max_pending),
             store,
-            sources: Arc::new(sources),
-            correlation: Arc::new(Correlation::new(detector, 60)),
             token: Token::new("api-token-api-token-api-token-api-token").unwrap(),
             started_at: log::now(),
         };
@@ -206,7 +203,7 @@ async fn spans_become_events_in_every_form_and_only_once() {
         }
         assert_eq!(server.pending(), 2);
     }
-    step(&server.0.bus, &server.0.sources).unwrap();
+    step(&server.0.bus, &server.0.current.get().sources).unwrap();
     let events = server
         .0
         .store

@@ -7,6 +7,7 @@
 pub mod api;
 pub mod asset;
 pub mod bus;
+pub mod change;
 pub mod config;
 pub mod correlate;
 pub mod detect;
@@ -22,6 +23,7 @@ pub mod playbook;
 pub mod respond;
 pub mod run;
 pub mod search;
+pub mod setup;
 pub mod store;
 pub mod token;
 pub mod webhook;

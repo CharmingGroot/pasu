@@ -84,6 +84,16 @@ All notable changes to pasu are documented here. The format follows
   and addresses of its events, and how many events of each kind, instead of the
   one entity that the rule compared. `GET /v1/incidents` has them as `targets`
   and `kinds`. The database moves to schema 4.
+- **Connector bundles can be changed while `pasu-server` runs.** Every bundle
+  in use is stored as a revision. `POST /v1/connectors/{name}/checks` names
+  what is wrong with a changed one by file and line, and otherwise reads the
+  last records with it to say which kinds would differ.
+  `POST /v1/connectors/{name}/revisions` stores it and uses it for the next
+  events. A playbook that would then start without a person needs its name in
+  the request. `GET /v1/setup` has all connectors, rules and playbooks. After
+  such a change the files of the directory no longer count at a start;
+  `pasu-server import` takes them again and `pasu-server export` writes the
+  bundles in use. The database moves to schema 8.
 - **What a playbook did can be taken back.** An action of a connector names
   its opposite, as in `block-source: { target: src_ip, undo: unblock-source }`.
   Once a run is over, a person can approve the opposite steps in reverse

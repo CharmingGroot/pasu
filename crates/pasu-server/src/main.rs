@@ -1,14 +1,14 @@
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
-use anyhow::{anyhow, Context, Result};
+use anyhow::{anyhow, bail, Context, Result};
 use clap::{Parser, Subcommand};
 use pasu_server::api::{router, App};
 use pasu_server::bus::{lock, Bus};
-use pasu_server::config::Config;
-use pasu_server::correlate::{self, Correlation};
-use pasu_server::names::Names;
+use pasu_server::config::{Config, Start};
+use pasu_server::correlate;
 use pasu_server::respond::{self, Responder};
+use pasu_server::setup::Current;
 use pasu_server::store::{restore, verify, Store};
 use pasu_server::token::Token;
 use pasu_server::{log, webhook, worker};
@@ -34,6 +34,23 @@ enum Command {
         #[arg(long)]
         config: PathBuf,
     },
+    /// Take bundles from their directories, also those that were changed over
+    /// the API. The server must be stopped.
+    Import {
+        #[arg(long)]
+        config: PathBuf,
+        /// Only this one of those that were changed over the API. Can be given
+        /// several times.
+        #[arg(long)]
+        connector: Vec<String>,
+    },
+    /// Write the bundles that a stopped server uses, each to a new directory.
+    Export {
+        #[arg(long)]
+        config: PathBuf,
+        #[arg(long)]
+        to: PathBuf,
+    },
     /// Copy the database of a stopped server and check the copy.
     Backup {
         #[arg(long)]
@@ -55,32 +72,59 @@ fn main() -> Result<()> {
         Command::Serve { config } => serve(&load(&config)?),
         Command::Check { config } => {
             let config = load(&config)?;
-            let api = token(&config)?;
-            let sources = config.sources(&api).map_err(|error| anyhow!(error))?;
-            let detector = Config::detector(&sources).map_err(|error| anyhow!(error))?;
+            let Start { setup, .. } = start(&config, None, |_| false)?;
             println!(
-                "{} connectors, {} event kinds in rules: ok",
-                sources.len(),
-                detector.kinds().len()
+                "{} connectors, {} rules: ok",
+                setup.sources.len(),
+                setup.correlation.rules().len()
             );
-            for source in sources.values() {
-                for warning in source.connector.warnings() {
-                    println!("warning: {}: {warning}", source.connector.name());
-                }
-            }
-            let (playbooks, warnings) =
-                Config::playbooks(&sources, &detector).map_err(|error| anyhow!(error))?;
-            for one in playbooks.automatic() {
+            for one in setup.playbooks.automatic() {
                 let actions = match &one.actions[..] {
                     [] => "asks no connector".to_owned(),
                     actions => format!("asks for {}", actions.join(", ")),
                 };
                 println!("runs without approval: {}, {actions}", one.name);
             }
-            let connectors = sources.values().map(|source| &source.connector);
-            let (_, more) = Names::new(connectors, &detector.rules(), &playbooks);
-            for warning in warnings.into_iter().chain(more) {
+            for warning in setup.warnings {
                 println!("warning: {warning}");
+            }
+            Ok(())
+        }
+        Command::Import { config, connector } => {
+            let config = load(&config)?;
+            let mut store = Store::open(&config.database).context("the database")?;
+            let take = |name: &str| connector.is_empty() || connector.iter().any(|one| one == name);
+            let start = start(&config, Some(&store), take)?;
+            if let Some(unknown) = connector
+                .iter()
+                .find(|name| !start.setup.sources.contains_key(*name))
+            {
+                bail!("no connector is named `{unknown}`");
+            }
+            start.save(&mut store, log::now())?;
+            for (name, _) in &start.taken {
+                println!("{name}: taken");
+            }
+            println!(
+                "{} of {} changed",
+                start.taken.len(),
+                start.setup.sources.len()
+            );
+            Ok(())
+        }
+        Command::Export { config, to } => {
+            let config = load(&config)?;
+            let store = Store::open(&config.database).context("the database")?;
+            std::fs::create_dir_all(&to).with_context(|| to.display().to_string())?;
+            for name in store.newest_revisions()?.into_keys() {
+                let Some((revision, files)) = store.revision(&name)? else {
+                    continue;
+                };
+                let directory = to.join(&name);
+                files
+                    .write(&directory)
+                    .with_context(|| directory.display().to_string())?;
+                println!("{name}: revision {}", revision.number);
             }
             Ok(())
         }
@@ -98,21 +142,19 @@ fn load(path: &std::path::Path) -> Result<Config> {
     Config::load(path).map_err(|error| anyhow!(error))
 }
 
+fn start(config: &Config, store: Option<&Store>, take: impl Fn(&str) -> bool) -> Result<Start> {
+    let start = config.start(&token(config)?, store, take);
+    start.map_err(|error| anyhow!(error))
+}
+
 fn token(config: &Config) -> Result<Token> {
     Token::from_file(&config.api_token_file).map_err(|error| anyhow!(error))
 }
 
 #[tokio::main]
 async fn serve(config: &Config) -> Result<()> {
-    let token = token(config)?;
-    let sources = Arc::new(config.sources(&token).map_err(|error| anyhow!(error))?);
-    let detector = Config::detector(&sources).map_err(|error| anyhow!(error))?;
-    let connectors = sources.values().map(|source| &source.connector);
-    let (playbooks, _) = Config::playbooks(&sources, &detector).map_err(|error| anyhow!(error))?;
-    let (names, _) = Names::new(connectors, &detector.rules(), &playbooks);
-    let playbooks = Arc::new(playbooks);
-    let correlation = Arc::new(Correlation::new(detector, config.lateness_seconds));
     let store = Store::open(&config.database).context("the database")?;
+    let start = start(config, Some(&store), |_| false)?;
     let store = Arc::new(Mutex::new(store));
     let bus = Bus::new(Arc::clone(&store), config.max_pending);
 
@@ -124,29 +166,35 @@ async fn serve(config: &Config) -> Result<()> {
         "listening",
         json!({"address": listener.local_addr()?.to_string()}),
     );
-    lock(&store)
-        .set_automatic(&playbooks.automatic(), log::now())
-        .context("the automatic playbooks")?;
+    start
+        .save(&mut lock(&store), log::now())
+        .context("the bundles")?;
+    for name in &start.setup.passed_over {
+        log::info(
+            "the directory has other files than the server uses",
+            json!({"connector": name}),
+        );
+    }
+    let current = Arc::new(Current::new(start.setup));
     let (stop, stopped) = watch::channel(false);
     let normalized = Arc::new(Notify::new());
     let normalizer = tokio::spawn(worker::normalize(
         bus.clone(),
-        Arc::clone(&sources),
+        Arc::clone(&current),
         Arc::clone(&normalized),
         stopped.clone(),
     ));
     let correlator = tokio::spawn(correlate::run(
-        Arc::clone(&correlation),
+        Arc::clone(&current),
         Arc::clone(&store),
-        normalized,
+        Arc::clone(&normalized),
         stopped.clone(),
     ));
     let wake = Arc::new(Notify::new());
     let responder = tokio::spawn(respond::run(
         Arc::new(Responder {
             store: Arc::clone(&store),
-            sources: Arc::clone(&sources),
-            playbooks: Arc::clone(&playbooks),
+            current: Arc::clone(&current),
             client: webhook::client().context("the client for actions")?,
         }),
         Arc::clone(&wake),
@@ -156,12 +204,10 @@ async fn serve(config: &Config) -> Result<()> {
     let app = Arc::new(App {
         store,
         bus,
-        sources,
-        correlation,
-        names,
-        playbooks,
+        current,
         respond: wake,
-        token,
+        correlate: normalized,
+        token: token(config)?,
         started_at: log::now(),
     });
     axum::serve(listener, router(app))

@@ -6,7 +6,7 @@ use moldette::config::{Config, ExampleEntry, Examples, ExpectedStatus, ExpectedV
 use moldette::{Pipeline, Response, Timestamp, Value};
 
 use super::check::Checked;
-use super::{context, Connector};
+use super::{context, Connector, CLASSIFIER};
 use crate::event::{Millis, Outcome, Raw};
 
 /// 2026-01-01T00:00:00Z. The same for every run, so that an example whose
@@ -64,7 +64,7 @@ pub(super) fn run(
     }
     Ok(untested
         .into_iter()
-        .map(|rule| format!("no example for the classification rule `{rule}`"))
+        .map(|rule| format!("{CLASSIFIER}: no example for the classification rule `{rule}`"))
         .collect())
 }
 
@@ -111,8 +111,14 @@ fn check(
     for (name, expected) in &example.fields {
         let is_unread = *expected != ExpectedValue::Absent && unread.contains(name);
         if is_unread || !is_expected(expected, mapped.get(name), times) {
-            let got = if is_unread { None } else { mapped.get(name) };
-            return Err(format!("{name}: expected {expected:?}, got {got:?}"));
+            let got = mapped.get(name).filter(|_| !is_unread);
+            let got = got.map_or_else(|| "nothing".to_owned(), written);
+            let expected = match expected {
+                ExpectedValue::Text(text) => format!("`{text}`"),
+                ExpectedValue::List(texts) => format!("`{}`", texts.join(", ")),
+                _ => "nothing".to_owned(),
+            };
+            return Err(format!("{name}: expected {expected}, got {got}"));
         }
     }
     Ok(Some(outcome))
@@ -140,6 +146,22 @@ fn is_expected(expected: &ExpectedValue, value: Option<&Value<'_>>, times: &Pipe
         }
         _ => false,
     }
+}
+
+/// A value as a message shows it.
+fn written(value: &Value<'_>) -> String {
+    fn plain(value: &Value<'_>) -> String {
+        match value {
+            Value::Str(value) => value.to_string(),
+            Value::Int(value) => value.to_string(),
+            Value::Float(value) => value.to_string(),
+            Value::Bool(value) => value.to_string(),
+            Value::Ip(value) => value.to_string(),
+            Value::List(values) => values.iter().map(plain).collect::<Vec<_>>().join(", "),
+            _ => format!("{value:?}"),
+        }
+    }
+    format!("`{}`", plain(value))
 }
 
 fn is_value(text: &str, value: &Value<'_>, times: &Pipeline) -> bool {

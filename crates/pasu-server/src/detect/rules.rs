@@ -39,6 +39,8 @@ pub(super) struct Fact {
     pub(super) reads: Vec<String>,
     /// The kind of the event it creates, in contrast to a rule with a `cause`.
     pub(super) creates: Option<String>,
+    /// The name of its file.
+    pub(super) file: String,
 }
 
 impl Facts {
@@ -174,6 +176,7 @@ fn facts(set: &RuleSet, texts: &BTreeMap<String, (&str, Rule)>) -> Result<Facts,
             preventable,
             reads,
             creates: text.emit.as_ref().map(|emit| emit.kind.clone()),
+            file: (*file).to_owned(),
         };
         rules.insert(rule.id().to_owned(), fact);
     }
