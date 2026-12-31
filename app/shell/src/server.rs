@@ -26,6 +26,8 @@ pub enum Resource {
         connector: Option<String>,
         kind: Option<String>,
         period: Period,
+        /// Several with a comma between them.
+        severity: Option<String>,
         /// Words to find.
         q: Option<String>,
         before: Option<i64>,
@@ -34,15 +36,22 @@ pub enum Resource {
     /// Newest first.
     Incidents {
         state: Option<State>,
+        /// Several with a comma between them, as in the next three.
+        severity: Option<String>,
+        kind: Option<String>,
+        /// States of the last playbook, or `none`.
+        run: Option<String>,
+        verdict: Option<String>,
         /// Words to find.
         q: Option<String>,
         before: Option<i64>,
         limit: u32,
     },
-    /// How many events of a period have the words.
+    /// How many events of a period are found.
     Flows {
         period: Period,
-        q: String,
+        severity: Option<String>,
+        q: Option<String>,
     },
     Incident {
         number: i64,
@@ -225,16 +234,27 @@ impl Server {
         let newest = ("order", "newest".to_owned());
         match resource {
             Resource::Overview { period } => self.get("v1/overview", &[period.query()]),
-            Resource::Flows { period, q } => self.get("v1/flows", &[period.query(), ("q", q)]),
+            Resource::Flows {
+                period,
+                severity,
+                q,
+            } => {
+                let mut query = vec![period.query()];
+                query.extend(severity.map(|some| ("severity", some)));
+                query.extend(q.map(|words| ("q", words)));
+                self.get("v1/flows", &query)
+            }
             Resource::Events {
                 connector,
                 kind,
                 period,
+                severity,
                 q,
                 before,
                 limit,
             } => {
                 let mut query = vec![newest, ("limit", limit.to_string()), period.query()];
+                query.extend(severity.map(|some| ("severity", some)));
                 query.extend(q.map(|words| ("q", words)));
                 query.extend(connector.map(|name| ("connector", name)));
                 query.extend(kind.map(|name| ("kind", name)));
@@ -243,12 +263,27 @@ impl Server {
             }
             Resource::Incidents {
                 state,
+                severity,
+                kind,
+                run,
+                verdict,
                 q,
                 before,
                 limit,
             } => {
                 let mut query = vec![newest, ("limit", limit.to_string())];
-                query.extend(q.map(|words| ("q", words)));
+                let narrow = [
+                    ("severity", severity),
+                    ("kind", kind),
+                    ("run", run),
+                    ("verdict", verdict),
+                    ("q", q),
+                ];
+                query.extend(
+                    narrow
+                        .into_iter()
+                        .filter_map(|(name, some)| Some((name, some?))),
+                );
                 query.extend(state.map(|state| {
                     let name = match state {
                         State::Waiting => "waiting",
@@ -437,26 +472,46 @@ mod tests {
 
     #[test]
     fn a_resource_becomes_one_address_and_text_stays_text() {
-        let (address, asked) = answer(vec!["200 []", "200 {}"]);
+        let (address, asked) = answer(vec!["200 []", "200 {}", "200 []", "200 {}"]);
         let server = Server::new(&address, " token\n").unwrap();
         let events = Resource::Events {
             connector: Some("a&kind=b".into()),
             kind: Some(String::new()),
             period: Period::Week,
+            severity: Some("high,low".into()),
             q: Some("10% 로".into()),
             before: Some(7),
             limit: 50,
         };
         assert_eq!(server.read(events).unwrap(), "[]");
         server.read(Resource::Incident { number: 3 }).unwrap();
+        let incidents = Resource::Incidents {
+            state: Some(State::Waiting),
+            severity: None,
+            kind: Some("a,b".into()),
+            run: Some("none".into()),
+            verdict: None,
+            q: None,
+            before: None,
+            limit: 9,
+        };
+        server.read(incidents).unwrap();
+        let assets = Resource::Assets {
+            q: Some("a b".into()),
+        };
+        server.read(assets).unwrap();
         let asked = asked.join().unwrap();
         assert!(asked[0].starts_with(
-            "GET /v1/events?order=newest&limit=50&period=week&q=10%25+%EB%A1%9C&connector=a%26kind%3Db&kind=&before=7 "
+            "GET /v1/events?order=newest&limit=50&period=week&severity=high%2Clow&q=10%25+%EB%A1%9C&connector=a%26kind%3Db&kind=&before=7 "
         ));
         assert!(asked[0]
             .to_ascii_lowercase()
             .contains("authorization: bearer token\r\n"));
         assert!(asked[1].starts_with("GET /v1/incidents/3 "));
+        assert!(asked[2].starts_with(
+            "GET /v1/incidents?order=newest&limit=9&kind=a%2Cb&run=none&state=waiting "
+        ));
+        assert!(asked[3].starts_with("GET /v1/assets?q=a+b "));
     }
 
     #[test]

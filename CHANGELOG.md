@@ -110,6 +110,12 @@ All notable changes to pasu are documented here. The format follows
   names that the screen shows. `GET /v1/flows` counts what was found by
   connector and kind. Events can also be narrowed by `period`. Whole numbers
   in an event no longer end in `.0`.
+- **The lists have a filter next to the search.** Incidents are narrowed by
+  severity, state of the playbook, verdict and kinds of events, events by
+  severity, and assets by team, check and severity of their incidents.
+  `GET /v1/incidents` takes `severity`, `kind`, `run` and `verdict`, and
+  `GET /v1/events` and `GET /v1/flows` take `severity`, with a comma between
+  several values.
 - **`pasu-server` keeps assets, and the desktop app shows them as a graph.** A
   connector with `assets` in its `connector.yaml` describes devices, accounts
   and agents instead of events, and `asset-list` reads them from a CSV file.

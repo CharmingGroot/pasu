@@ -14,10 +14,10 @@ use std::path::{Path, PathBuf};
 use sqlite::{Connection, OpenFlags, State, Statement};
 
 use crate::detect::Match;
-use crate::event::{Event, Millis, Outcome, Raw};
+use crate::event::{Event, Millis, Outcome, Raw, Severity};
 use crate::search::Search;
 pub use automatic::Switch;
-pub use incidents::{IncidentTotal, StateCount, Stepped};
+pub use incidents::{IncidentFilter, IncidentTotal, StateCount, Stepped};
 pub use runs::Handled;
 
 const APPLICATION: i64 = 0x5053_5256;
@@ -250,6 +250,8 @@ pub struct Filter {
     /// Empty for events that no classification rule applied to.
     pub kind: Option<String>,
     pub since: Option<Millis>,
+    /// Any of these. Goes as far back as a search.
+    pub severity: Vec<Severity>,
     /// Goes from the start of the page only so far back.
     pub search: Option<Search>,
 }
@@ -614,10 +616,13 @@ impl Store {
         if filter.since.is_some() {
             sql += "event.occurred_at>=?5 AND ";
         }
+        if !filter.severity.is_empty() {
+            sql += search::OF_SEVERITY;
+        }
         if let Some(search) = &filter.search {
             sql += &search::event_condition(search);
         }
-        if filter.since.is_some() || filter.search.is_some() {
+        if filter.since.is_some() || filter.search.is_some() || !filter.severity.is_empty() {
             sql += &format!(
                 "event.seq>min(?1,(SELECT max(seq) FROM event)+1)-{}-1 AND ",
                 search::REACH
@@ -641,6 +646,7 @@ impl Store {
         if let Some(since) = filter.since {
             rows.bind((5, since))?;
         }
+        search::bind_severity(&mut rows, &filter.severity)?;
         if let Some(search) = &filter.search {
             search::bind(&mut rows, search, false)?;
         }

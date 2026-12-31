@@ -9,6 +9,7 @@ use super::search::{bind, incident_condition};
 use super::{count, numbered, Bars, Error, Page, Store, Transaction};
 use crate::event::{Event, Millis, Severity};
 use crate::incident::{Actor, Change, Incident, Named, State, Step, Verdict, JOIN_WITHIN, NAMED};
+use crate::run::RunState;
 use crate::search::Search;
 
 pub(super) const TABLES: &str = "
@@ -46,6 +47,57 @@ pub(super) const TABLES: &str = "
         verdict TEXT);
     CREATE INDEX incident_change_by_incident ON incident_change(incident);
 ";
+
+/// Which incidents a list has. One of the values of each field that has some.
+#[derive(Clone, Debug, Default)]
+pub struct IncidentFilter {
+    pub state: Option<State>,
+    pub severity: Vec<Severity>,
+    pub verdicts: Vec<Verdict>,
+    /// Kinds of its events.
+    pub kinds: Vec<String>,
+    /// The state of the last playbook, or `None` for an incident without one.
+    pub runs: Vec<Option<RunState>>,
+    pub search: Option<Search>,
+}
+
+impl IncidentFilter {
+    /// The number of the value, the condition that reads it and the value.
+    fn lists(&self) -> Result<Vec<(usize, &'static str, String)>, Error> {
+        let runs: Vec<_> = self
+            .runs
+            .iter()
+            .map(|run| run.as_ref().map_or_else(|| Ok("none".to_owned()), text))
+            .collect::<Result<_, _>>()?;
+        let mut lists = vec![
+            (
+                4,
+                "severity IN (SELECT value FROM json_each(?4)) AND ",
+                serde_json::to_string(&self.severity)?,
+            ),
+            (
+                5,
+                "verdict IN (SELECT value FROM json_each(?5)) AND ",
+                serde_json::to_string(&self.verdicts)?,
+            ),
+            (
+                6,
+                "EXISTS(SELECT 1 FROM incident_part AS part WHERE part.incident=incident.number
+                     AND field='kind' AND value IN (SELECT value FROM json_each(?6))) AND ",
+                serde_json::to_string(&self.kinds)?,
+            ),
+            (
+                7,
+                "coalesce((SELECT run.state FROM run WHERE run.incident=incident.number
+                     ORDER BY run.number DESC LIMIT 1),'none')
+                     IN (SELECT value FROM json_each(?7)) AND ",
+                serde_json::to_string(&runs)?,
+            ),
+        ];
+        lists.retain(|(_, _, values)| values != "[]");
+        Ok(lists)
+    }
+}
 
 /// What the events of an incident are about, counted when they are added: the
 /// lists ask for it every few seconds. The kind of an event is a field too.
@@ -391,18 +443,15 @@ impl Store {
 
     pub fn incident(&self, number: i64) -> Result<Option<Incident>, Error> {
         let page = Page::After(number.saturating_sub(1), 1);
-        let one = self.incidents(page, None, None)?.pop();
+        let one = self.incidents(page, &IncidentFilter::default())?.pop();
         Ok(one.filter(|one| one.number == number))
     }
 
-    pub fn incidents(
-        &self,
-        page: Page,
-        state: Option<State>,
-        search: Option<&Search>,
-    ) -> Result<Vec<Incident>, Error> {
-        let mut only = state.map_or("", |_| "state=?3 AND ").to_owned();
-        if let Some(search) = search {
+    pub fn incidents(&self, page: Page, wanted: &IncidentFilter) -> Result<Vec<Incident>, Error> {
+        let lists = wanted.lists()?;
+        let mut only = wanted.state.map_or("", |_| "state=?3 AND ").to_owned();
+        only.extend(lists.iter().map(|(_, condition, _)| *condition));
+        if let Some(search) = &wanted.search {
             only += &incident_condition(search);
         }
         let mut rows = self.db.prepare(format!(
@@ -412,10 +461,13 @@ impl Store {
             page.sql("number")
         ))?;
         page.bind(&mut rows)?;
-        if let Some(state) = state {
+        if let Some(state) = wanted.state {
             rows.bind((3, text(&state)?.as_str()))?;
         }
-        if let Some(search) = search {
+        for (place, _, values) in &lists {
+            rows.bind((*place, values.as_str()))?;
+        }
+        if let Some(search) = &wanted.search {
             bind(&mut rows, search, true)?;
         }
         let mut rules = self.db.prepare(

@@ -8,6 +8,7 @@ mod incidents;
 mod keys;
 mod moving;
 mod parts;
+mod search;
 mod status;
 
 use std::time::Duration;
@@ -20,6 +21,7 @@ use crate::api::{self, Labels, Overview, Period, Problem, Resource, State};
 use crate::data::Model;
 use crate::names;
 use parts::Icon;
+use search::Sought;
 
 const EVERY: Duration = Duration::from_secs(5);
 const THEME: &str = "theme";
@@ -49,10 +51,12 @@ pub struct Shared {
     /// The filters of the event list. An empty kind is an event without one.
     pub connector: RwSignal<Option<String>>,
     pub kind: RwSignal<Option<String>>,
-    /// The words that the lists are searched for. Empty for everything.
-    pub in_events: RwSignal<String>,
-    pub in_incidents: RwSignal<String>,
-    pub in_assets: RwSignal<String>,
+    /// What the lists are searched for.
+    pub in_events: Sought,
+    pub in_incidents: Sought,
+    pub in_assets: Sought,
+    /// Whether the values to choose from are open. Escape closes them first.
+    pub filtering: RwSignal<bool>,
     /// The state that the list of incidents shows.
     pub state: RwSignal<State>,
     /// The incident that is open.
@@ -84,9 +88,10 @@ impl Shared {
             tip: RwSignal::new(None),
             connector: RwSignal::new(None),
             kind: RwSignal::new(None),
-            in_events: RwSignal::new(String::new()),
-            in_incidents: RwSignal::new(String::new()),
-            in_assets: RwSignal::new(String::new()),
+            in_events: Sought::new(),
+            in_incidents: Sought::new(),
+            in_assets: Sought::new(),
+            filtering: RwSignal::new(false),
             state: RwSignal::new(State::Waiting),
             incident: RwSignal::new(None),
             left: RwSignal::new(None),
@@ -128,12 +133,12 @@ impl Shared {
     pub fn show_events(self, connector: Option<String>, kind: Option<String>) {
         self.connector.set(connector);
         self.kind.set(kind);
-        self.in_events.set(String::new());
+        self.in_events.clear();
         self.page.set(Page::Events);
     }
 
     pub fn show_incidents(self, state: State) {
-        self.in_incidents.set(String::new());
+        self.in_incidents.clear();
         self.state.set(state);
         self.incident.set(None);
         self.page.set(Page::Incidents);

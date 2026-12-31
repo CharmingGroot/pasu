@@ -8,7 +8,8 @@ use leptos::task::spawn_local;
 
 use super::events::{Fields, Severity};
 use super::handling::{self, Handling, Pointed};
-use super::parts::{wanted, Find, Icon, Live, Periods};
+use super::parts::{Icon, Live, Periods};
+use super::search::{Choice, Field, Search, Sign};
 use super::Shared;
 use crate::api::{
     self, Incident, IncidentStory, Named, Numbered, Progress, Resource, Run, RunState, State,
@@ -19,6 +20,20 @@ use crate::names::{self, STATES, SUBJECTS, VERDICTS};
 use crate::text::{actor, entity, length, number, short, target, time};
 
 const LIMIT: u32 = 200;
+/// What became of the last playbook, as the server calls it.
+const RUNS: [(&str, &str); 6] = [
+    ("none", "실행 안 함"),
+    ("running", "실행 중"),
+    ("watching", "재발 확인"),
+    ("stopped", "멈춤"),
+    ("recurred", "재발함"),
+    ("finished", "끝남"),
+];
+const JUDGED: [(&str, &str); 3] = [
+    ("true_positive", "정탐"),
+    ("false_positive", "오탐"),
+    ("undecided", "판단 보류"),
+];
 /// Subjects that a list shows. A process or a run is not an asset.
 const ASSETS: [&str; 4] = ["host", "user", "src_ip", "dst_ip"];
 
@@ -34,15 +49,31 @@ pub fn Incidents() -> impl IntoView {
 #[component]
 fn All() -> impl IntoView {
     let shared = expect_context::<Shared>();
-    let words = move || wanted(shared.in_incidents);
+    let sought = shared.in_incidents;
     // A search looks in every state, to say where there is something.
-    let list = Asked::new(move || (words().is_none().then(|| shared.state.get()), words()));
+    let lists = STATES.map(|(state, ..)| {
+        Asked::new(move || {
+            (sought.any() || shared.state.get() == state).then(|| Resource::Incidents {
+                state: Some(state),
+                severity: sought.values("severity"),
+                kind: sought.values("kind"),
+                run: sought.values("run"),
+                verdict: sought.values("verdict"),
+                q: sought.words(),
+                before: None,
+                limit: LIMIT,
+            })
+        })
+    });
+    let list = move |state: State| {
+        let at = STATES.iter().position(|one| one.0 == state);
+        lists[at.unwrap_or(0)]
+    };
     let count = move |state: State| {
-        if words().is_some() {
-            return list
-                .rows
-                .get()
-                .map(|rows| number(rows.iter().filter(|one| one.state == state).count() as i64));
+        if sought.any() {
+            let found = list(state).rows.with(|rows| rows.as_ref().map(Vec::len))?;
+            let more = if found == LIMIT as usize { "+" } else { "" };
+            return Some(format!("{}{more}", number(found as i64)));
         }
         shared.overview.with(|overview| {
             overview.as_ref().map(|overview| {
@@ -55,9 +86,35 @@ fn All() -> impl IntoView {
             })
         })
     };
+    let fields = Memo::new(move |_| {
+        let mut kinds: Vec<_> = shared.names.with(|names| {
+            let choice = |id: &String| {
+                let (name, icon) = names.kind(id);
+                Choice {
+                    id: id.clone(),
+                    name,
+                    sign: Sign::Icon(icon),
+                }
+            };
+            names.kinds.keys().map(choice).collect()
+        });
+        kinds.sort_by(|one, other| one.name.cmp(&other.name));
+        vec![
+            Field::severity("심각도"),
+            Field::of("run", "플레이북", &RUNS),
+            Field::of("verdict", "판정", &JUDGED),
+            Field {
+                id: "kind",
+                name: "이벤트 유형",
+                choices: kinds,
+            },
+        ]
+    });
+    let rows = Signal::derive(move || list(shared.state.get()).rows.get());
+    let current = Signal::derive(move || list(shared.state.get()).current.get());
     view! {
         <main class="page" id="incidents">
-            <header><h1>"인시던트"</h1><Periods/><Find words=shared.in_incidents/><Live/></header>
+            <header><h1>"인시던트"</h1><Periods/><Search sought fields/><Live/></header>
             <aside>
                 {STATES.into_iter().map(|(state, name, class)| view! {
                     <button class="wn" aria-pressed=move || (shared.state.get() == state).to_string()
@@ -68,7 +125,7 @@ fn All() -> impl IntoView {
                 }).collect_view()}
                 <Automatic/>
             </aside>
-            <section><Table list state=Signal::derive(move || Some(shared.state.get()))/></section>
+            <section><Table rows current any=false/></section>
         </main>
     }
 }
@@ -131,20 +188,13 @@ struct Asked {
 }
 
 impl Asked {
-    fn new(ask: impl Fn() -> (Option<State>, Option<String>) + Send + Sync + 'static) -> Self {
+    /// Without a resource, nothing is asked and the last answer stays.
+    fn new(ask: impl Fn() -> Option<Resource> + Send + Sync + 'static) -> Self {
         let shared = expect_context::<Shared>();
         let ask = Memo::new(move |_| ask());
         let answer = RwSignal::new(None);
         api::poll(
-            move || {
-                let (state, q) = ask.get();
-                Some(Resource::Incidents {
-                    state,
-                    q,
-                    before: None,
-                    limit: LIMIT,
-                })
-            },
+            move || ask.get(),
             move |rows: Vec<Incident>| {
                 let new = Some((ask.get_untracked(), rows));
                 if answer.with_untracked(|old| *old != new) {
@@ -176,29 +226,30 @@ impl Asked {
 /// The incidents of every state.
 #[component]
 pub fn List() -> impl IntoView {
-    view! { <Table list=Asked::new(|| (None, None)) state=Signal::stored(None)/> }
+    let list = Asked::new(|| Some(Resource::incidents(None, LIMIT)));
+    view! { <Table rows=list.rows current=list.current any=true/> }
 }
 
-/// Those in a state, or in any.
+/// `any` is for incidents of several states.
 #[component]
-fn Table(list: Asked, state: Signal<Option<State>>) -> impl IntoView {
-    let shown = move || {
-        let mut rows = list.rows.get().unwrap_or_default();
-        rows.retain(|one| state.get().is_none_or(|state| state == one.state));
-        rows
-    };
+fn Table(
+    #[prop(into)] rows: Signal<Option<Vec<Incident>>>,
+    #[prop(into)] current: Signal<bool>,
+    any: bool,
+) -> impl IntoView {
+    let shown = move || rows.get().unwrap_or_default();
     view! {
-        <div class="tw cases" class:all=move || state.get().is_none()>
+        <div class="tw cases" class:all=any>
             <div class="tr th">
                 <span>"인시던트"</span><span>"대상"</span><span>"심각도"</span>
-                {move || state.get().is_none().then(|| view! { <span>"상태"</span> })}
+                {any.then(|| view! { <span>"상태"</span> })}
                 <span>"플레이북"</span><span>"마지막 이벤트"</span>
             </div>
             // A row that did not change stays, with the focus on it.
             <For each=shown key=Incident::clone let:one>
-                <Row one any=state.get_untracked().is_none()/>
+                <Row one any/>
             </For>
-            {move || (list.current.get() && shown().is_empty()).then(|| view! { <p class="no">"없음"</p> })}
+            {move || (current.get() && shown().is_empty()).then(|| view! { <p class="no">"없음"</p> })}
         </div>
     }
 }

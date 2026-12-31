@@ -1,11 +1,24 @@
 //! Finds events and incidents by a part of what they have.
 
 use super::{Bars, Error, Flow, Statement, Store};
+use crate::event::Severity;
 use crate::search::Search;
 
 /// How far back from the newest event a search goes. It reads every event on
 /// its way, and nothing is stored meanwhile.
 pub(super) const REACH: i64 = 200_000;
+
+/// The condition on a row of `event` for one of several severities.
+pub(super) const OF_SEVERITY: &str =
+    "json_extract(event.body,'$.severity') IN (SELECT value FROM json_each(?6)) AND ";
+
+/// Gives [`OF_SEVERITY`] its value. Without severities, it is not there.
+pub(super) fn bind_severity(rows: &mut Statement<'_>, any: &[Severity]) -> Result<(), Error> {
+    if !any.is_empty() {
+        rows.bind((6, serde_json::to_string(any)?.as_str()))?;
+    }
+    Ok(())
+}
 
 /// The condition on a row of `event` that every word asks for.
 pub(super) fn event_condition(search: &Search) -> String {
@@ -89,9 +102,18 @@ fn pattern(text: &str) -> String {
 }
 
 impl Store {
-    /// The events of a period that a search finds, by connector and kind.
-    pub fn flows(&self, bars: Bars, search: &Search) -> Result<Vec<Flow>, Error> {
-        let found = event_condition(search);
+    /// The events of a period with these words and one of these severities, by
+    /// connector and kind.
+    pub fn flows(
+        &self,
+        bars: Bars,
+        search: Option<&Search>,
+        severity: &[Severity],
+    ) -> Result<Vec<Flow>, Error> {
+        let mut found = search.map(event_condition).unwrap_or_default();
+        if !severity.is_empty() {
+            found += OF_SEVERITY;
+        }
         let mut rows = self.db.prepare(format!(
             "SELECT connector,coalesce(event.kind,'') AS kind,(occurred_at-?1)/?2 AS part,count(*)
              FROM event JOIN raw ON raw.seq=event.seq
@@ -101,7 +123,10 @@ impl Store {
         ))?;
         rows.bind((1, bars.since))?;
         rows.bind((2, bars.width))?;
-        bind(&mut rows, search, false)?;
+        bind_severity(&mut rows, severity)?;
+        if let Some(search) = search {
+            bind(&mut rows, search, false)?;
+        }
         let mut flows = Vec::new();
         while rows.next()? == sqlite::State::Row {
             bars.add(

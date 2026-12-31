@@ -234,14 +234,7 @@ fn RuleDetail(id: String, open: RwSignal<Option<Key>>) -> impl IntoView {
     });
     let incidents = RwSignal::new(Vec::<Incident>::new());
     api::poll(
-        || {
-            Some(Resource::Incidents {
-                state: None,
-                q: None,
-                before: None,
-                limit: 200,
-            })
-        },
+        || Some(Resource::incidents(None, 200)),
         move |answer| incidents.set(answer),
     );
     let title = shared.rule(&id);

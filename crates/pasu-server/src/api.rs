@@ -14,6 +14,7 @@ use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, patch, post};
 use axum::{Json, Router};
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use tokio::sync::{Notify, Semaphore};
@@ -21,7 +22,7 @@ use tokio::sync::{Notify, Semaphore};
 use crate::asset::{AssetSource, Inventory};
 use crate::bus::{lock, Bus, PublishError};
 use crate::correlate::Correlation;
-use crate::event::{Event, Millis};
+use crate::event::{Event, Millis, Severity};
 use crate::incident::{self, Actor, Incident, Step};
 use crate::ingest::{self, accept, Refusal, Source};
 use crate::log;
@@ -31,7 +32,7 @@ use crate::overview::{Overview, Period};
 use crate::playbook::{Plan, Playbooks};
 use crate::run::{Decision, RunState};
 use crate::search::Search;
-use crate::store::{Error, Filter, Handled, Page, Stepped, Store, Switch};
+use crate::store::{Error, Filter, Handled, IncidentFilter, Page, Stepped, Store, Switch};
 use crate::token::Token;
 
 /// Raised when an older client can no longer read the answers.
@@ -169,6 +170,11 @@ struct List {
     connector: Option<String>,
     kind: Option<String>,
     state: Option<incident::State>,
+    /// One or several, with a comma between them, as are the next two.
+    severity: Option<String>,
+    verdict: Option<String>,
+    /// The state of the last playbook, or `none`.
+    run: Option<String>,
     /// Only events since then.
     period: Option<Period>,
     /// Words to find.
@@ -190,10 +196,11 @@ impl List {
 
     /// Both read from the newest event back.
     fn search(&self, app: &App) -> Result<Option<Search>, Failure> {
-        if (self.q.is_some() || self.period.is_some()) && !matches!(self.order, Order::Newest) {
+        let narrowed = self.q.is_some() || self.period.is_some() || self.severity.is_some();
+        if narrowed && !matches!(self.order, Order::Newest) {
             return Err(Failure(
                 StatusCode::BAD_REQUEST,
-                "`q` and `period` are for the newest first",
+                "`q`, `period` and `severity` are for the newest first",
             ));
         }
         search(app, self.q.as_deref())
@@ -429,15 +436,26 @@ fn search(app: &App, text: Option<&str>) -> Result<Option<Search>, Failure> {
         .map_err(|reason| Failure(StatusCode::BAD_REQUEST, reason))
 }
 
+/// The values of a list with commas.
+fn several<T: DeserializeOwned>(text: Option<&str>) -> Result<Vec<T>, Failure> {
+    let values = text.unwrap_or_default().split(',');
+    values
+        .filter(|value| !value.is_empty())
+        .map(|value| serde_json::from_value(json!(value)))
+        .collect::<Result<_, _>>()
+        .map_err(|_| Failure(StatusCode::BAD_REQUEST, "a filter has an unknown value"))
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Found {
     #[serde(default)]
     period: Period,
+    severity: Option<String>,
     q: Option<String>,
 }
 
-/// How many events of a period a search finds, by connector and kind.
+/// How many events of a period are found, by connector and kind.
 async fn flows(
     State(app): State<Arc<App>>,
     headers: HeaderMap,
@@ -446,9 +464,12 @@ async fn flows(
     authorize(&app, &headers)?;
     let bars = found.period.bars(log::now());
     let search = search(&app, found.q.as_deref())?;
-    let flows = stored(&app, move |store| match search {
-        Some(search) => store.flows(bars, &search),
-        None => Ok(store.totals(bars)?.flows),
+    let severity: Vec<Severity> = several(found.severity.as_deref())?;
+    let flows = stored(&app, move |store| {
+        if search.is_none() && severity.is_empty() {
+            return Ok(store.totals(bars)?.flows);
+        }
+        store.flows(bars, search.as_ref(), &severity)
     })
     .await?;
     Ok(Json(flows).into_response())
@@ -463,6 +484,7 @@ async fn events(
     let page = list.page()?;
     let filter = Filter {
         search: list.search(&app)?,
+        severity: several(list.severity.as_deref())?,
         since: list.period.map(|period| period.bars(log::now()).since),
         connector: list.connector,
         kind: list.kind,
@@ -525,11 +547,20 @@ async fn incidents(
 ) -> Result<Response, Failure> {
     authorize(&app, &headers)?;
     let page = list.page()?;
-    let search = list.search(&app)?;
-    let rows = stored(&app, move |store| {
-        store.incidents(page, list.state, search.as_ref())
-    })
-    .await?;
+    let runs = several::<String>(list.run.as_deref())?;
+    let runs = runs.iter().map(|run| match run.as_str() {
+        "none" => Ok(vec![None]),
+        state => Ok(several(Some(state))?.into_iter().map(Some).collect()),
+    });
+    let wanted = IncidentFilter {
+        state: list.state,
+        severity: several(list.severity.as_deref())?,
+        verdicts: several(list.verdict.as_deref())?,
+        kinds: several(list.kind.as_deref())?,
+        runs: runs.collect::<Result<Vec<Vec<_>>, Failure>>()?.concat(),
+        search: list.search(&app)?,
+    };
+    let rows = stored(&app, move |store| store.incidents(page, &wanted)).await?;
     Ok(Json(rows).into_response())
 }
 

@@ -1,9 +1,5 @@
 //! Small parts that several screens use.
 
-use std::time::Duration;
-
-use leptos::html::Input;
-use leptos::leptos_dom::helpers::TimeoutHandle;
 use leptos::prelude::*;
 
 use super::Shared;
@@ -44,89 +40,6 @@ pub fn Periods() -> impl IntoView {
             {one(Period::Week, "7일")}
         </div>
     }
-}
-
-/// How long after the last key a search begins.
-const PAUSE: Duration = Duration::from_millis(250);
-
-/// The field for words, the same in every list. `words` has no spaces around
-/// it and is empty for everything.
-#[component]
-pub fn Find(words: RwSignal<String>) -> impl IntoView {
-    let field = NodeRef::<Input>::new();
-    let typed = RwSignal::new(!words.with_untracked(String::is_empty));
-    let waiting = StoredValue::new(None::<TimeoutHandle>);
-    let value = move || {
-        field
-            .get_untracked()
-            .map(|field| field.value())
-            .unwrap_or_default()
-    };
-    let stop = move || {
-        if let Some(Some(handle)) = waiting.try_update_value(Option::take) {
-            handle.clear();
-        }
-    };
-    let search = move || {
-        stop();
-        let new = value().trim().to_owned();
-        if words.with_untracked(|words| *words != new) {
-            words.set(new);
-        }
-    };
-    let clear = move || {
-        if let Some(field) = field.get_untracked() {
-            field.set_value("");
-            let _ = field.focus();
-        }
-        typed.set(false);
-        search();
-    };
-    // Another part of the page can change the words. What is typed is left
-    // alone, as a syllable can be unfinished.
-    Effect::new(move |_| {
-        let words = words.get();
-        if let Some(field) = field.get() {
-            if field.value().trim() != words {
-                typed.set(!words.is_empty());
-                field.set_value(&words);
-            }
-        }
-    });
-    on_cleanup(stop);
-    view! {
-        <div class="find" role="search">
-            <Icon path=names::FIND/>
-            <input type="text" node_ref=field aria-label="검색" placeholder="검색" maxlength="200"
-                spellcheck="false" autocomplete="off"
-                on:input=move |_| {
-                    typed.set(!value().is_empty());
-                    stop();
-                    waiting.set_value(set_timeout_with_handle(search, PAUSE).ok());
-                }
-                on:keydown=move |event| match event.key().as_str() {
-                    "Enter" if !event.is_composing() => search(),
-                    "Escape" => {
-                        // The page would close what is open.
-                        event.stop_propagation();
-                        if typed.get_untracked() {
-                            clear();
-                        } else if let Some(field) = field.get_untracked() {
-                            let _ = field.blur();
-                        }
-                    }
-                    _ => {}
-                }/>
-            <Show when=move || typed.get()>
-                <button aria-label="지우기" on:click=move |_| clear()><Icon path=names::CLOSE/></button>
-            </Show>
-        </div>
-    }
-}
-
-/// The words as a request has them.
-pub fn wanted(words: RwSignal<String>) -> Option<String> {
-    Some(words.get()).filter(|words| !words.is_empty())
 }
 
 /// How fresh the numbers are, or why they are not.
@@ -258,6 +171,7 @@ pub fn Recent(connector: Option<String>, kind: Option<String>, limit: u32) -> im
         connector: connector.clone(),
         kind: kind.clone(),
         period: shared.period.get(),
+        severity: None,
         q: None,
         before: None,
         limit,

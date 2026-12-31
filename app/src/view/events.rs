@@ -1,11 +1,12 @@
-//! The events of the period, newest first, narrowed by words, connector and kind.
+//! The events of the period, newest first, narrowed by a search, connector and kind.
 
 use std::collections::BTreeMap;
 
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 
-use super::parts::{wanted, Bars, Find, Icon, Live, Periods};
+use super::parts::{Bars, Icon, Live, Periods};
+use super::search::{Field, Search};
 use super::Shared;
 use crate::api::{self, Event, Flow, Numbered, Resource};
 use crate::data::sum;
@@ -26,7 +27,8 @@ pub fn Events() -> impl IntoView {
         connector: shared.connector.get(),
         kind: shared.kind.get(),
         period: shared.period.get(),
-        q: wanted(shared.in_events),
+        severity: shared.in_events.values("severity"),
+        q: shared.in_events.words(),
         before,
         limit: PAGE,
     };
@@ -96,19 +98,20 @@ pub fn Events() -> impl IntoView {
                     .is_none_or(|wanted| wanted == kind.unwrap_or(""))
             })
     };
-    // What was found by the words, or everything as the overview has it.
+    // What was searched for, or everything as the overview has it.
     let found = RwSignal::new(None::<Vec<Flow>>);
     api::poll(
         move || {
-            Some(Resource::Flows {
+            shared.in_events.any().then(|| Resource::Flows {
                 period: shared.period.get(),
-                q: wanted(shared.in_events)?,
+                severity: shared.in_events.values("severity"),
+                q: shared.in_events.words(),
             })
         },
         move |flows| found.set(Some(flows)),
     );
     Effect::new(move |_| {
-        if wanted(shared.in_events).is_none() {
+        if !shared.in_events.any() {
             found.set(None);
         }
     });
@@ -132,7 +135,7 @@ pub fn Events() -> impl IntoView {
     });
     view! {
         <main class="page" id="events">
-            <header><h1>"이벤트"</h1><Periods/><Find words=shared.in_events/><Live/></header>
+            <header><h1>"이벤트"</h1><Periods/><Search sought=shared.in_events fields=Signal::stored(vec![Field::severity("심각도")])/><Live/></header>
             <aside>
                 <Facet title="커넥터" flows chosen=shared.connector other=shared.kind connector=true/>
                 <Facet title="유형" flows chosen=shared.kind other=shared.connector connector=false/>
