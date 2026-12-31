@@ -135,7 +135,14 @@ pub fn Status() -> impl IntoView {
             <div class="flow" class:grow=move || turning.get() == Some(true) class:shrink=move || turning.get() == Some(false)
                 style=("--l", side)>
                 {move || lines.get().then(|| view! { <Flows act/> })}
-                {move || shown.get().then(|| view! { <div class="table"><List state=Signal::stored(None)/></div> })}
+                {move || shown.get().then(|| view! {
+                    <div class="table">
+                        // Where the other regions have theirs.
+                        <button class="fold" aria-label="인시던트 접기" aria-pressed="true"
+                            on:click=move |event| { event.stop_propagation(); wide.set(None) }><Icon path=names::NARROW/></button>
+                        <List state=Signal::stored(None)/>
+                    </div>
+                })}
             </div>
             <footer class:on=move || matches!(open.get(), Some(Key::Rule(_) | Key::Kind(_) | Key::Unclassified)) on:click=|event| event.stop_propagation()>
                 {move || match open.get() {
