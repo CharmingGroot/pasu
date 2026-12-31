@@ -12,6 +12,7 @@ use pasu_server::correlate::Correlation;
 use pasu_server::event::Raw;
 use pasu_server::ingest::Source;
 use pasu_server::log;
+use pasu_server::names::Names;
 use pasu_server::normalize::Connector;
 use pasu_server::overview::{Overview, Period};
 use pasu_server::store::{Store, Totals};
@@ -41,12 +42,15 @@ impl Server {
         };
         let sources = [("generic-alert".to_owned(), source)].into();
         let detector = Config::detector(&sources).unwrap();
+        let connectors = sources.values().map(|source: &Source| &source.connector);
+        let (names, _) = Names::new(connectors, &detector.rules());
         Self {
             app: Arc::new(App {
                 bus: Bus::new(Arc::clone(&store), max_pending),
                 store,
                 sources: Arc::new(sources),
                 correlation: Arc::new(Correlation::new(detector, 60)),
+                names,
                 token: Token::new(API).unwrap(),
                 started_at: log::now(),
             }),
@@ -205,6 +209,16 @@ async fn the_overview_joins_what_arrived_with_what_is_configured() {
             "candidates": 0,
             "skipped": null,
         })
+    );
+    let names = &overview["names"];
+    assert_eq!(
+        names["connectors"],
+        json!({"generic-alert": {"name": "외부 경고", "icon": "wall"}})
+    );
+    assert_eq!(names["kinds"]["login_failed"]["icon"], "user");
+    assert_eq!(
+        names["rules"]["generic-alert-repeated-login-failures"],
+        json!({"name": "반복된 로그인 실패"})
     );
 }
 

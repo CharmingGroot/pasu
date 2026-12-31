@@ -7,6 +7,7 @@ use pasu_server::api::{router, App};
 use pasu_server::bus::Bus;
 use pasu_server::config::Config;
 use pasu_server::correlate::{self, Correlation};
+use pasu_server::names::Names;
 use pasu_server::store::{restore, verify, Store};
 use pasu_server::token::Token;
 use pasu_server::{log, worker};
@@ -66,6 +67,10 @@ fn main() -> Result<()> {
                     println!("warning: {}: {warning}", source.connector.name());
                 }
             }
+            let connectors = sources.values().map(|source| &source.connector);
+            for warning in Names::new(connectors, &detector.rules()).1 {
+                println!("warning: {warning}");
+            }
             Ok(())
         }
         Command::Backup { config, to } => {
@@ -91,6 +96,8 @@ async fn serve(config: &Config) -> Result<()> {
     let token = token(config)?;
     let sources = Arc::new(config.sources(&token).map_err(|error| anyhow!(error))?);
     let detector = Config::detector(&sources).map_err(|error| anyhow!(error))?;
+    let connectors = sources.values().map(|source| &source.connector);
+    let (names, _) = Names::new(connectors, &detector.rules());
     let correlation = Arc::new(Correlation::new(detector, config.lateness_seconds));
     let store = Store::open(&config.database).context("the database")?;
     let store = Arc::new(Mutex::new(store));
@@ -116,6 +123,7 @@ async fn serve(config: &Config) -> Result<()> {
         bus,
         sources,
         correlation,
+        names,
         token,
         started_at: log::now(),
     });

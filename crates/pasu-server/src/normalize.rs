@@ -8,6 +8,7 @@
 //! classifier.yaml  moldette: kind, rule, techniques and severity
 //! examples.yaml    records and the values expected of them
 //! rules/*.yaml     correlation rules, returned as they are
+//! names.yaml       what a screen calls them, optional
 //! ```
 
 mod check;
@@ -24,6 +25,7 @@ use moldette::{Context, Pipeline, Response, Timestamp};
 use serde::{Deserialize, Serialize};
 
 use crate::event::{Millis, Outcome, Raw};
+use crate::names::Bundle;
 use files::Files;
 use records::Framing;
 
@@ -31,6 +33,7 @@ const MANIFEST: &str = "connector.yaml";
 const CONFIGURATION: &str = "normalize.yaml";
 const CLASSIFIER: &str = "classifier.yaml";
 const EXAMPLES: &str = "examples.yaml";
+const NAMES: &str = "names.yaml";
 const MAX_LABEL: usize = 64;
 
 /// One loaded connector bundle.
@@ -40,6 +43,7 @@ pub struct Connector {
     pipeline: Pipeline,
     rules: Vec<(String, String)>,
     kinds: Vec<String>,
+    names: Bundle,
     warnings: Vec<String>,
 }
 
@@ -95,11 +99,16 @@ impl Connector {
                 .map_err(|error| files.error(error.file, error.reason))?;
 
         let rules = files.rules(&manifest.name)?;
+        let names = match files.read_optional(NAMES)? {
+            Some(text) => Bundle::read(&text).map_err(|reason| files.error(NAMES, reason))?,
+            None => Bundle::default(),
+        };
         let connector = Self {
             manifest,
             pipeline,
             rules,
             kinds: checked.kinds.iter().cloned().collect(),
+            names,
             warnings: Vec::new(),
         };
         let untested = examples::run(&connector, &files.read(EXAMPLES)?, &checked)
@@ -123,6 +132,11 @@ impl Connector {
     #[must_use]
     pub fn group(&self) -> Group {
         self.manifest.group
+    }
+
+    #[must_use]
+    pub(crate) fn names(&self) -> &Bundle {
+        &self.names
     }
 
     /// The kinds that its classification rules give, sorted.

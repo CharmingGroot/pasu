@@ -160,7 +160,7 @@ fn Facet(
     view! {
         <h3>{title}</h3>
         {move || rows.get().into_iter().map(|(id, count)| {
-            let (name, icon) = if connector { names::connector(&id) } else { names::kind(&id) };
+            let (name, icon) = if connector { shared.connector(&id) } else { shared.kind(&id) };
             let pressed = chosen.with(|chosen| chosen.as_ref() == Some(&id));
             view! {
                 <button class="fa" aria-pressed=pressed.to_string()
@@ -180,7 +180,8 @@ pub fn Severity(id: String) -> impl IntoView {
 
 #[component]
 fn Line(seq: i64, event: Event, open: RwSignal<Option<i64>>) -> impl IntoView {
-    let (name, icon) = names::kind(event.kind());
+    let shared = expect_context::<Shared>();
+    let (name, icon) = shared.kind(event.kind());
     let shown = move || open.get() == Some(seq);
     let (who, what) = (actor(&event).to_owned(), target(&event));
     let severity = event.severity.clone();
@@ -199,6 +200,7 @@ fn Line(seq: i64, event: Event, open: RwSignal<Option<i64>>) -> impl IntoView {
 
 #[component]
 pub fn Fields(event: Event) -> impl IntoView {
+    let shared = expect_context::<Shared>();
     let techniques = event
         .class
         .as_ref()
@@ -211,7 +213,7 @@ pub fn Fields(event: Event) -> impl IntoView {
         .values
         .iter()
         .map(|(name, value)| (name.clone(), plain(value)));
-    let rows: Vec<_> = [("커넥터".to_owned(), names::connector(&event.connector).0)]
+    let rows: Vec<_> = [("커넥터".to_owned(), shared.connector(&event.connector).0)]
         .into_iter()
         .chain(techniques.map(|text| ("ATT&CK 기법".to_owned(), text)))
         .chain(subjects)

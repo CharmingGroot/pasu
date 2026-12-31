@@ -13,7 +13,7 @@ use leptos::ev;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 
-use crate::api::{self, Overview, Period, Problem, Resource};
+use crate::api::{self, Labels, Overview, Period, Problem, Resource};
 use crate::data::Model;
 use crate::names;
 use parts::Icon;
@@ -35,6 +35,7 @@ pub struct Shared {
     pub period: RwSignal<Period>,
     pub overview: RwSignal<Option<Overview>>,
     pub model: RwSignal<Model>,
+    pub names: Memo<Labels>,
     /// Counts up when it is time to ask the server again.
     pub tick: RwSignal<u32>,
     pub live: RwSignal<bool>,
@@ -50,10 +51,18 @@ pub struct Shared {
 
 impl Shared {
     fn new() -> Self {
+        let overview = RwSignal::new(None::<Overview>);
         Self {
             page: RwSignal::new(Page::Status),
             period: RwSignal::new(Period::Day),
-            overview: RwSignal::new(None),
+            overview,
+            names: Memo::new(move |_| {
+                overview.with(|one| {
+                    one.as_ref()
+                        .map(|one| one.names.clone())
+                        .unwrap_or_default()
+                })
+            }),
             model: RwSignal::new(Model::default()),
             tick: RwSignal::new(0),
             live: RwSignal::new(true),
@@ -63,6 +72,18 @@ impl Shared {
             kind: RwSignal::new(None),
             finding: RwSignal::new(None),
         }
+    }
+
+    pub fn connector(self, id: &str) -> (String, &'static str) {
+        self.names.with(|names| names.connector(id))
+    }
+
+    pub fn kind(self, id: &str) -> (String, &'static str) {
+        self.names.with(|names| names.kind(id))
+    }
+
+    pub fn rule(self, id: &str) -> String {
+        self.names.with(|names| names.rule(id))
     }
 
     pub fn show_events(self, connector: Option<String>, kind: Option<String>) {

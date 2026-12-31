@@ -150,6 +150,7 @@ connectors/<이름>/
   normalize.yaml     정규화. 필드 추출과 연결(moldette 설정)
   classifier.yaml    분류. 유형, 분류 규칙 이름, ATT&CK 기법, 심각도(moldette 설정)
   examples.yaml      moldette 예시 기록과 기대 값
+  names.yaml         화면용 이름과 아이콘. 생략할 수 있음
   rules/*.yaml       chainette 규칙
   events.jsonl       chainette 시험용 이벤트
   playbooks/*.yaml   기본 플레이북
@@ -161,6 +162,24 @@ connectors/<이름>/
 - 설치하거나 고칠 때 `check`와 예시를 실행하고, 하나라도 실패하면 적용하지 않음.
 - 규칙은 다른 묶음의 규칙과 함께 읽히므로 규칙 이름 앞에 묶음 이름을 붙임.
 - 규칙은 공통 유형만 사용함. 묶음의 규칙이 다른 커넥터의 이벤트와도 함께 성립할 수 있음.
+
+### 화면용 이름
+
+```yaml
+connector: { name: 외부 경고, icon: wall }
+kinds:
+  login_failed: { name: 로그인 실패, icon: user }
+rules:
+  generic-alert-repeated-login-failures: { name: 반복된 로그인 실패 }
+```
+
+- 이름은 표시에만 사용함. 저장, 규칙, API의 조건은 식별자를 사용하므로 이름을 바꿔도 지난 이벤트와 결과에 영향이 없음.
+- 이름은 한 줄, 60자 이하임. 형식이 틀리면 묶음을 거부함.
+- 아이콘은 앱이 가진 목록에서 고름. 그림 파일이나 SVG는 받지 않음. 앱에 없는 아이콘이면 기본 아이콘을 표시함.
+- 유형은 여러 커넥터가 함께 사용함. 이름이 서로 다르면 커넥터 식별자 순서로 앞선 묶음의 이름을 사용하고 `check`가 경고함.
+- 어느 이벤트에도 없는 유형, 없는 규칙의 이름도 `check`가 경고함.
+- `GET /v1/overview`의 `names`로 보냄.
+- 언어별 이름은 아직 없음.
 
 ## 확인할 것
 

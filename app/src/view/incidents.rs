@@ -91,7 +91,7 @@ pub fn List(#[prop(optional)] count: Option<RwSignal<usize>>) -> impl IntoView {
                         <button class="tr" on:click=move |_| shared.show_finding(at)>
                             <span class="ics">
                                 <em class="bundle">{icons(&one.rule).into_iter().take(3).map(|icon| view! { <i><Icon path=icon/></i> }).collect_view()}</em>
-                                <b>{names::rule(&one.rule)}</b>
+                                <b>{shared.rule(&one.rule)}</b>
                             </span>
                             <span>{entity(&one.entity).to_owned()}</span>
                             <span>{number(one.event_count)}</span>
@@ -127,7 +127,7 @@ fn Detail(number: i64) -> impl IntoView {
         <main class="page" id="incident">
             <header>
                 <button class="bk" aria-label="목록으로" on:click=move |_| back()><Icon path=names::BACK/></button>
-                <h1>{move || answer.with(|one| one.as_ref().map(|one| names::rule(&one.finding.rule)))}</h1>
+                <h1>{move || answer.with(|one| one.as_ref().map(|one| shared.rule(&one.finding.rule)))}</h1>
                 <Live/>
             </header>
             {move || answer.get().map(|one| view! { <Story one/> })}
@@ -138,6 +138,7 @@ fn Detail(number: i64) -> impl IntoView {
 /// The events in order, and who acted on what in them.
 #[component]
 fn Story(one: FindingEvents) -> impl IntoView {
+    let shared = expect_context::<Shared>();
     let FindingEvents { finding, events } = one;
     let graph = Graph::new(&events.iter().map(|one| &one.event).collect::<Vec<_>>());
     // Events to point out: the one under the pointer, or those of a node.
@@ -155,7 +156,7 @@ fn Story(one: FindingEvents) -> impl IntoView {
         .enumerate()
         .map(|(at, one)| {
             let event = one.event.clone();
-            let (name, icon) = names::kind(event.kind());
+            let (name, icon) = shared.kind(event.kind());
             let text = format!("{} → {}", actor(&event), target(&event));
             view! {
                 <li class:off=move || away(&[at])>
@@ -225,7 +226,7 @@ fn Story(one: FindingEvents) -> impl IntoView {
     let kinds = kinds
         .into_iter()
         .map(|(id, count)| {
-            let (name, icon) = names::kind(id);
+            let (name, icon) = shared.kind(id);
             view! { <li><Icon path=icon/>{name}<b>{number(count)}</b></li> }
         })
         .collect_view();

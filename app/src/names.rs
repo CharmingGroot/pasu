@@ -1,5 +1,7 @@
-//! What the shipped connectors, kinds and rules are called on the screen. The
-//! server knows them by an id. An id of a user's own bundle is shown as it is.
+//! What connectors, kinds and rules are called on the screen. The names come
+//! from the connector bundles, over the server. Without one, the id is shown.
+
+use crate::api::{Label, Labels};
 
 pub const DOTS: &str = "M5 12h.01M12 12h.01M19 12h.01";
 pub const FLOW: &str = "M4 6c8 0 8 6 16 6M4 18c8 0 8-6 16-6M4 12h16";
@@ -27,52 +29,58 @@ const ALERT: &str = "M12 3a9 9 0 1 0 0 18a9 9 0 0 0 0-18M12 7v6M12 16v.1";
 const LINK: &str = "M9 15l6-6M8 11l-2 2a4 4 0 0 0 5.5 5.5l2-2M16 13l2-2a4 4 0 0 0-5.5-5.5l-2 2";
 const CHAT: &str = "M4 5h16v11h-9l-4 4v-4H4z";
 
+pub const UNCLASSIFIED: &str = "분류 안 됨";
 pub const GROUPS: [&str; 3] = ["에이전트 기록", "외부 기록", "사용자 정의"];
 
-/// A name and an icon.
-pub fn connector(id: &str) -> (String, &'static str) {
-    let (name, icon) = match id {
-        "agent-activity" => ("에이전트 실행 기록", TOOL),
-        "generic-alert" => ("외부 경고", WALL),
-        "otel-agent" => ("도구와 모델 호출", BOT),
-        "pasu-decisions" => ("pasu 판정", EYE),
-        _ => (id, LINK),
-    };
-    (name.to_owned(), icon)
+/// The icons that a bundle can name.
+fn icon(name: &str) -> &'static str {
+    match name {
+        "alert" => ALERT,
+        "bell" => BELL,
+        "bot" => BOT,
+        "case" => CASE,
+        "chat" => CHAT,
+        "check" => CHECK,
+        "cross" => CLOSE,
+        "eye" => EYE,
+        "file" => FILE,
+        "globe" => GLOBE,
+        "host" => HOST,
+        "key" => KEY,
+        "tool" => TOOL,
+        "user" => USER,
+        "wall" => WALL,
+        _ => LINK,
+    }
 }
 
-/// A name and an icon.
-pub fn kind(id: &str) -> (String, &'static str) {
-    let (name, icon) = match id {
-        "" => ("분류 안 됨", DOTS),
-        "action_allowed" => ("허용", CHECK),
-        "action_denied" => ("정책 거부", CLOSE),
-        "approval_requested" => ("승인 요청", BELL),
-        "credential_access" => ("인증 정보 접근", KEY),
-        "file_access" => ("파일 접근", FILE),
-        "login_failed" => ("로그인 실패", USER),
-        "login_succeeded" => ("로그인 성공", USER),
-        "model_call" => ("모델 호출", CHAT),
-        "network_alert" => ("네트워크 경고", ALERT),
-        "network_connection" => ("외부 접속", GLOBE),
-        "tool_call" => ("도구 호출", TOOL),
-        "tool_call_failed" => ("도구 호출 실패", TOOL),
-        // Created by a rule and read by another one.
-        "repeated_login_failures" => ("반복된 로그인 실패", USER),
-        _ => (id, LINK),
-    };
-    (name.to_owned(), icon)
+fn shown(label: Option<&Label>, id: &str) -> (String, &'static str) {
+    match label {
+        Some(label) => (
+            label.name.clone(),
+            icon(label.icon.as_deref().unwrap_or_default()),
+        ),
+        None => (id.to_owned(), LINK),
+    }
 }
 
-pub fn rule(id: &str) -> String {
-    let name = match id {
-        "agent-activity-connection-after-credential-access" => "인증 정보 접근 뒤 외부 접속",
-        "generic-alert-login-after-failures" => "연속 실패 뒤 로그인",
-        "generic-alert-repeated-login-failures" => "반복된 로그인 실패",
-        "pasu-decisions-repeated-denials" => "거부된 행동 반복",
-        _ => id,
-    };
-    name.to_owned()
+impl Labels {
+    /// A name and an icon.
+    pub fn connector(&self, id: &str) -> (String, &'static str) {
+        shown(self.connectors.get(id), id)
+    }
+
+    /// A name and an icon.
+    pub fn kind(&self, id: &str) -> (String, &'static str) {
+        if id.is_empty() {
+            return (UNCLASSIFIED.to_owned(), DOTS);
+        }
+        shown(self.kinds.get(id), id)
+    }
+
+    pub fn rule(&self, id: &str) -> String {
+        shown(self.rules.get(id), id).0
+    }
 }
 
 pub fn group(id: &str) -> usize {
@@ -100,5 +108,26 @@ pub fn severity(id: &str) -> (&'static str, usize) {
         "medium" => ("보통", 2),
         "low" => ("낮음", 1),
         _ => ("정보", 0),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_has_no_name_is_shown_by_its_id() {
+        let labels: Labels = serde_json::from_str(
+            r#"{"connectors":{},"kinds":{"a":{"name":"가","icon":"key"},"b":{"name":"나","icon":"new"},"c":{"name":"다"}},"rules":{"r":{"name":"라"}}}"#,
+        )
+        .unwrap();
+        assert_eq!(labels.kind("a"), ("가".to_owned(), KEY));
+        // An icon that a later version has.
+        assert_eq!(labels.kind("b"), ("나".to_owned(), LINK));
+        assert_eq!(labels.kind("c"), ("다".to_owned(), LINK));
+        assert_eq!(labels.kind("other"), ("other".to_owned(), LINK));
+        assert_eq!(labels.kind(""), (UNCLASSIFIED.to_owned(), DOTS));
+        assert_eq!(labels.rule("r"), "라");
+        assert_eq!(labels.connector("mine").0, "mine");
     }
 }

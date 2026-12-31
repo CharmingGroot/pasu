@@ -12,6 +12,7 @@ pub mod detect;
 pub mod event;
 pub mod ingest;
 pub mod log;
+pub mod names;
 pub mod normalize;
 pub mod otlp;
 pub mod overview;

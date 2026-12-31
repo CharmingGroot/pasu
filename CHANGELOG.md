@@ -80,6 +80,9 @@ All notable changes to pasu are documented here. The format follows
 
 ### Added
 
+- **Connector bundles name what they contain.** An optional `names.yaml` has the
+  names and icons that a screen shows for the connector, its kinds and its
+  rules. `GET /v1/overview` returns them as `names`.
 - **`pasu-server` receives OpenTelemetry logs and spans.** A connector with
   `records: otlp` takes OTLP over HTTP, as protobuf or JSON, with or without
   gzip. Connectors for the decisions of pasu and for agents that follow the
