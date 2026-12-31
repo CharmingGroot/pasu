@@ -29,6 +29,7 @@ pub enum Severity {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum Value {
+    #[serde(serialize_with = "plain_number")]
     Number(f64),
     Text(String),
 }
@@ -99,5 +100,33 @@ impl Event {
         ]
         .into_iter()
         .find_map(|(kind, name)| name.as_ref().map(|name| format!("{kind}:{name}")))
+    }
+}
+/// A port is 443 and not 443.0.
+#[allow(clippy::trivially_copy_pass_by_ref)] // The form that serde calls.
+fn plain_number<S: serde::Serializer>(number: &f64, serializer: S) -> Result<S::Ok, S::Error> {
+    const EXACT: f64 = 9_007_199_254_740_992.0;
+    if number.fract() == 0.0 && number.abs() <= EXACT {
+        #[allow(clippy::cast_possible_truncation)]
+        return serializer.serialize_i64(*number as i64);
+    }
+    serializer.serialize_f64(*number)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_whole_number_has_no_fraction() {
+        let text = |number| serde_json::to_string(&Value::Number(number)).unwrap();
+        assert_eq!(text(443.0), "443");
+        assert_eq!(text(-2.0), "-2");
+        assert_eq!(text(0.5), "0.5");
+        assert_eq!(text(1e300), "1e+300");
+        assert_eq!(
+            serde_json::from_str::<Value>("443").unwrap(),
+            Value::Number(443.0)
+        );
     }
 }
