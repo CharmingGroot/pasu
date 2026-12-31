@@ -173,6 +173,17 @@ pub fn reason(id: &str) -> String {
     }
 }
 
+/// Why an automatic playbook was left to a person.
+pub fn held(id: &str) -> &'static str {
+    match id {
+        "stopped" => "자동 실행 안 함, 전체 중지",
+        "several" => "자동 실행 안 함, 둘 이상 맞음",
+        "limit" => "자동 실행 안 함, 1시간 한도",
+        "not_ready" => "자동 실행 안 함, 할 수 없는 단계",
+        _ => "자동 실행 안 함",
+    }
+}
+
 /// Who changed something.
 pub fn who(actor: &str) -> &'static str {
     match actor {

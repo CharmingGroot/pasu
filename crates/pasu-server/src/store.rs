@@ -1,5 +1,6 @@
 //! The only module that uses SQLite. One process owns the file.
 
+mod automatic;
 mod incidents;
 mod runs;
 mod search;
@@ -13,6 +14,7 @@ use sqlite::{Connection, OpenFlags, State, Statement};
 use crate::detect::Match;
 use crate::event::{Event, Millis, Outcome, Raw};
 use crate::search::Search;
+pub use automatic::Switch;
 pub use incidents::{IncidentTotal, StateCount, Stepped};
 pub use runs::Handled;
 
@@ -74,6 +76,7 @@ const MIGRATIONS: &[&str] = &[
     incidents::TABLES,
     runs::TABLES,
     incidents::PARTS,
+    automatic::TABLES,
 ];
 
 #[derive(Debug)]
@@ -1020,6 +1023,7 @@ mod tests {
         MIGRATIONS[1],
         MIGRATIONS[2],
         MIGRATIONS[3],
+        MIGRATIONS[4],
         "ALTER TABLE raw ADD COLUMN note TEXT",
     ];
 
@@ -1076,8 +1080,8 @@ mod tests {
         assert_eq!(store.read_after(0, 9).unwrap().len(), 1);
         drop(store);
 
-        let backup = dir.path().join("db.schema-4.backup");
-        assert!(matches!(Store::open(&path), Err(Error::TooNew(5))));
+        let backup = dir.path().join("db.schema-5.backup");
+        assert!(matches!(Store::open(&path), Err(Error::TooNew(6))));
         assert_eq!(
             Store::open(&backup)
                 .unwrap()
@@ -1098,6 +1102,7 @@ mod tests {
             MIGRATIONS[1],
             MIGRATIONS[2],
             MIGRATIONS[3],
+            MIGRATIONS[4],
             "CREATE TABLE extra(x); not sql",
         ];
         assert!(Store::open_with(&path, broken).is_err());

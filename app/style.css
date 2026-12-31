@@ -232,6 +232,11 @@ footer h2 { display: flex; align-items: center; gap: 9px; word-break: keep-all; 
 .wn .w, .state .w { background: var(--text); }
 .wn .d, .state .d { background: var(--ok); border-color: var(--ok); }
 .wn:hover { background: var(--hov); color: var(--text); }
+.auto { margin-top: 26px; }
+.auto .kinds { padding: 0 12px 12px; }
+.auto .b { margin-left: 12px; }
+.auto p { padding: 10px 12px 0; }
+h3 small { margin-left: 10px; font-weight: 400; color: var(--sub); }
 
 /* One incident */
 .state { display: flex; align-items: center; gap: 9px; color: var(--sub); }

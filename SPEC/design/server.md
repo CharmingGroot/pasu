@@ -32,9 +32,10 @@
 | `/v1/findings/{번호}` | `GET` | 상관분석 결과 하나와 근거 이벤트(최대 200건) | 구현 |
 | `/v1/status`, `/v1/version` | `GET` | 서버 상태, API 버전 | 구현 |
 | `/v1/incidents` | `GET` | 인시던트 목록. `state`와 `q`로 좁힐 수 있음([검색](#검색)) | 구현 |
-| `/v1/incidents/{번호}` | `GET`, `PATCH` | 인시던트 하나와 근거 이벤트(최대 200건), 처리 기록, 조건이 맞는 플레이북(`plans`)과 실행한 플레이북(`runs`). 상태와 판정 변경([인시던트 저장](#인시던트-저장)) | 구현 |
+| `/v1/incidents/{번호}` | `GET`, `PATCH` | 인시던트 하나와 근거 이벤트(최대 200건), 처리 기록, 조건이 맞는 플레이북(`plans`)과 실행한 플레이북(`runs`), 자동 실행을 하지 않은 이유(`held`). 상태와 판정 변경([인시던트 저장](#인시던트-저장)) | 구현 |
 | `/v1/incidents/{번호}/runs` | `POST` | 플레이북 승인과 실행. `{"playbook": …, "plan": …}` | 구현 |
 | `/v1/incidents/{번호}/runs/{번호}/steps/{번호}` | `PATCH` | 사람이 정하는 단계의 상태. `{"from": "pending", "state": "done"}` | 구현 |
+| `/v1/automation` | `GET`, `PATCH` | 승인 없이 실행되는 플레이북과 전체 중지 여부. `{"stopped": true}`([자동 실행](incidents.md#자동-실행)) | 구현 |
 
 ### 검색
 

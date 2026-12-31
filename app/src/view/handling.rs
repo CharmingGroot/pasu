@@ -102,6 +102,13 @@ pub fn Handling(
                 .is_some_and(|one| one.incident.state == State::Resolved)
         })
     });
+    let held = Memo::new(move |_| {
+        answer.with(|one| {
+            let one = one.as_ref().filter(|one| one.runs.is_empty())?;
+            let held = one.held.as_ref()?;
+            (one.incident.state == State::Waiting).then(|| names::held(&held.reason))
+        })
+    });
     // The playbook that is open. A single one is, unless it was closed.
     let chosen = RwSignal::new(None::<Option<String>>);
     // What was under the pointer can be gone without the pointer leaving it.
@@ -115,7 +122,7 @@ pub fn Handling(
         run.with(Option::is_none) && plans.with(|plans| plans.as_ref().is_some_and(Vec::is_empty))
     };
     view! {
-        <h3>"플레이북"</h3>
+        <h3>"플레이북"{move || held.get().map(|text| view! { <small>{text}</small> })}</h3>
         {move || run.get().map(|run| view! { <Running run hand resolved/> })}
         {move || plans.get().filter(|plans| !plans.is_empty()).map(|plans| {
             let single = plans.len() == 1 && run.with(Option::is_none);
@@ -144,6 +151,7 @@ fn Fitting(
         None => single,
     };
     let count = plan.steps.len() as i64;
+    let automatic = plan.automatic.is_some();
     let plan = StoredValue::new(plan);
     let steps = move || {
         plan.with_value(|plan| {
@@ -173,7 +181,7 @@ fn Fitting(
                 let next = (!open()).then(|| id.get_value());
                 chosen.set(Some(next));
             }>
-            <Icon path=names::MORE/><b>{move || id.with_value(|id| shared.playbook(id))}</b><small>{number(count)}"단계"</small>
+            <Icon path=names::MORE/><b>{move || id.with_value(|id| shared.playbook(id))}</b><small>{automatic.then_some("자동, ")}{number(count)}"단계"</small>
         </button>
         <Show when=open>
             <ol class="sp">
@@ -199,6 +207,7 @@ fn Running(run: Run, hand: Hand, resolved: Memo<bool>) -> impl IntoView {
     let shared = hand.shared;
     let at = run.current().map(|step| step.number);
     let (state, name) = (run.state, run.playbook.clone());
+    let automatic = run.automatic;
     let bad = matches!(state, RunState::Stopped | RunState::Recurred);
     let steps = run
         .steps
@@ -225,7 +234,7 @@ fn Running(run: Run, hand: Hand, resolved: Memo<bool>) -> impl IntoView {
     });
     view! {
         <div class="plan">
-            <div class="pt"><b>{move || shared.playbook(&name)}</b><small class:bad=bad>{names::run(state)}</small></div>
+            <div class="pt"><b>{move || shared.playbook(&name)}</b><small class:bad=bad>{automatic.then_some("자동, ")}{names::run(state)}</small></div>
             <ol class="sp">{steps}{watch}</ol>
         </div>
     }

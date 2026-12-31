@@ -35,6 +35,8 @@ pub enum StepState {
 pub struct Run {
     pub number: i64,
     pub playbook: String,
+    /// Started without a person.
+    pub automatic: bool,
     pub state: RunState,
     pub quiet_for: Option<Millis>,
     pub started_at: Millis,
@@ -64,6 +66,26 @@ pub struct StepChange {
     pub step: i64,
     pub state: StepState,
     pub reason: Option<String>,
+}
+
+/// An automatic playbook that was not started. A person decides now.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub struct Held {
+    pub at: Millis,
+    pub reason: HeldBecause,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HeldBecause {
+    /// A person had stopped all of them.
+    Stopped,
+    /// More than one is automatic here.
+    Several,
+    /// It was started as often as it may be in one hour.
+    Limit,
+    /// One of its steps cannot be done.
+    NotReady,
 }
 
 /// The last run of an incident, for a list.
