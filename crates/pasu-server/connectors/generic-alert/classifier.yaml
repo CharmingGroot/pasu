@@ -1,0 +1,44 @@
+# Decides kind, rule, techniques and severity from the fields of normalize.yaml.
+mapper:
+  schema: {name: event, version: 1}
+  classifiers:
+    - from: message
+      fields: [kind, rule, technique_ids, usual_severity]
+      rules:
+        - pattern: '(?i)(failed|invalid) (login|password)|(login|authentication) failed'
+          values: {kind: login_failed, rule: failed-login, technique_ids: T1110, usual_severity: medium}
+        - pattern: '(?i)(successful|accepted) (login|password)|login succeeded'
+          values: {kind: login_succeeded, rule: successful-login, technique_ids: T1078, usual_severity: info}
+        - pattern: '(?i)port ?scan'
+          values: {kind: network_alert, rule: port-scan, technique_ids: T1046, usual_severity: medium}
+        - when: {field: category, in: [network, ids, ips]}
+          values: {kind: network_alert, rule: network-category, usual_severity: medium}
+  rules:
+    # The word of the sender, then the severity of the classification rule.
+    # Without either, an alert whose sender gives no severity is medium.
+    - target: severity
+      candidates:
+        - from: source_severity
+          via:
+            - trim
+            - lowercase
+            - lookup:
+                table:
+                  informational: info
+                  information: info
+                  info: info
+                  notice: low
+                  low: low
+                  warning: medium
+                  moderate: medium
+                  medium: medium
+                  error: high
+                  high: high
+                  critical: critical
+                  emergency: critical
+        - from: usual_severity
+      default: medium
+    - target: techniques
+      from: technique_ids
+      via:
+        - split: {separator: ","}

@@ -4,12 +4,14 @@
 //!
 //! ```text
 //! connector.yaml   name, version, group, records, event_id
-//! normalize.yaml   one moldette configuration
+//! normalize.yaml   moldette: which value of a record goes into which field
+//! classifier.yaml  moldette: kind, rule, techniques and severity
 //! examples.yaml    records and the values expected of them
 //! rules/*.yaml     correlation rules, returned as they are
 //! ```
 
 mod check;
+mod configuration;
 mod convert;
 mod examples;
 mod files;
@@ -18,7 +20,6 @@ mod records;
 use std::fmt;
 use std::path::Path;
 
-use moldette::config::{Config, Registry};
 use moldette::{Context, Pipeline, Response, Timestamp};
 use serde::{Deserialize, Serialize};
 
@@ -28,6 +29,7 @@ use records::Framing;
 
 const MANIFEST: &str = "connector.yaml";
 const CONFIGURATION: &str = "normalize.yaml";
+const CLASSIFIER: &str = "classifier.yaml";
 const EXAMPLES: &str = "examples.yaml";
 const MAX_LABEL: usize = 64;
 
@@ -88,9 +90,9 @@ impl Connector {
             .check()
             .map_err(|reason| files.error(MANIFEST, reason))?;
 
-        let text = files.read(CONFIGURATION)?;
         let (pipeline, checked) =
-            read_configuration(&text).map_err(|reason| files.error(CONFIGURATION, reason))?;
+            configuration::read(&files.read(CONFIGURATION)?, &files.read(CLASSIFIER)?)
+                .map_err(|error| files.error(error.file, error.reason))?;
 
         let rules = files.rules(&manifest.name)?;
         let connector = Self {
@@ -201,16 +203,6 @@ impl Manifest {
 
 fn is_label(text: &str, allowed: impl Fn(char) -> bool) -> bool {
     (1..=MAX_LABEL).contains(&text.len()) && text.chars().all(allowed)
-}
-
-fn read_configuration(text: &str) -> Result<(Pipeline, check::Checked), String> {
-    let config = Config::from_yaml(text).map_err(|error| error.to_string())?;
-    let specs = config
-        .build(&Registry::new())
-        .map_err(|error| error.to_string())?;
-    let pipeline = Pipeline::from_specs(&specs).map_err(|error| error.to_string())?;
-    let checked = check::check(&config, &specs)?;
-    Ok((pipeline, checked))
 }
 
 /// A time without a year is read as the one closest to `received_at`.

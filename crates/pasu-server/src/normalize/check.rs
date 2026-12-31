@@ -3,7 +3,7 @@
 
 use std::collections::BTreeSet;
 
-use moldette::config::{ClassifierEntry, Config, DiagnosticKind, MapperSection, Specs};
+use moldette::config::{ClassifierEntry, Config, DiagnosticKind, Specs};
 use moldette::{Field, OutputSchema, Type};
 
 use super::convert::severity;
@@ -57,8 +57,7 @@ pub(super) fn is_fixed(name: &str) -> bool {
 }
 
 pub(super) fn check(config: &Config, specs: &Specs) -> Result<Checked, String> {
-    let (Some(parser), Some(mapper), Some(resp)) = (&config.parser, &config.mapper, specs.resp())
-    else {
+    let (Some(parser), Some(_), Some(resp)) = (&config.parser, &config.mapper, specs.resp()) else {
         return Err("parser, mapper and resp are required".to_owned());
     };
     if parser.header {
@@ -73,14 +72,13 @@ pub(super) fn check(config: &Config, specs: &Specs) -> Result<Checked, String> {
         return Err("limits.backtrack_steps is not supported".to_owned());
     }
     check_schema(resp.schema())?;
-    let (rules, kinds) = check_classifier(mapper)?;
     let warnings = specs.report().diagnostics().iter().filter(|diagnostic| {
         !matches!(diagnostic.kind(), DiagnosticKind::AbsentField(name) if is_fixed(name))
     });
     Ok(Checked {
         schema: resp.schema().clone(),
-        rules,
-        kinds,
+        rules: BTreeSet::new(),
+        kinds: BTreeSet::new(),
         warnings: warnings.map(ToString::to_string).collect(),
     })
 }
@@ -132,11 +130,10 @@ fn check_value_field(field: &Field) -> Result<(), String> {
     }
 }
 
-/// Kind and rule are given together or not at all, by one classifier. Returns
-/// the names of its rules and the kinds.
-fn check_classifier(
-    mapper: &MapperSection,
-) -> Result<(BTreeSet<String>, BTreeSet<String>), String> {
+/// Kind and rule are given together or not at all, by one classifier. Adds
+/// the names of its rules and the kinds to `checked`.
+pub(super) fn check_classifier(config: &Config, checked: &mut Checked) -> Result<(), String> {
+    let mapper = config.mapper.as_ref().ok_or("mapper is required")?;
     let is_class = |name: &str| name == field::KIND || name == field::RULE;
     let mut classifiers = mapper
         .classifiers
@@ -184,7 +181,9 @@ fn check_classifier(
     {
         check_severities(classifier)?;
     }
-    Ok((names, kinds))
+    checked.rules = names;
+    checked.kinds = kinds;
+    Ok(())
 }
 
 fn check_severities(classifier: &ClassifierEntry) -> Result<(), String> {

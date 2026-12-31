@@ -36,8 +36,11 @@
 
 ## 변환과 분류(moldette)
 
-- 커넥터 하나에 설정 하나. 서버가 시작하거나 설정을 바꿀 때 한 번 읽어 `Pipeline`을 만들고, 이벤트마다 다시 만들지 않음.
+- 커넥터 하나에 정규화와 분류 설정을 하나씩 둠. 서버가 둘을 합쳐 이벤트마다 한 번만 실행함.
+- 서버가 시작하거나 설정을 바꿀 때 한 번 읽어 `Pipeline`을 만들고, 이벤트마다 다시 만들지 않음.
 - 출력 필드의 이름은 모든 커넥터가 같음. 필요한 필드가 없거나 이름이 다른 설정은 저장할 때 거부함.
+- 유형, 심각도, 기법은 `classifier.yaml`에서만 정함. `normalize.yaml`이 정하거나 `classifier.yaml`이 다른 필드를 정하면 설정을 거부함.
+- 소스가 보낸 심각도는 `normalize.yaml`이 `source_severity`에 원래 값으로 저장하고, 공통 심각도로 바꾸는 규칙은 `classifier.yaml`에 둠.
 - 유형, 심각도, 기법은 `classifiers` 하나가 함께 정함. 분류 규칙마다 고유 이름을 출력 값(`rule`)으로 넣어, 어느 규칙이 분류했는지 이벤트에 저장함.
 
 | moldette의 응답 | pasu의 처리 |
@@ -142,7 +145,8 @@ chainette 문서의 측정으로는 이벤트 10만 건, 자산 500개, 규칙 1
 ```text
 connectors/<이름>/
   connector.yaml     이름, 버전, 필요한 서버 버전, 받는 방식
-  normalize.yaml     moldette 설정
+  normalize.yaml     정규화. 필드 추출과 연결(moldette 설정)
+  classifier.yaml    분류. 유형, 분류 규칙 이름, ATT&CK 기법, 심각도(moldette 설정)
   examples.yaml      moldette 예시 기록과 기대 값
   rules/*.yaml       chainette 규칙
   events.jsonl       chainette 시험용 이벤트

@@ -215,12 +215,14 @@ fn a_time_without_a_year_is_read_near_received_at() {
     let connector = Copy::of("generic-alert")
         .edit(
             "normalize.yaml",
-            "  rules:\n    # The word",
-            "  rules:
+            "mapper:\n  schema: {name: event, version: 1}\n",
+            "mapper:
+  schema: {name: event, version: 1}
+  rules:
     - target: occurred_at
       from: occurred_at
       via: [{timestamp: {formats: ['[month]-[day] [hour]:[minute]'], offset: '+09:00'}}]
-    # The word",
+",
         )
         .write(
             "examples.yaml",
@@ -279,7 +281,7 @@ fn a_text_that_is_no_technique_is_listed() {
     let techniques = |ids: &str| {
         let connector = Copy::of("generic-alert")
             .edit(
-                "normalize.yaml",
+                "classifier.yaml",
                 "technique_ids: T1110",
                 &format!("technique_ids: '{ids}'"),
             )
@@ -303,7 +305,7 @@ fn a_text_that_is_no_technique_is_listed() {
 #[test]
 fn techniques_without_a_class_are_listed() {
     let connector = Copy::of("generic-alert")
-        .edit("normalize.yaml", "from: technique_ids", "from: category")
+        .edit("classifier.yaml", "from: technique_ids", "from: category")
         .write(
             "examples.yaml",
             "[{record: '{\"id\":\"a\",\"message\":\"m\"}'}]",
@@ -332,12 +334,12 @@ fn quarantine_names_fields_and_quotes_nothing() {
         .load();
     let words = Copy::of("generic-alert")
         .edit(
-            "normalize.yaml",
+            "classifier.yaml",
             "            - lookup:",
             "            - replace: {pattern: '^s3', with: ''}\n            - lookup:",
         )
         .edit(
-            "normalize.yaml",
+            "classifier.yaml",
             "low: low",
             "low: low\n                  cret: s3cret",
         )
@@ -450,7 +452,12 @@ fn source_id_is_a_text_or_a_whole_number() {
 
 #[test]
 fn a_missing_file_is_refused() {
-    for file in ["connector.yaml", "normalize.yaml", "examples.yaml"] {
+    for file in [
+        "connector.yaml",
+        "normalize.yaml",
+        "classifier.yaml",
+        "examples.yaml",
+    ] {
         let copy = Copy::of("generic-alert");
         fs::remove_file(copy.path(file)).unwrap();
         copy.refused(file, "");
@@ -517,7 +524,6 @@ fn an_event_id_that_no_example_has_is_refused() {
 #[test]
 fn a_bad_configuration_is_refused() {
     let host = "- {name: host, type: string}";
-    let first_rule = "{kind: login_failed, rule: failed-login, technique_ids: T1110";
     for (from, to, reason) in [
         ("parser:\n", "parsers: {}\nparser:\n", "parsers"),
         (host, "- {name: hostname, type: string}", "`host`"),
@@ -528,7 +534,6 @@ fn a_bad_configuration_is_refused() {
             "{name: src_ip, type: string}",
             "`src_ip`",
         ),
-        ("type: string, list: true", "type: string", "split"),
         ("type: string, required: true", "type: string", "`severity`"),
         (
             "{name: kind, type: string}",
@@ -550,6 +555,60 @@ fn a_bad_configuration_is_refused() {
             "{name: message, type: timestamp}",
             "`message`",
         ),
+        (
+            "    host: /host",
+            "    severity: /host",
+            "`severity` belongs to classifier.yaml",
+        ),
+        (
+            "mapper:\n  schema: {name: event, version: 1}\n",
+            "mapper:\n  schema: {name: event, version: 1}\n  rules: [{target: kind, constant: x}]\n",
+            "`kind` belongs to classifier.yaml",
+        ),
+        (
+            "mapper:\n  schema: {name: event, version: 1}\n",
+            "mapper:\n  schema: {name: event, version: 1}\n  classifiers: [{from: message, fields: [kind], rules: []}]\n",
+            "mapper.classifiers belongs to classifier.yaml",
+        ),
+        (
+            "mapper:\n  schema: {name: event, version: 1}\n",
+            "mapper:\n  schema: {name: event, version: 1}\n  rules: [{target: user, from: nobody}]\n",
+            "mapper.rules[0]",
+        ),
+        (
+            "mapper:\n",
+            "limits: {backtrack_steps: 1000}\nmapper:\n",
+            "backtrack_steps",
+        ),
+    ] {
+        Copy::of("generic-alert")
+            .edit("normalize.yaml", from, to)
+            .refused("normalize.yaml", reason);
+    }
+}
+
+#[test]
+fn a_bad_classifier_is_refused() {
+    let first_rule = "{kind: login_failed, rule: failed-login, technique_ids: T1110";
+    for (from, to, reason) in [
+        (
+            "mapper:\n",
+            "parser: {format: json, fields: {a: /a}}\nmapper:\n",
+            "only mapper",
+        ),
+        (
+            "{name: event, version: 1}",
+            "{name: event, version: 2}",
+            "schema",
+        ),
+        (
+            "target: techniques",
+            "target: host",
+            "`host` belongs to normalize.yaml",
+        ),
+        ("from: technique_ids", "from: nothing", "mapper.rules[1]"),
+        ("from: message", "from: nothing", "mapper.classifiers[0]"),
+        ("from: message", "form: message", "line 5"),
         (
             first_rule,
             "{kind: login_failed, technique_ids: T1110",
@@ -585,16 +644,20 @@ fn a_bad_configuration_is_refused() {
             "  rules:\n    - {target: kind, constant: other}\n    # The",
             "`kind`",
         ),
-        (
-            "mapper:\n",
-            "limits: {backtrack_steps: 1000}\nmapper:\n",
-            "backtrack_steps",
-        ),
     ] {
         Copy::of("generic-alert")
-            .edit("normalize.yaml", from, to)
-            .refused("normalize.yaml", reason);
+            .edit("classifier.yaml", from, to)
+            .refused("classifier.yaml", reason);
     }
+    // The number of a rule is the one in its own file.
+    Copy::of("generic-alert")
+        .edit(
+            "normalize.yaml",
+            "mapper:\n  schema: {name: event, version: 1}\n",
+            "mapper:\n  schema: {name: event, version: 1}\n  rules: [{target: user, from: user}]\n",
+        )
+        .edit("classifier.yaml", "from: technique_ids", "from: nothing")
+        .refused("classifier.yaml", "mapper.rules[1]");
 }
 
 #[test]
@@ -620,20 +683,20 @@ fn a_header_record_is_refused() {
 fn a_severity_outside_the_enum_is_refused() {
     Copy::of("agent-activity")
         .edit(
-            "normalize.yaml",
+            "classifier.yaml",
             "rule: file, severity: info",
             "rule: file, severity: none",
         )
-        .refused("normalize.yaml", "`none`");
+        .refused("classifier.yaml", "`none`");
     Copy::of("agent-activity")
         .edit(
-            "normalize.yaml",
+            "classifier.yaml",
             "default: {severity: info}",
             "default: {severity: Info}",
         )
-        .refused("normalize.yaml", "`Info`");
+        .refused("classifier.yaml", "`Info`");
     Copy::of("generic-alert")
-        .edit("normalize.yaml", "high: high", "high: High")
+        .edit("classifier.yaml", "high: high", "high: High")
         .refused("examples.yaml", "`failed login`: severity");
 }
 
@@ -683,7 +746,7 @@ fn an_expected_time_can_have_another_offset() {
 fn an_example_does_not_pass_with_an_unread_technique() {
     Copy::of("generic-alert")
         .edit(
-            "normalize.yaml",
+            "classifier.yaml",
             "technique_ids: T1110",
             "technique_ids: T11",
         )
@@ -704,7 +767,7 @@ fn examples_must_give_an_event() {
 fn a_rule_without_an_example_or_a_use_is_a_warning() {
     let connector = Copy::of("generic-alert")
         .edit(
-            "normalize.yaml",
+            "classifier.yaml",
             "        - when: {field: category",
             "        - pattern: '(?i)port ?scan'
           values: {kind: network_alert, rule: second-scan}
