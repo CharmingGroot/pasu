@@ -161,6 +161,35 @@ jobs:
       - name: run E2E (BUFFERED, PII block/redact, NONE misconfig, pasu down)
         run: tests/e2e/envoy/run.sh target/debug/pasu-proxy "$ENVOY_IMAGE"
 
+  # Its own workspace. On macOS, because the window needs no system packages
+  # there.
+  app:
+    name: desktop app (macos)
+    runs-on: macos-latest
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: app
+      - run: cargo fmt --all --check
+      - name: screens
+        run: |
+          cargo test --locked -p pasu-app-ui
+          cargo clippy --locked -p pasu-app-ui --target wasm32-unknown-unknown -- -D warnings
+      # The window takes in the built screens, so their folder has to exist.
+      - name: window
+        run: |
+          mkdir -p dist
+          cargo test --locked -p pasu-app
+          cargo clippy --locked -p pasu-app --all-targets -- -D warnings
+
   msrv:
     name: MSRV (1.86) 빌드
     runs-on: ubuntu-latest
@@ -250,6 +279,11 @@ jobs:
       - uses: actions/checkout@v4
       - uses: EmbarkStudios/cargo-deny-action@v2
         with:
+          command: check advisories licenses bans sources
+      - uses: EmbarkStudios/cargo-deny-action@v2
+        with:
+          manifest-path: app/Cargo.toml
+          arguments: --workspace --all-features --config app/deny.toml
           command: check advisories licenses bans sources
 
   # Added incrementally (design: docs/ci.md):

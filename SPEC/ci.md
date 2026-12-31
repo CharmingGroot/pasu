@@ -51,6 +51,7 @@ Change the workflow and the table together.
 
 | Job | Crates it builds or tests | Other inputs |
 | --- | --- | --- |
+| `app` | None. A workspace of its own | `app/**` |
 | `check` | The default members, and `pasu-events`, `pasu-journal`, `pasu-observe`, `pasu-correlation`, `pasu-analyze`, `pasu-integrity` | `SPEC/**` |
 | `ebpf` | `pasu-egress`, `pasu-cli` | |
 | `ebpf-e2e` | `pasu-egress`, `pasu-cli` | |
