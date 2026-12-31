@@ -15,6 +15,7 @@ use opentelemetry_proto::tonic::collector::trace::v1::{
 };
 use opentelemetry_proto::tonic::common::v1::{any_value::Value as Any, AnyValue, KeyValue};
 use opentelemetry_proto::tonic::logs::v1::{LogRecord, ResourceLogs, ScopeLogs};
+use pasu_server::account::Gate;
 use pasu_server::api::{router, App};
 use pasu_server::bus::Bus;
 use pasu_server::ingest::Source;
@@ -70,6 +71,7 @@ impl Server {
             bus: Bus::new(Arc::clone(&store), max_pending),
             store,
             token: Token::new("api-token-api-token-api-token-api-token").unwrap(),
+            gate: Gate::default(),
             started_at: log::now(),
         };
         Self(Arc::new(app), dir)

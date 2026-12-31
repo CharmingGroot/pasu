@@ -92,6 +92,14 @@ All notable changes to pasu are documented here. The format follows
   a problem and how the last records would be classified, and opens earlier
   versions. Before a change is used, one more step shows the lines that differ
   and the kinds, rules and playbooks that it reaches.
+- **People sign in to the desktop app with a name and a password.** The accounts
+  are in `pasu-server`, and all of them can do the same. The API token makes an
+  account and replaces a forgotten password, both also on the sign-in page. A
+  session ends after 7 days without use or 30 days, and after five wrong
+  passwords a name waits 30 seconds. The app no longer takes the API token and
+  `--token-file`; `POST /v1/sessions` returns a token of the session instead.
+  The end of the menu shows who is signed in and the version. The database
+  moves to schema 9.
 - **Connector bundles can be changed while `pasu-server` runs.** Every bundle
   in use is stored as a revision. `POST /v1/connectors/{name}/checks` names
   what is wrong with a changed one by file and line, and otherwise reads the

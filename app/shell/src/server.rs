@@ -1,5 +1,5 @@
-//! Requests to a pasu-server. The page never has the token and cannot name an
-//! address: it asks for a [`Resource`].
+//! Requests to a pasu-server. The page never has the token of the session and
+//! cannot name an address: it asks for a [`Resource`].
 
 use std::time::Duration;
 
@@ -175,8 +175,24 @@ pub enum Problem {
     /// No address of a server, or one that would send the token unencrypted.
     Address,
     Unreachable,
-    /// The server does not know the token.
+    /// The session has ended.
+    Session,
+    /// The server does not know the API token.
     Token,
+    /// Wrong name or password.
+    Credentials,
+    /// The password that is replaced is another one.
+    Password,
+    /// The name or the password is too long or too short.
+    Limits,
+    /// Too many wrong passwords. It takes a moment until the next one counts.
+    Wait,
+    /// The server has no account yet.
+    NoAccount,
+    /// No account has this name.
+    UnknownName,
+    /// Another account has this name.
+    NameTaken,
     /// The server is older than this app can read.
     OldServer,
     /// The app is older than the server supports.
@@ -191,13 +207,32 @@ pub enum Problem {
 
 pub struct Server {
     base: Url,
+    name: String,
     token: String,
     agent: Agent,
 }
 
+/// What a person types to sign in.
+#[derive(Deserialize, Serialize)]
+pub struct Credentials {
+    pub name: String,
+    pub password: String,
+}
+
+type Answer = (u16, String);
+
 impl Server {
-    /// Reads an address and a token without contacting the server.
-    pub fn new(address: &str, token: &str) -> Result<Self, Problem> {
+    /// A server that a person is signed in to, without contacting it.
+    pub fn new(address: &str, name: &str, token: &str) -> Result<Self, Problem> {
+        Ok(Self {
+            name: name.to_owned(),
+            token: valid(token).ok_or(Problem::Session)?.to_owned(),
+            ..Self::at(address)?
+        })
+    }
+
+    /// Reads an address without contacting the server.
+    pub fn at(address: &str) -> Result<Self, Problem> {
         let mut base = Url::parse(address.trim()).map_err(|_| Problem::Address)?;
         let local = is_loopback(&base);
         let encrypted = base.scheme() == "https";
@@ -212,10 +247,6 @@ impl Server {
         if !base.path().ends_with('/') {
             base.set_path(&format!("{}/", base.path()));
         }
-        let token = token.trim();
-        if token.is_empty() || !token.bytes().all(|byte| byte.is_ascii_graphic()) {
-            return Err(Problem::Token);
-        }
         let mut config = Agent::config_builder()
             .http_status_as_error(false)
             // A redirect could send the token to another place.
@@ -226,7 +257,8 @@ impl Server {
         }
         Ok(Self {
             base,
-            token: token.to_owned(),
+            name: String::new(),
+            token: String::new(),
             agent: config.build().new_agent(),
         })
     }
@@ -239,8 +271,11 @@ impl Server {
         &self.token
     }
 
-    /// Checks that the server answers, that this app can read its answers and
-    /// that it knows the token.
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    /// Checks that the server answers and that this app can read its answers.
     pub fn check(&self) -> Result<(), Problem> {
         #[derive(Deserialize)]
         struct Version {
@@ -249,11 +284,106 @@ impl Server {
         let version: Version =
             serde_json::from_str(&self.get("v1/version", &[])?).map_err(|_| Problem::Failed)?;
         match version.api.cmp(&API_VERSION) {
-            std::cmp::Ordering::Less => return Err(Problem::OldServer),
-            std::cmp::Ordering::Greater => return Err(Problem::OldApp),
-            std::cmp::Ordering::Equal => {}
+            std::cmp::Ordering::Less => Err(Problem::OldServer),
+            std::cmp::Ordering::Greater => Err(Problem::OldApp),
+            std::cmp::Ordering::Equal => Ok(()),
         }
-        self.get("v1/status", &[]).map(|_| ())
+    }
+
+    pub fn sign_in(self, credentials: &Credentials) -> Result<Self, Problem> {
+        #[derive(Deserialize)]
+        struct Account {
+            name: String,
+        }
+        #[derive(Deserialize)]
+        struct Opened {
+            token: String,
+            account: Account,
+        }
+        let url = self.url("v1/sessions")?;
+        let request = self.agent.post(url.as_str());
+        let answer = match exchange(request, None, credentials)? {
+            (201, answer) => answer,
+            (401, _) => return Err(Problem::Credentials),
+            // A server from before there were accounts.
+            (404, _) => return Err(Problem::OldServer),
+            (409, _) => return Err(Problem::NoAccount),
+            (429, _) => return Err(Problem::Wait),
+            _ => return Err(Problem::Failed),
+        };
+        let opened: Opened = serde_json::from_str(&answer).map_err(|_| Problem::Failed)?;
+        let token = valid(&opened.token).ok_or(Problem::Failed)?.to_owned();
+        Ok(Self {
+            name: opened.account.name,
+            token,
+            ..self
+        })
+    }
+
+    pub fn sign_out(&self) -> Result<(), Problem> {
+        let url = self.url("v1/session")?;
+        let request = self.agent.delete(url.as_str());
+        let request = request.header("Authorization", format!("Bearer {}", self.token));
+        request.call().map_err(|_| Problem::Unreachable).map(|_| ())
+    }
+
+    /// Makes an account, which takes the API token of the server.
+    pub fn add_account(&self, api: &str, credentials: &Credentials) -> Result<(), Problem> {
+        let api = valid(api).ok_or(Problem::Token)?;
+        let url = self.url("v1/accounts")?;
+        match exchange(self.agent.post(url.as_str()), Some(api), credentials)?.0 {
+            201 => Ok(()),
+            400 => Err(Problem::Limits),
+            401 | 403 => Err(Problem::Token),
+            404 => Err(Problem::OldServer),
+            409 => Err(Problem::NameTaken),
+            _ => Err(Problem::Failed),
+        }
+    }
+
+    /// Replaces a forgotten password, which takes the API token too.
+    pub fn reset_password(&self, api: &str, credentials: &Credentials) -> Result<(), Problem> {
+        #[derive(Serialize)]
+        struct New<'a> {
+            password: &'a str,
+        }
+        let api = valid(api).ok_or(Problem::Token)?;
+        let url = self.password(&credentials.name)?;
+        let new = New {
+            password: &credentials.password,
+        };
+        match exchange(self.agent.put(url.as_str()), Some(api), &new)?.0 {
+            200 => Ok(()),
+            400 => Err(Problem::Limits),
+            401 | 403 => Err(Problem::Token),
+            404 => Err(Problem::UnknownName),
+            409 => Err(Problem::Changed),
+            _ => Err(Problem::Failed),
+        }
+    }
+
+    /// Replaces the password of who is signed in.
+    pub fn change_password(&self, current: &str, password: &str) -> Result<(), Problem> {
+        #[derive(Serialize)]
+        struct New<'a> {
+            current: &'a str,
+            password: &'a str,
+        }
+        let url = self.password(&self.name)?;
+        let new = New { current, password };
+        match exchange(self.agent.put(url.as_str()), Some(&self.token), &new)?.0 {
+            200 => Ok(()),
+            400 => Err(Problem::Limits),
+            401 => Err(Problem::Session),
+            403 => Err(Problem::Password),
+            409 => Err(Problem::Changed),
+            429 => Err(Problem::Wait),
+            _ => Err(Problem::Failed),
+        }
+    }
+
+    fn password(&self, name: &str) -> Result<Url, Problem> {
+        self.below("v1/accounts", name.trim(), &["password"])
     }
 
     /// The answer as the server wrote it.
@@ -384,13 +514,17 @@ impl Server {
 
     /// An address below a connector. The name stays one part of the path.
     fn bundle(&self, connector: &str, rest: &[&str]) -> Result<Url, Problem> {
-        if connector.is_empty() || connector.bytes().all(|byte| byte == b'.') {
+        self.below("v1/connectors", connector, rest)
+    }
+
+    fn below(&self, path: &str, name: &str, rest: &[&str]) -> Result<Url, Problem> {
+        if name.bytes().all(|byte| byte == b'.') {
             return Err(Problem::Failed);
         }
-        let mut url = self.url("v1/connectors")?;
+        let mut url = self.url(path)?;
         url.path_segments_mut()
             .map_err(|()| Problem::Failed)?
-            .push(connector)
+            .push(name)
             .extend(rest);
         Ok(url)
     }
@@ -412,13 +546,7 @@ impl Server {
         request: RequestBuilder<WithBody>,
         body: &impl Serialize,
     ) -> Result<String, Problem> {
-        let body = serde_json::to_string(body).map_err(|_| Problem::Failed)?;
-        request
-            .header("Authorization", format!("Bearer {}", self.token))
-            .header("Content-Type", "application/json")
-            .send(body)
-            .map_err(|_| Problem::Unreachable)
-            .and_then(answered)
+        exchange(request, Some(&self.token), body).and_then(answered)
     }
 
     fn get(&self, path: &str, query: &[(&str, String)]) -> Result<String, Problem> {
@@ -435,19 +563,45 @@ impl Server {
             .header("Authorization", format!("Bearer {}", self.token))
             .call()
             .map_err(|_| Problem::Unreachable)
+            .and_then(received)
             .and_then(answered)
     }
 }
 
-fn answered(mut response: Response<Body>) -> Result<String, Problem> {
-    match response.status().as_u16() {
-        200 | 201 => response
-            .body_mut()
-            .with_config()
-            .limit(MAX_ANSWER)
-            .read_to_string()
-            .map_err(|_| Problem::Unreachable),
-        401 => Err(Problem::Token),
+/// A token that fits into a header.
+fn valid(token: &str) -> Option<&str> {
+    let token = token.trim();
+    let fits = !token.is_empty() && token.bytes().all(|byte| byte.is_ascii_graphic());
+    fits.then_some(token)
+}
+
+fn exchange(
+    mut request: RequestBuilder<WithBody>,
+    token: Option<&str>,
+    body: &impl Serialize,
+) -> Result<Answer, Problem> {
+    let body = serde_json::to_string(body).map_err(|_| Problem::Failed)?;
+    if let Some(token) = token {
+        request = request.header("Authorization", format!("Bearer {token}"));
+    }
+    request
+        .header("Content-Type", "application/json")
+        .send(body)
+        .map_err(|_| Problem::Unreachable)
+        .and_then(received)
+}
+
+fn received(mut response: Response<Body>) -> Result<Answer, Problem> {
+    let status = response.status().as_u16();
+    let body = response.body_mut().with_config().limit(MAX_ANSWER);
+    let body = body.read_to_string().map_err(|_| Problem::Unreachable)?;
+    Ok((status, body))
+}
+
+fn answered((status, body): Answer) -> Result<String, Problem> {
+    match status {
+        200 | 201 => Ok(body),
+        401 => Err(Problem::Session),
         409 => Err(Problem::Changed),
         _ => Err(Problem::Failed),
     }
@@ -517,7 +671,7 @@ mod tests {
             "http://localhost:8787/",
             "http://[::1]:8787",
         ] {
-            assert!(Server::new(address, "t").is_ok(), "{address}");
+            assert!(Server::new(address, "a", "t").is_ok(), "{address}");
         }
         for address in [
             "http://pasu.example",
@@ -529,15 +683,15 @@ mod tests {
             "",
         ] {
             assert_eq!(
-                Server::new(address, "t").err(),
+                Server::at(address).err(),
                 Some(Problem::Address),
                 "{address}"
             );
         }
         for token in ["", " ", "a b", "a\r\nX: y"] {
             assert_eq!(
-                Server::new("https://pasu.example", token).err(),
-                Some(Problem::Token)
+                Server::new("https://pasu.example", "a", token).err(),
+                Some(Problem::Session)
             );
         }
     }
@@ -545,7 +699,7 @@ mod tests {
     #[test]
     fn a_resource_becomes_one_address_and_text_stays_text() {
         let (address, asked) = answer(vec!["200 []", "200 {}", "200 []", "200 {}"]);
-        let server = Server::new(&address, " token\n").unwrap();
+        let server = Server::new(&address, "a", " token\n").unwrap();
         let events = Resource::Events {
             connector: Some("a&kind=b".into()),
             kind: Some(String::new()),
@@ -589,7 +743,7 @@ mod tests {
     #[test]
     fn a_change_names_the_state_it_starts_from() {
         let (address, asked) = answer(vec!["200 {}", "409 {}"]);
-        let server = Server::new(&address, "t").unwrap();
+        let server = Server::new(&address, "a", "t").unwrap();
         let step = Step {
             from: State::Running,
             state: State::Resolved,
@@ -606,7 +760,7 @@ mod tests {
     #[test]
     fn a_playbook_is_started_as_it_was_shown() {
         let (address, asked) = answer(vec!["201 {}", "200 {}", "409 {}", "200 {}"]);
-        let server = Server::new(&address, "t").unwrap();
+        let server = Server::new(&address, "a", "t").unwrap();
         let approval = Approval {
             playbook: Some("box-stop".into()),
             undoes: None,
@@ -632,7 +786,7 @@ mod tests {
     #[test]
     fn a_bundle_is_checked_and_replaced_under_the_name_of_its_connector() {
         let (address, asked) = answer(vec!["200 {}", "200 {}", "201 {}", "422 {}"]);
-        let server = Server::new(&address, "t").unwrap();
+        let server = Server::new(&address, "a", "t").unwrap();
         let connector = || "a/../b?c".to_owned();
         let revision = Resource::Revision {
             connector: connector(),
@@ -657,25 +811,92 @@ mod tests {
         assert!(asked[2].ends_with(r#"{"base":4,"files":{"rules/a.yaml":"x"},"automatic":["p"]}"#));
     }
 
+    fn credentials() -> Credentials {
+        Credentials {
+            name: "김/a".into(),
+            password: "a password".into(),
+        }
+    }
+
+    #[test]
+    fn a_session_is_opened_used_and_ended() {
+        let opened = r#"201 {"token":"secret","account":{"number":1,"name":"Kim"}}"#;
+        let (address, asked) = answer(vec![opened, "200 []", "200 {}", "204 "]);
+        let server = Server::at(&address).unwrap().sign_in(&credentials());
+        let server = server.unwrap();
+        assert_eq!((server.name(), server.token()), ("Kim", "secret"));
+        server.read(Resource::Setup).unwrap();
+        assert_eq!(server.change_password("one", "two"), Ok(()));
+        assert_eq!(server.sign_out(), Ok(()));
+        let asked = asked.join().unwrap();
+        assert!(asked[0].starts_with("POST /v1/sessions "));
+        assert!(!asked[0].to_ascii_lowercase().contains("authorization"));
+        assert!(asked[0].ends_with(r#"{"name":"김/a","password":"a password"}"#));
+        assert!(asked[2].starts_with("PUT /v1/accounts/Kim/password "));
+        assert!(asked[2].ends_with(r#"{"current":"one","password":"two"}"#));
+        assert!(asked[3].starts_with("DELETE /v1/session "));
+        for one in &asked[1..] {
+            let one = one.to_ascii_lowercase();
+            assert!(one.contains("authorization: bearer secret\r\n"));
+        }
+    }
+
+    #[test]
+    fn an_account_takes_the_api_token() {
+        let (address, asked) = answer(vec!["201 {}", "200 {}"]);
+        let server = Server::at(&address).unwrap();
+        assert_eq!(server.add_account(" api\n", &credentials()), Ok(()));
+        assert_eq!(server.reset_password("api", &credentials()), Ok(()));
+        assert_eq!(server.add_account("", &credentials()), Err(Problem::Token));
+        let asked = asked.join().unwrap();
+        assert!(asked[0].starts_with("POST /v1/accounts "));
+        assert!(asked[1].starts_with("PUT /v1/accounts/%EA%B9%80%2Fa/password "));
+        assert!(asked[1].ends_with(r#"{"password":"a password"}"#));
+        for one in asked {
+            let one = one.to_ascii_lowercase();
+            assert!(one.contains("authorization: bearer api\r\n"));
+        }
+    }
+
+    #[test]
+    fn a_refused_sign_in_says_why() {
+        for (status, expected) in [
+            ("401 {}", Problem::Credentials),
+            ("404 {}", Problem::OldServer),
+            ("409 {}", Problem::NoAccount),
+            ("429 {}", Problem::Wait),
+            ("201 {}", Problem::Failed),
+        ] {
+            let (address, asked) = answer(vec![status]);
+            let server = Server::at(&address).unwrap();
+            assert_eq!(server.sign_in(&credentials()).err(), Some(expected));
+            asked.join().unwrap();
+        }
+        let (address, asked) = answer(vec!["401 {}", "403 {}"]);
+        let server = Server::new(&address, "a", "t").unwrap();
+        assert_eq!(server.read(Resource::Setup), Err(Problem::Session));
+        assert_eq!(server.change_password("a", "b"), Err(Problem::Password));
+        asked.join().unwrap();
+    }
+
     #[test]
     fn each_problem_is_told_apart() {
         for (answers, expected) in [
-            (vec!["200 {\"api\":1}", "200 {}"], Ok(())),
-            (vec!["200 {\"api\":1}", "401 {}"], Err(Problem::Token)),
+            (vec!["200 {\"api\":1}"], Ok(())),
             (vec!["200 {\"api\":0}"], Err(Problem::OldServer)),
             (vec!["200 {\"api\":2}"], Err(Problem::OldApp)),
             (vec!["200 a page"], Err(Problem::Failed)),
             (vec!["302 "], Err(Problem::Failed)),
         ] {
             let (address, asked) = answer(answers);
-            assert_eq!(Server::new(&address, "t").unwrap().check(), expected);
+            assert_eq!(Server::at(&address).unwrap().check(), expected);
             asked.join().unwrap();
         }
         let closed = TcpListener::bind("127.0.0.1:0")
             .unwrap()
             .local_addr()
             .unwrap();
-        let server = Server::new(&format!("http://{closed}"), "t").unwrap();
+        let server = Server::at(&format!("http://{closed}")).unwrap();
         assert_eq!(server.check(), Err(Problem::Unreachable));
     }
 }

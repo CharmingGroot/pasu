@@ -11,14 +11,15 @@ mod server;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
 
-use serde::Serialize;
-use server::{Approval, Bundle, Decision, Files, Problem, Resource, Server, Step};
+use serde::{Deserialize, Serialize};
+use server::{Approval, Bundle, Credentials, Decision, Files, Problem, Resource, Server, Step};
 use tauri::{Manager, State};
 
-/// The server in use. A server given on the command line is not saved.
-#[derive(Default)]
+/// The session in use.
 struct Connection {
     server: Mutex<Option<Arc<Server>>>,
+    /// The address from the command line. Its session is not saved.
+    given: Option<String>,
     directory: PathBuf,
 }
 
@@ -35,48 +36,112 @@ impl Connection {
     }
 }
 
+/// What the page knows about the session.
 #[derive(Serialize)]
 struct Known {
     address: Option<String>,
+    name: Option<String>,
     connected: bool,
 }
 
 #[tauri::command]
 fn known(connection: State<'_, Connection>) -> Known {
-    let server = connection.get();
+    if let Some(server) = connection.get() {
+        return Known::of(&server);
+    }
+    let last = saved::last(&connection.directory);
+    let (address, name) = last.map_or((None, None), |last| (Some(last.address), last.name));
     Known {
-        connected: server.is_some(),
-        address: server
-            .map(|server| server.address().to_owned())
-            .or_else(|| saved::address(&connection.directory)),
+        address: connection.given.clone().or(address),
+        name,
+        connected: false,
     }
 }
 
+impl Known {
+    fn of(server: &Server) -> Self {
+        Self {
+            address: Some(server.address().to_owned()),
+            name: Some(server.name().to_owned()),
+            connected: true,
+        }
+    }
+}
+
+/// What the API token is given for.
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Purpose {
+    Add,
+    Reset,
+}
+
+#[derive(Deserialize)]
+struct Permission {
+    purpose: Purpose,
+    token: String,
+}
+
+/// Signs in, with the API token after making the account or replacing its
+/// password.
 #[tauri::command]
-async fn connect(
+async fn sign_in(
     connection: State<'_, Connection>,
     address: String,
-    token: String,
-) -> Result<(), Problem> {
-    let directory = connection.directory.clone();
+    credentials: Credentials,
+    permission: Option<Permission>,
+) -> Result<Known, Problem> {
+    let directory = connection
+        .given
+        .is_none()
+        .then(|| connection.directory.clone());
     let server = blocking(move || {
-        let server = Server::new(&address, &token)?;
+        let server = Server::at(&address)?;
         server.check()?;
-        saved::store(&directory, &server)?;
+        if let Some(Permission { purpose, token }) = permission {
+            match purpose {
+                Purpose::Add => server.add_account(&token, &credentials)?,
+                Purpose::Reset => server.reset_password(&token, &credentials)?,
+            }
+        }
+        let server = server.sign_in(&credentials)?;
+        if let Some(directory) = directory {
+            saved::store(&directory, &server)?;
+        }
         Ok(server)
     })
     .await?;
+    let known = Known::of(&server);
     connection.set(Some(server));
+    Ok(known)
+}
+
+/// Also without an answer from the server: the token is gone from here.
+#[tauri::command]
+async fn sign_out(connection: State<'_, Connection>) -> Result<(), Problem> {
+    if let Some(server) = connection.get() {
+        let saved = connection.given.is_none();
+        blocking(move || {
+            if saved {
+                saved::forget(server.address())?;
+            }
+            let _ = server.sign_out();
+            Ok(())
+        })
+        .await?;
+    }
+    connection.set(None);
     Ok(())
 }
 
 #[tauri::command]
-async fn disconnect(connection: State<'_, Connection>) -> Result<(), Problem> {
-    if let Some(server) = connection.get() {
-        blocking(move || saved::forget(server.address())).await?;
-    }
-    connection.set(None);
-    Ok(())
+async fn change_password(
+    connection: State<'_, Connection>,
+    current: String,
+    password: String,
+) -> Result<(), Problem> {
+    let server = connection.get().ok_or(Problem::NotConnected)?;
+    blocking(move || server.change_password(&current, &password)).await
 }
 
 #[tauri::command]
@@ -149,32 +214,20 @@ where
         .map_err(|_| Problem::Failed)?
 }
 
-/// Reads `--address <url> --token-file <file>`, for a server on this computer.
-fn from_arguments(mut arguments: impl Iterator<Item = String>) -> Result<Option<Server>, String> {
-    let (mut address, mut file) = (None, None);
+/// Reads `--address <url>`, for a server that is not saved.
+fn from_arguments(mut arguments: impl Iterator<Item = String>) -> Result<Option<String>, String> {
+    let mut address = None;
     while let Some(argument) = arguments.next() {
-        let value = match argument.as_str() {
-            "--address" => &mut address,
-            "--token-file" => &mut file,
-            _ => return Err(format!("unknown argument `{argument}`")),
-        };
-        *value = Some(
-            arguments
-                .next()
-                .ok_or_else(|| format!("`{argument}` needs a value"))?,
-        );
-    }
-    match (address, file) {
-        (None, None) => Ok(None),
-        (Some(address), Some(file)) => {
-            let token =
-                std::fs::read_to_string(&file).map_err(|error| format!("{file}: {error}"))?;
-            Server::new(&address, &token)
-                .map(Some)
-                .map_err(|problem| format!("cannot use the server: {problem:?}"))
+        if argument != "--address" {
+            return Err(format!("unknown argument `{argument}`"));
         }
-        _ => Err("`--address` and `--token-file` belong together".to_owned()),
+        let given = arguments
+            .next()
+            .ok_or_else(|| "`--address` needs a value".to_owned())?;
+        Server::at(&given).map_err(|_| format!("`{given}` is no address with https"))?;
+        address = Some(given);
     }
+    Ok(address)
 }
 
 fn main() {
@@ -191,14 +244,28 @@ fn main() {
         .menu(menu::new)
         .on_menu_event(|app, event| menu::chosen(app, event.id().as_ref()));
     app.invoke_handler(tauri::generate_handler![
-        known, connect, disconnect, read, change, automate, start, decide, check, apply
+        known,
+        sign_in,
+        sign_out,
+        change_password,
+        read,
+        change,
+        automate,
+        start,
+        decide,
+        check,
+        apply
     ])
     .setup(move |app| {
         let directory = app.path().app_config_dir()?;
-        // Without the keychain, the app asks for the token.
-        let server = given.or_else(|| saved::load(&directory).ok().flatten());
+        // Without the keychain, a person signs in again.
+        let server = match given {
+            Some(_) => None,
+            None => saved::load(&directory).ok().flatten(),
+        };
         app.manage(Connection {
             server: Mutex::new(server.map(Arc::new)),
+            given,
             directory,
         });
         Ok(())
@@ -212,16 +279,16 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_server_on_the_command_line_needs_both_arguments() {
-        let read = |arguments: &[&str]| {
-            from_arguments(arguments.iter().map(|one| (*one).to_owned()))
-                .map(|server| server.is_some())
-        };
-        assert_eq!(read(&[]), Ok(false));
+    fn the_command_line_takes_an_address() {
+        let read =
+            |arguments: &[&str]| from_arguments(arguments.iter().map(|one| (*one).to_owned()));
+        assert_eq!(read(&[]), Ok(None));
+        let address = "http://127.0.0.1:1";
+        assert_eq!(read(&["--address", address]), Ok(Some(address.to_owned())));
         for arguments in [
-            &["--address", "http://127.0.0.1:1"][..],
+            &["--address"][..],
+            &["--address", "http://pasu.example"],
             &["--token-file", "/none"],
-            &["--address"],
             &["-psn_0_1"],
         ] {
             assert!(read(arguments).is_err(), "{arguments:?}");

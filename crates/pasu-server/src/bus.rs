@@ -74,6 +74,6 @@ impl Bus {
 
 /// A transaction is rolled back when it is dropped, so a panic in another
 /// thread leaves no half-written state behind.
-pub fn lock(store: &Mutex<Store>) -> MutexGuard<'_, Store> {
+pub fn lock<T>(store: &Mutex<T>) -> MutexGuard<'_, T> {
     store.lock().unwrap_or_else(PoisonError::into_inner)
 }

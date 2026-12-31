@@ -5,6 +5,7 @@ use std::sync::{Arc, Mutex};
 
 use axum::body::Body;
 use axum::http::{header, Request, StatusCode};
+use pasu_server::account::Gate;
 use pasu_server::api::{router, App};
 use pasu_server::bus::Bus;
 use pasu_server::ingest::{self, Refusal, Source};
@@ -94,6 +95,7 @@ impl Server {
             respond: Arc::default(),
             correlate: Arc::default(),
             token: Token::new(API).unwrap(),
+            gate: Gate::default(),
             started_at: now - 60 * MINUTE,
         });
         Self { app, now, dir }

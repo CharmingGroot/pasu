@@ -5,6 +5,7 @@ use std::sync::{Arc, Mutex};
 
 use axum::body::{to_bytes, Body};
 use axum::http::{header, Request, StatusCode};
+use pasu_server::account::Gate;
 use pasu_server::api::{router, App};
 use pasu_server::bus::Bus;
 use pasu_server::event::Raw;
@@ -49,6 +50,7 @@ impl Server {
                 respond: Arc::default(),
                 correlate: Arc::default(),
                 token: Token::new(API).unwrap(),
+                gate: Gate::default(),
                 started_at: log::now(),
             }),
             _dir: dir,

@@ -11,6 +11,7 @@ use axum::extract::State;
 use axum::http::{header, HeaderMap, Request, StatusCode};
 use axum::routing::post;
 use axum::Router;
+use pasu_server::account::Gate;
 use pasu_server::api::{router, App};
 use pasu_server::bus::Bus;
 use pasu_server::ingest::Source;
@@ -138,6 +139,7 @@ impl Server {
             respond: Arc::default(),
             correlate: Arc::default(),
             token: Token::new(API).unwrap(),
+            gate: Gate::default(),
             started_at: log::now(),
         });
         Self {
