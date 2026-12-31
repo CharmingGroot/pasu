@@ -5,7 +5,8 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use tauri::Url;
-use ureq::Agent;
+use ureq::http::Response;
+use ureq::{Agent, Body};
 
 /// The version of the answers that this app reads.
 const API_VERSION: u64 = 1;
@@ -27,13 +28,39 @@ pub enum Resource {
         limit: u32,
     },
     /// Newest first.
-    Findings {
+    Incidents {
+        state: Option<State>,
         before: Option<i64>,
         limit: u32,
     },
-    Finding {
+    Incident {
         number: i64,
     },
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum State {
+    Waiting,
+    Running,
+    Resolved,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Verdict {
+    TruePositive,
+    FalsePositive,
+    Undecided,
+}
+
+/// The only thing that the page can change: the state of an incident.
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Step {
+    pub from: State,
+    pub state: State,
+    pub verdict: Option<Verdict>,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize)]
@@ -59,6 +86,8 @@ pub enum Problem {
     OldServer,
     /// The app is older than the server supports.
     OldApp,
+    /// The incident is in another state than the page showed.
+    Changed,
     /// The keychain did not give or take the token.
     Keychain,
     /// Any other answer.
@@ -156,13 +185,38 @@ impl Server {
                 query.extend(before.map(|number| ("before", number.to_string())));
                 self.get("v1/events", &query)
             }
-            Resource::Findings { before, limit } => {
+            Resource::Incidents {
+                state,
+                before,
+                limit,
+            } => {
                 let mut query = vec![newest, ("limit", limit.to_string())];
+                query.extend(state.map(|state| {
+                    let name = match state {
+                        State::Waiting => "waiting",
+                        State::Running => "running",
+                        State::Resolved => "resolved",
+                    };
+                    ("state", name.to_owned())
+                }));
                 query.extend(before.map(|number| ("before", number.to_string())));
-                self.get("v1/findings", &query)
+                self.get("v1/incidents", &query)
             }
-            Resource::Finding { number } => self.get(&format!("v1/findings/{number}"), &[]),
+            Resource::Incident { number } => self.get(&format!("v1/incidents/{number}"), &[]),
         }
+    }
+
+    pub fn change(&self, number: i64, step: &Step) -> Result<(), Problem> {
+        let url = self.base.join(&format!("v1/incidents/{number}"));
+        let body = serde_json::to_string(step).map_err(|_| Problem::Failed)?;
+        self.agent
+            .patch(url.map_err(|_| Problem::Failed)?.as_str())
+            .header("Authorization", format!("Bearer {}", self.token))
+            .header("Content-Type", "application/json")
+            .send(body)
+            .map_err(|_| Problem::Unreachable)
+            .and_then(answered)
+            .map(|_| ())
     }
 
     fn get(&self, path: &str, query: &[(&str, String)]) -> Result<String, Problem> {
@@ -170,22 +224,26 @@ impl Server {
         if !query.is_empty() {
             url.query_pairs_mut().extend_pairs(query);
         }
-        let mut response = self
-            .agent
+        self.agent
             .get(url.as_str())
             .header("Authorization", format!("Bearer {}", self.token))
             .call()
-            .map_err(|_| Problem::Unreachable)?;
-        match response.status().as_u16() {
-            200 => response
-                .body_mut()
-                .with_config()
-                .limit(MAX_ANSWER)
-                .read_to_string()
-                .map_err(|_| Problem::Unreachable),
-            401 => Err(Problem::Token),
-            _ => Err(Problem::Failed),
-        }
+            .map_err(|_| Problem::Unreachable)
+            .and_then(answered)
+    }
+}
+
+fn answered(mut response: Response<Body>) -> Result<String, Problem> {
+    match response.status().as_u16() {
+        200 => response
+            .body_mut()
+            .with_config()
+            .limit(MAX_ANSWER)
+            .read_to_string()
+            .map_err(|_| Problem::Unreachable),
+        401 => Err(Problem::Token),
+        409 => Err(Problem::Changed),
+        _ => Err(Problem::Failed),
     }
 }
 
@@ -223,6 +281,14 @@ mod tests {
                         stream.read_exact(&mut byte).unwrap();
                         request.push(byte[0]);
                     }
+                    let head = String::from_utf8_lossy(&request).to_ascii_lowercase();
+                    let length = head.split_once("content-length: ");
+                    let length = length.map_or(0, |(_, rest)| {
+                        rest.lines().next().unwrap().parse().unwrap()
+                    });
+                    let mut sent = vec![0; length];
+                    stream.read_exact(&mut sent).unwrap();
+                    request.append(&mut sent);
                     let (status, body) = answer.split_once(' ').unwrap();
                     write!(
                         stream,
@@ -281,7 +347,7 @@ mod tests {
             limit: 50,
         };
         assert_eq!(server.read(events).unwrap(), "[]");
-        server.read(Resource::Finding { number: 3 }).unwrap();
+        server.read(Resource::Incident { number: 3 }).unwrap();
         let asked = asked.join().unwrap();
         assert!(asked[0].starts_with(
             "GET /v1/events?order=newest&limit=50&connector=a%26kind%3Db&kind=&before=7 "
@@ -289,7 +355,24 @@ mod tests {
         assert!(asked[0]
             .to_ascii_lowercase()
             .contains("authorization: bearer token\r\n"));
-        assert!(asked[1].starts_with("GET /v1/findings/3 "));
+        assert!(asked[1].starts_with("GET /v1/incidents/3 "));
+    }
+
+    #[test]
+    fn a_change_names_the_state_it_starts_from() {
+        let (address, asked) = answer(vec!["200 {}", "409 {}"]);
+        let server = Server::new(&address, "t").unwrap();
+        let step = Step {
+            from: State::Running,
+            state: State::Resolved,
+            verdict: Some(Verdict::FalsePositive),
+        };
+        assert_eq!(server.change(3, &step), Ok(()));
+        assert_eq!(server.change(3, &step), Err(Problem::Changed));
+        let asked = asked.join().unwrap();
+        assert!(asked[0].starts_with("PATCH /v1/incidents/3 "));
+        assert!(asked[0]
+            .ends_with(r#"{"from":"running","state":"resolved","verdict":"false_positive"}"#));
     }
 
     #[test]

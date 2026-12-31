@@ -34,7 +34,7 @@ impl Region {
         match self {
             Self::Connectors => ["커넥터", "추이", "이벤트", "격리", "마지막 수신"],
             Self::Kinds => ["유형", "추이", "이벤트", "커넥터", ""],
-            Self::Rules => ["규칙", "추이", "인시던트", "상관분석 중", "조건"],
+            Self::Rules => ["규칙", "추이", "결과", "상관분석 중", "조건"],
             Self::Incidents => [""; 5],
         }
     }
@@ -142,7 +142,7 @@ fn lines(overview: &Overview, region: Region) -> Vec<Line> {
 pub fn Wide(region: Region, open: RwSignal<Option<Key>>) -> impl IntoView {
     let shared = expect_context::<Shared>();
     if region == Region::Incidents {
-        return view! { <List/> }.into_any();
+        return view! { <List state=Signal::stored(None)/> }.into_any();
     }
     let rows = Memo::new(move |_| {
         shared.overview.with(|overview| {

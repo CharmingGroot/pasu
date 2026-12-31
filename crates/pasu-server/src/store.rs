@@ -1,5 +1,7 @@
 //! The only module that uses SQLite. One process owns the file.
 
+mod incidents;
+
 use std::collections::BTreeMap;
 use std::fs::{File, OpenOptions, TryLockError};
 use std::path::{Path, PathBuf};
@@ -8,6 +10,7 @@ use sqlite::{Connection, OpenFlags, State, Statement};
 
 use crate::detect::Match;
 use crate::event::{Event, Millis, Outcome, Raw};
+pub use incidents::{IncidentTotal, Stepped};
 
 const APPLICATION: i64 = 0x5053_5256;
 const BUSY_TIMEOUT_MS: usize = 5_000;
@@ -16,7 +19,8 @@ pub const MAX_LISTED_EVENTS: usize = 100;
 pub const TALLY_PERIOD: Millis = 5 * 60 * 1000;
 
 /// Each entry raises the schema by one version. Never change a released one.
-const MIGRATIONS: &[&str] = &["
+const MIGRATIONS: &[&str] = &[
+    "
     CREATE TABLE raw(
         seq INTEGER PRIMARY KEY AUTOINCREMENT,
         id TEXT NOT NULL UNIQUE,
@@ -62,7 +66,9 @@ const MIGRATIONS: &[&str] = &["
         one INTEGER PRIMARY KEY CHECK(one=1),
         as_of INTEGER NOT NULL,
         seq INTEGER NOT NULL);
-"];
+",
+    incidents::TABLES,
+];
 
 #[derive(Debug)]
 pub enum Error {
@@ -272,6 +278,7 @@ pub struct Totals {
     pub findings: BTreeMap<String, Vec<i64>>,
     /// The last receipt of each connector, however long ago.
     pub last_received: BTreeMap<String, Millis>,
+    pub incidents: IncidentTotal,
 }
 
 pub struct Store {
@@ -700,10 +707,11 @@ impl Store {
         changes: &[Change],
         as_of: Millis,
         seq: i64,
+        now: Millis,
     ) -> Result<(), Error> {
         let tx = Transaction::begin(&self.db)?;
         for change in changes {
-            self.save_finding(change)?;
+            self.save_finding(change, now)?;
         }
         let mut evaluated = self.db.prepare(
             "INSERT INTO evaluated(one,as_of,seq) VALUES(1,?,?)
@@ -716,7 +724,7 @@ impl Store {
         tx.commit()
     }
 
-    fn save_finding(&self, change: &Change) -> Result<(), Error> {
+    fn save_finding(&self, change: &Change, now: Millis) -> Result<(), Error> {
         let Some(first) = change.matches.iter().min_by_key(|one| one.at) else {
             return Ok(());
         };
@@ -745,15 +753,6 @@ impl Store {
             while insert.next()? != State::Done {}
             number
         };
-        let mut insert = self.db.prepare(
-            "INSERT OR IGNORE INTO finding_event(finding,event) SELECT ?,seq FROM event WHERE id=?",
-        )?;
-        for event in change.matches.iter().flat_map(|one| &one.events) {
-            insert.reset()?;
-            insert.bind((1, number))?;
-            insert.bind((2, event.as_str()))?;
-            insert.next()?;
-        }
         for &merged in &change.merged {
             self.db.execute(format!(
                 "INSERT OR IGNORE INTO finding_event(finding,event)
@@ -766,8 +765,22 @@ impl Store {
                      last_at=max(last_at,(SELECT last_at FROM finding WHERE number={merged}))
                      WHERE number={number}"
             ))?;
+            self.merge_filed(merged, number)?;
         }
-        Ok(())
+        let mut insert = self.db.prepare(
+            "INSERT OR IGNORE INTO finding_event(finding,event) SELECT ?,seq FROM event WHERE id=?
+             RETURNING event",
+        )?;
+        let mut added = Vec::new();
+        for event in change.matches.iter().flat_map(|one| &one.events) {
+            insert.reset()?;
+            insert.bind((1, number))?;
+            insert.bind((2, event.as_str()))?;
+            while insert.next()? == State::Row {
+                added.push(insert.read(0)?);
+            }
+        }
+        self.file(number, &added, now)
     }
 
     /// Records that `consumer` has not finished.
@@ -851,6 +864,7 @@ impl Store {
         while rows.next()? == State::Row {
             totals.last_received.insert(rows.read(0)?, rows.read(1)?);
         }
+        totals.incidents = self.incident_total(bars)?;
         Ok(totals)
     }
 
@@ -962,7 +976,11 @@ fn private(options: &mut OpenOptions) -> &mut OpenOptions {
 mod tests {
     use super::*;
 
-    const NEXT: &[&str] = &[MIGRATIONS[0], "ALTER TABLE raw ADD COLUMN note TEXT"];
+    const NEXT: &[&str] = &[
+        MIGRATIONS[0],
+        MIGRATIONS[1],
+        "ALTER TABLE raw ADD COLUMN note TEXT",
+    ];
 
     fn raw(id: &str) -> Raw {
         Raw {
@@ -983,8 +1001,8 @@ mod tests {
         assert_eq!(store.read_after(0, 9).unwrap().len(), 1);
         drop(store);
 
-        let backup = dir.path().join("db.schema-1.backup");
-        assert!(matches!(Store::open(&path), Err(Error::TooNew(2))));
+        let backup = dir.path().join("db.schema-2.backup");
+        assert!(matches!(Store::open(&path), Err(Error::TooNew(3))));
         assert_eq!(
             Store::open(&backup)
                 .unwrap()
@@ -1000,7 +1018,11 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("db");
         Store::open(&path).unwrap().append(&[raw("a")]).unwrap();
-        let broken = &[MIGRATIONS[0], "CREATE TABLE extra(x); not sql"];
+        let broken = &[
+            MIGRATIONS[0],
+            MIGRATIONS[1],
+            "CREATE TABLE extra(x); not sql",
+        ];
         assert!(Store::open_with(&path, broken).is_err());
         assert_eq!(
             Store::open(&path).unwrap().read_after(0, 9).unwrap().len(),

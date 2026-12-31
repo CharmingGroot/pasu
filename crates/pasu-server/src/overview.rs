@@ -8,7 +8,7 @@ use crate::correlate::Correlation;
 use crate::event::Millis;
 use crate::ingest::Source;
 use crate::normalize::Group;
-use crate::store::{Bars, Flow, Totals, TALLY_PERIOD};
+use crate::store::{Bars, Flow, IncidentTotal, Totals, TALLY_PERIOD};
 
 const MINUTE: Millis = 60 * 1000;
 const HOUR: Millis = 60 * MINUTE;
@@ -52,6 +52,7 @@ pub struct Overview {
     pub connectors: Vec<ConnectorTotal>,
     pub flows: Vec<Flow>,
     pub rules: Vec<RuleTotal>,
+    pub incidents: IncidentTotal,
     /// The time of the last evaluation, which `waiting` and `candidates`
     /// belong to.
     pub evaluated: Option<Millis>,
@@ -160,6 +161,7 @@ impl Overview {
             connectors: connectors.into_values().collect(),
             flows: totals.flows,
             rules,
+            incidents: totals.incidents,
             evaluated: status.as_of,
             incomplete: status.incomplete,
         }

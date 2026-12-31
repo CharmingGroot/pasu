@@ -1,14 +1,15 @@
-//! What the rules found, and one finding with its events.
+//! The incidents of a state, and one incident with its events.
 
 use leptos::ev;
 use leptos::prelude::*;
+use leptos::task::spawn_local;
 
 use super::events::{Fields, Severity};
-use super::parts::{Icon, Live};
+use super::parts::{Icon, Live, Periods};
 use super::Shared;
-use crate::api::{self, Finding, FindingEvents, Resource};
+use crate::api::{self, Incident, IncidentStory, Resource, State, Verdict};
 use crate::graph::{Graph, HEIGHT, WIDTH};
-use crate::names::{self, SUBJECTS};
+use crate::names::{self, STATES, SUBJECTS, VERDICTS};
 use crate::text::{actor, entity, length, number, short, target, time};
 
 const LIMIT: u32 = 200;
@@ -16,7 +17,7 @@ const LIMIT: u32 = 200;
 #[component]
 pub fn Incidents() -> impl IntoView {
     let shared = expect_context::<Shared>();
-    move || match shared.finding.get() {
+    move || match shared.incident.get() {
         Some(number) => view! { <Detail number/> }.into_any(),
         None => view! { <All/> }.into_any(),
     }
@@ -24,49 +25,72 @@ pub fn Incidents() -> impl IntoView {
 
 #[component]
 fn All() -> impl IntoView {
-    let state = RwSignal::new(0_usize);
-    let count = RwSignal::new(0_usize);
+    let shared = expect_context::<Shared>();
+    let count = move |state: State| {
+        shared.overview.with(|overview| {
+            overview.as_ref().map(|overview| {
+                let total = &overview.incidents;
+                number(match state {
+                    State::Waiting => total.waiting,
+                    State::Running => total.running,
+                    State::Resolved => total.resolved,
+                })
+            })
+        })
+    };
     view! {
         <main class="page" id="incidents">
-            <header><h1>"인시던트"</h1><Live/></header>
+            <header><h1>"인시던트"</h1><Periods/><Live/></header>
             <aside>
-                {["대기", "실행 중", "해결"].into_iter().enumerate().map(|(at, name)| view! {
-                    <button class="wn" aria-pressed=move || (state.get() == at).to_string() on:click=move |_| state.set(at)>
-                        <span><i class=["w", "r", "d"][at]></i>{name}</span>
-                        <b>{move || number(if at == 0 { count.get() as i64 } else { 0 })}</b>
+                {STATES.into_iter().map(|(state, name, class)| view! {
+                    <button class="wn" aria-pressed=move || (shared.state.get() == state).to_string()
+                        on:click=move |_| shared.state.set(state)>
+                        <span><i class=class></i>{name}</span>
+                        <b>{move || count(state)}</b>
                     </button>
                 }).collect_view()}
             </aside>
-            <section>
-                // Until the server keeps incidents, every result waits.
-                <div class:gone=move || state.get() != 0><List count/></div>
-                <Show when=move || state.get() != 0><p class="no">"없음"</p></Show>
-            </section>
+            <section><List state=Signal::derive(move || Some(shared.state.get()))/></section>
         </main>
     }
 }
 
-/// Findings, the newest first.
 #[component]
-pub fn List(#[prop(optional)] count: Option<RwSignal<usize>>) -> impl IntoView {
+fn Mark(state: State) -> impl IntoView {
+    let (name, class) = names::state(state);
+    view! { <span class="state"><i class=class></i>{name}</span> }
+}
+
+/// Incidents in a state, or in any, the newest first. Resolved ones are those
+/// of the period.
+#[component]
+pub fn List(state: Signal<Option<State>>) -> impl IntoView {
     let shared = expect_context::<Shared>();
-    let findings = RwSignal::new(None::<Vec<Finding>>);
+    let incidents = RwSignal::new(None::<Vec<Incident>>);
+    // The rows of another state are not those that were asked for.
+    Effect::new(move |_| {
+        state.track();
+        incidents.set(None);
+    });
     api::poll(
-        || {
-            Some(Resource::Findings {
+        move || {
+            Some(Resource::Incidents {
+                state: state.get(),
                 before: None,
                 limit: LIMIT,
             })
         },
-        move |mut answer: Vec<Finding>| {
-            answer.retain(|one| one.merged_into.is_none());
-            answer.sort_by_key(|one| -one.last_at);
-            if let Some(count) = count {
-                count.set(answer.len());
+        move |answer: Vec<Incident>| {
+            if incidents.with_untracked(|old| old.as_ref() != Some(&answer)) {
+                incidents.set(Some(answer));
             }
-            findings.set(Some(answer));
         },
     );
+    let since = Memo::new(move |_| {
+        shared
+            .overview
+            .with(|overview| overview.as_ref().map_or(0, |overview| overview.since))
+    });
     let icons = move |rule: &str| {
         shared.model.with(|model| {
             model
@@ -78,27 +102,40 @@ pub fn List(#[prop(optional)] count: Option<RwSignal<usize>>) -> impl IntoView {
         })
     };
     view! {
-        <div class="tw cases">
-            <div class="tr th"><span>"규칙"</span><span>"대상"</span><span>"이벤트"</span><span>"마지막 이벤트"</span></div>
-            {move || findings.with(|findings| {
-                let Some(findings) = findings else { return ().into_any() };
-                if findings.is_empty() {
-                    return view! { <p class="no">"없음"</p> }.into_any();
+        <div class="tw cases" class:all=move || state.get().is_none()>
+            <div class="tr th">
+                <span>"인시던트"</span><span>"대상"</span><span>"심각도"</span>
+                {move || state.get().is_none().then(|| view! { <span>"상태"</span> })}
+                <span>"이벤트"</span><span>"마지막 이벤트"</span>
+            </div>
+            {move || incidents.with(|incidents| {
+                let Some(incidents) = incidents else { return ().into_any() };
+                let any = state.get().is_none();
+                let rows: Vec<_> = incidents
+                    .iter()
+                    .filter(|one| one.state != State::Resolved || one.state_since >= since.get())
+                    .map(|one| {
+                        let at = one.number;
+                        view! {
+                            <button class="tr" on:click=move |_| shared.show_incident(at)>
+                                <span class="ics">
+                                    <em class="bundle">{icons(one.rule()).into_iter().take(3).map(|icon| view! { <i><Icon path=icon/></i> }).collect_view()}</em>
+                                    <b>{shared.rule(one.rule())}</b>
+                                </span>
+                                <span>{entity(&one.entity).to_owned()}</span>
+                                <Severity id=one.severity.clone()/>
+                                {any.then(|| view! { <Mark state=one.state/> })}
+                                <span>{number(one.event_count)}</span>
+                                <span class="u">{time(one.last_at)}</span>
+                            </button>
+                        }
+                    })
+                    .collect();
+                if rows.is_empty() {
+                    view! { <p class="no">"없음"</p> }.into_any()
+                } else {
+                    rows.into_any()
                 }
-                findings.iter().map(|one| {
-                    let at = one.number;
-                    view! {
-                        <button class="tr" on:click=move |_| shared.show_finding(at)>
-                            <span class="ics">
-                                <em class="bundle">{icons(&one.rule).into_iter().take(3).map(|icon| view! { <i><Icon path=icon/></i> }).collect_view()}</em>
-                                <b>{shared.rule(&one.rule)}</b>
-                            </span>
-                            <span>{entity(&one.entity).to_owned()}</span>
-                            <span>{number(one.event_count)}</span>
-                            <span class="u">{time(one.last_at)}</span>
-                        </button>
-                    }
-                }).collect_view().into_any()
             })}
         </div>
     }
@@ -107,27 +144,37 @@ pub fn List(#[prop(optional)] count: Option<RwSignal<usize>>) -> impl IntoView {
 #[component]
 fn Detail(number: i64) -> impl IntoView {
     let shared = expect_context::<Shared>();
-    let answer = RwSignal::new(None::<FindingEvents>);
+    let answer = RwSignal::new(None::<IncidentStory>);
     api::poll(
-        move || Some(Resource::Finding { number }),
-        move |one: FindingEvents| {
+        move || Some(Resource::Incident { number }),
+        move |one: IncidentStory| {
             if answer.with_untracked(|old| old.as_ref() != Some(&one)) {
                 answer.set(Some(one));
             }
         },
     );
-    let back = move || shared.finding.set(None);
+    let back = move || shared.incident.set(None);
+    let choosing = RwSignal::new(false);
+    let refused = RwSignal::new(None::<&'static str>);
     let escaped = window_event_listener(ev::keydown, move |event| {
-        if event.key() == "Escape" {
+        if event.key() != "Escape" {
+            return;
+        }
+        if choosing.get_untracked() {
+            choosing.set(false);
+        } else {
             back();
         }
     });
     on_cleanup(move || escaped.remove());
+    let state = Memo::new(move |_| answer.with(|one| one.as_ref().map(|one| one.incident.state)));
     view! {
         <main class="page" id="incident">
             <header>
                 <button class="bk" aria-label="목록으로" on:click=move |_| back()><Icon path=names::BACK/></button>
-                <h1>{move || answer.with(|one| one.as_ref().map(|one| shared.rule(&one.finding.rule)))}</h1>
+                <h1>{move || answer.with(|one| one.as_ref().map(|one| shared.rule(one.incident.rule())))}</h1>
+                {move || state.get().map(|state| view! { <Mark state/><Steps number state choosing refused/> })}
+                <span class="bad" role="alert">{refused}</span>
                 <Live/>
             </header>
             {move || answer.get().map(|one| view! { <Story one/> })}
@@ -135,11 +182,70 @@ fn Detail(number: i64) -> impl IntoView {
     }
 }
 
+/// What a person can do with an incident in this state.
+#[component]
+fn Steps(
+    number: i64,
+    state: State,
+    choosing: RwSignal<bool>,
+    /// Why the last change was not made. Stays when the state is another one.
+    refused: RwSignal<Option<&'static str>>,
+) -> impl IntoView {
+    let shared = expect_context::<Shared>();
+    let busy = RwSignal::new(false);
+    let closed = window_event_listener(ev::click, move |_| choosing.set(false));
+    on_cleanup(move || closed.remove());
+    let change = move |to: State, verdict: Option<Verdict>| {
+        if busy.get_untracked() {
+            return;
+        }
+        busy.set(true);
+        choosing.set(false);
+        spawn_local(async move {
+            let answer = api::change(number, state, to, verdict).await;
+            // The page can be closed, or show another state by now.
+            let _ = busy.try_set(false);
+            let _ = refused.try_set(answer.err().map(api::Problem::text));
+            shared.tick.update(|tick| *tick = tick.wrapping_add(1));
+        });
+    };
+    let other = match state {
+        State::Waiting => Some((State::Running, "처리 시작")),
+        State::Running => Some((State::Waiting, "대기로")),
+        State::Resolved => None,
+    };
+    let (label, class) = match state {
+        State::Resolved => ("판정 변경", "b"),
+        _ => ("해결", "b p"),
+    };
+    view! {
+        <div class="do">
+            {other.map(|(to, name)| view! {
+                <button class="b" disabled=busy on:click=move |_| change(to, None)>{name}</button>
+            })}
+            <button class=class disabled=busy aria-expanded=move || choosing.get().to_string()
+                on:click=move |event| { event.stop_propagation(); choosing.update(|open| *open = !*open) }>{label}</button>
+            <Show when=move || choosing.get()>
+                <div class="pop" on:click=|event| event.stop_propagation()>
+                    <h3>"판정"</h3>
+                    {VERDICTS.into_iter().map(|(verdict, name)| view! {
+                        <button class="b" on:click=move |_| change(State::Resolved, Some(verdict))>{name}</button>
+                    }).collect_view()}
+                </div>
+            </Show>
+        </div>
+    }
+}
+
 /// The events in order, and who acted on what in them.
 #[component]
-fn Story(one: FindingEvents) -> impl IntoView {
+fn Story(one: IncidentStory) -> impl IntoView {
     let shared = expect_context::<Shared>();
-    let FindingEvents { finding, events } = one;
+    let IncidentStory {
+        incident,
+        events,
+        changes,
+    } = one;
     let graph = Graph::new(&events.iter().map(|one| &one.event).collect::<Vec<_>>());
     // Events to point out: the one under the pointer, or those of a node.
     let marked = RwSignal::new(None::<Vec<usize>>);
@@ -207,15 +313,6 @@ fn Story(one: FindingEvents) -> impl IntoView {
             }
         })
         .collect_view();
-    // The times of a finding are those of its results, not of all its events.
-    let times = events.iter().map(|one| one.event.occurred_at);
-    let first = times.clone().min().unwrap_or(finding.first_at);
-    let last = times.max().unwrap_or(finding.last_at).max(finding.last_at);
-    let highest = events
-        .iter()
-        .map(|one| &one.event.severity)
-        .max_by_key(|id| names::severity(id).1)
-        .cloned();
     let mut kinds: Vec<(&str, i64)> = Vec::new();
     for one in &events {
         match kinds.iter_mut().find(|(kind, _)| *kind == one.event.kind()) {
@@ -230,6 +327,20 @@ fn Story(one: FindingEvents) -> impl IntoView {
             view! { <li><Icon path=icon/>{name}<b>{number(count)}</b></li> }
         })
         .collect_view();
+    let log = changes
+        .iter()
+        .rev()
+        .map(|one| {
+            let who = if one.actor == "person" { "사람" } else { "상관분석" };
+            view! {
+                <li>
+                    <span>{names::state(one.state).0}{one.verdict.map(|one| format!(", {}", names::verdict(one)))}</span>
+                    <small>{who}</small>
+                    <time>{time(one.at)}</time>
+                </li>
+            }
+        })
+        .collect_view();
     view! {
         <aside><ol class="tl">{steps}</ol></aside>
         <section class="gr">
@@ -237,15 +348,23 @@ fn Story(one: FindingEvents) -> impl IntoView {
         </section>
         <aside class="about">
             <dl class="fl">
-                <dt>"상태"</dt><dd>"대기"</dd>
-                <dt>"대상"</dt><dd>{entity(&finding.entity).to_owned()}</dd>
-                <dt>"심각도"</dt><dd>{highest.map(|id| view! { <Severity id/> })}</dd>
-                <dt>"시작"</dt><dd>{time(first)}</dd>
-                <dt>"마지막"</dt><dd>{time(last)}</dd>
-                <dt>"지속"</dt><dd>{length(last - first)}</dd>
+                <dt>"대상"</dt><dd>{entity(&incident.entity).to_owned()}</dd>
+                <dt>"심각도"</dt><dd><Severity id=incident.severity.clone()/></dd>
+                {incident.verdict.map(|one| view! { <dt>"판정"</dt><dd>{names::verdict(one)}</dd> })}
+                <dt>"시작"</dt><dd>{time(incident.first_at)}</dd>
+                <dt>"마지막"</dt><dd>{time(incident.last_at)}</dd>
+                <dt>"지속"</dt><dd>{length(incident.last_at - incident.first_at)}</dd>
+                {incident.previous.map(|number| view! {
+                    <dt>"이전"</dt>
+                    <dd><button class="to" on:click=move |_| shared.show_incident(number)>"인시던트 "{number}</button></dd>
+                })}
             </dl>
-            <h3>"이벤트 "{number(finding.event_count)}</h3>
+            <h3>"이벤트 "{number(incident.event_count)}</h3>
             <ul class="kinds">{kinds}</ul>
+            <h3>"상관분석"</h3>
+            <ul class="kinds">{incident.rules.iter().map(|rule| view! { <li>{shared.rule(rule)}</li> }).collect_view()}</ul>
+            <h3>"처리 기록"</h3>
+            <ol class="log">{log}</ol>
         </aside>
     }
 }

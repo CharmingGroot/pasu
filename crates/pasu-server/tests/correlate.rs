@@ -5,7 +5,8 @@ use std::sync::Mutex;
 use pasu_server::correlate::Correlation;
 use pasu_server::detect::Detector;
 use pasu_server::event::{Class, Event, Millis, Outcome, Raw, Severity, Subject};
-use pasu_server::store::{Finding, Page, Store};
+use pasu_server::incident::{Actor, Incident, State, Step, Verdict};
+use pasu_server::store::{Finding, Page, Stepped, Store};
 
 const RULES: &str = "
 rules:
@@ -88,6 +89,25 @@ impl Server {
             .unwrap()
             .findings(Page::After(0, 100))
             .unwrap()
+    }
+
+    fn incidents(&self) -> Vec<Incident> {
+        let store = self.store.lock().unwrap();
+        store.incidents(Page::After(0, 100), None).unwrap()
+    }
+
+    fn resolve(&self, number: i64, minute: Millis) -> Incident {
+        let step = Step {
+            from: State::Waiting,
+            to: State::Resolved,
+            verdict: Some(Verdict::TruePositive),
+        };
+        let now = START + minute * MINUTE;
+        let mut store = self.store.lock().unwrap();
+        match store.step(number, step, Actor::Person, now).unwrap() {
+            Stepped::Done(incident) => *incident,
+            other => panic!("{other:?}"),
+        }
     }
 }
 
@@ -258,4 +278,115 @@ fn a_long_burst_that_arrived_at_once_is_not_found_again() {
     server.events(&[("next", "failure", 301)]);
     assert_eq!(server.at(302), 0);
     assert_eq!(server.findings().len(), 1);
+}
+
+#[test]
+fn results_of_one_entity_close_in_time_are_one_incident() {
+    let server = Server::new();
+    server.events(&BURST);
+    server.events(&[("stop", "stopped", 4)]);
+    assert_eq!(server.at(20), 2);
+    let [one] = &server.incidents()[..] else {
+        panic!("{:?}", server.incidents());
+    };
+    assert_eq!(one.rules.len(), 2);
+    assert_eq!(one.event_count, 4);
+    assert_eq!(one.state, State::Waiting);
+    assert_eq!(one.severity, Severity::Low);
+    assert_eq!(one.entity, "host:a");
+    assert_eq!((one.first_at, one.last_at), (START, START + 4 * MINUTE));
+    assert_eq!(one.opened_at, START + 20 * MINUTE);
+
+    // The same rule, more than an hour later.
+    server.events(&[
+        ("7", "failure", 90),
+        ("8", "failure", 91),
+        ("9", "failure", 92),
+    ]);
+    assert_eq!(server.at(94), 1);
+    let two = &server.incidents()[1];
+    assert_eq!((two.event_count, two.previous), (3, None));
+    server.at(95);
+    assert_eq!(server.restart().incidents().len(), 2);
+}
+
+#[test]
+fn what_happens_after_the_end_is_a_new_incident() {
+    let server = Server::new();
+    server.events(&BURST);
+    server.at(3);
+    let resolved = server.resolve(1, 4);
+    assert_eq!(resolved.state_since, START + 4 * MINUTE);
+
+    // Both belong to the finding of the first incident.
+    server.events(&[("late", "failure", 3), ("after", "failure", 5)]);
+    assert_eq!(server.at(7), 0);
+    let incidents = server.incidents();
+    assert_eq!(incidents.len(), 2);
+    assert_eq!(incidents[0].event_count, 4);
+    assert_eq!(incidents[0].state, State::Resolved);
+    assert_eq!(incidents[1].event_count, 1);
+    assert_eq!(incidents[1].state, State::Waiting);
+    assert_eq!(incidents[1].previous, Some(1));
+
+    // The open one takes what follows.
+    server.events(&[("next", "failure", 6)]);
+    server.at(8);
+    assert_eq!(server.incidents()[1].event_count, 2);
+    server.resolve(2, 9);
+    server.events(&[
+        ("a", "failure", 90),
+        ("b", "failure", 91),
+        ("c", "failure", 92),
+    ]);
+    assert_eq!(server.at(94), 1);
+    assert_eq!(server.incidents()[2].previous, Some(2));
+}
+
+#[test]
+fn a_change_is_recorded_and_needs_the_state_it_starts_from() {
+    let server = Server::new();
+    server.events(&BURST);
+    server.at(3);
+    let resolved = server.resolve(1, 4);
+    let mut store = server.store.lock().unwrap();
+    let mut step = |number, from, to, verdict, minute: Millis| {
+        let (step, now) = (Step { from, to, verdict }, START + minute * MINUTE);
+        store.step(number, step, Actor::Person, now).unwrap()
+    };
+    let verdict = Some(Verdict::FalsePositive);
+    assert_eq!(
+        step(1, State::Waiting, State::Running, None, 5),
+        Stepped::Elsewhere
+    );
+    assert_eq!(
+        step(9, State::Waiting, State::Running, None, 5),
+        Stepped::Unknown
+    );
+    let Stepped::Done(corrected) = step(1, State::Resolved, State::Resolved, verdict, 6) else {
+        panic!("not changed");
+    };
+    assert_eq!(corrected.verdict, verdict);
+    assert_eq!(corrected.state_since, resolved.state_since);
+    // The same again is no change.
+    step(1, State::Resolved, State::Resolved, verdict, 7);
+
+    let changes = store.incident_changes(1, 100).unwrap();
+    let changes: Vec<_> = changes
+        .iter()
+        .map(|one| ((one.at - START) / MINUTE, one.actor, one.state, one.verdict))
+        .collect();
+    assert_eq!(
+        changes,
+        [
+            (3, Actor::Rule, State::Waiting, None),
+            (
+                4,
+                Actor::Person,
+                State::Resolved,
+                Some(Verdict::TruePositive)
+            ),
+            (6, Actor::Person, State::Resolved, verdict),
+        ]
+    );
 }

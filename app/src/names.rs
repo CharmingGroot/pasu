@@ -1,7 +1,7 @@
 //! What connectors, kinds and rules are called on the screen. The names come
 //! from the connector bundles, over the server. Without one, the id is shown.
 
-use crate::api::{Label, Labels};
+use crate::api::{Label, Labels, State, Verdict};
 
 pub const DOTS: &str = "M5 12h.01M12 12h.01M19 12h.01";
 pub const FLOW: &str = "M4 6c8 0 8 6 16 6M4 18c8 0 8-6 16-6M4 12h16";
@@ -100,6 +100,30 @@ pub const SUBJECTS: [(&str, &str, &str); 6] = [
     ("host", "장비", HOST),
     ("dst_ip", "도착지", GLOBE),
 ];
+
+/// The states with their names, and the class of their mark in the styles.
+pub const STATES: [(State, &str, &str); 3] = [
+    (State::Waiting, "대기", "w"),
+    (State::Running, "실행 중", "r"),
+    (State::Resolved, "해결", "d"),
+];
+
+pub const VERDICTS: [(Verdict, &str); 3] = [
+    (Verdict::TruePositive, "정탐"),
+    (Verdict::FalsePositive, "오탐"),
+    (Verdict::Undecided, "판단 보류"),
+];
+
+/// A name and a class.
+pub fn state(state: State) -> (&'static str, &'static str) {
+    let one = STATES.iter().find(|one| one.0 == state);
+    one.map_or(("", ""), |one| (one.1, one.2))
+}
+
+pub fn verdict(verdict: Verdict) -> &'static str {
+    let one = VERDICTS.iter().find(|one| one.0 == verdict);
+    one.map_or("", |one| one.1)
+}
 
 pub fn severity(id: &str) -> (&'static str, usize) {
     match id {

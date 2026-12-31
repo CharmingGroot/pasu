@@ -59,7 +59,11 @@ impl Server {
     }
 
     async fn send(&self, path: &str, token: &str, body: Option<&str>) -> (StatusCode, Value) {
-        let method = if body.is_some() { "POST" } else { "GET" };
+        let method = match body {
+            None => "GET",
+            Some(_) if path.starts_with("/v1/incidents") => "PATCH",
+            Some(_) => "POST",
+        };
         let request = Request::builder()
             .method(method)
             .uri(path)
@@ -247,6 +251,66 @@ async fn a_finding_is_read_with_its_events() {
     let (status, answer) = server.send("/v1/findings/999", API, None).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
     assert_eq!(answer["error"], "no such finding");
+}
+
+#[tokio::test]
+async fn an_incident_is_read_and_changed() {
+    let server = Server::new(100);
+    for id in ["1", "2", "3", "4", "5"] {
+        server
+            .send(ALERT, SENDER, Some(&alert_from(id, "10.0.0.9")))
+            .await;
+    }
+    server.normalize();
+    let at = 1_767_607_200_000 + 120_000; // two minutes after the alerts
+    server.app.correlation.step(&server.app.store, at).unwrap();
+
+    let (_, waiting) = server.send("/v1/incidents?state=waiting", API, None).await;
+    assert_eq!(waiting[0]["state"], "waiting");
+    assert_eq!(waiting[0]["event_count"], 5);
+    let path = format!("/v1/incidents/{}", waiting[0]["number"]);
+    let (status, answer) = server.send(&path, API, None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(answer["incident"], waiting[0]);
+    assert_eq!(answer["events"].as_array().unwrap().len(), 5);
+    assert_eq!(
+        answer["changes"],
+        json!([{"at": at, "actor": "rule", "state": "waiting", "verdict": null}])
+    );
+
+    let run = r#"{"from":"waiting","state":"running"}"#;
+    for (path, token, body, expected) in [
+        (path.as_str(), SENDER, run, StatusCode::UNAUTHORIZED),
+        ("/v1/incidents/999", API, run, StatusCode::NOT_FOUND),
+        (&path, API, "{}", StatusCode::BAD_REQUEST),
+        (
+            &path,
+            API,
+            r#"{"from":"waiting","state":"resolved"}"#,
+            StatusCode::BAD_REQUEST,
+        ),
+        (&path, API, run, StatusCode::OK),
+        (&path, API, run, StatusCode::CONFLICT),
+    ] {
+        let (status, answer) = server.send(path, token, Some(body)).await;
+        assert_eq!(status, expected, "{body}: {answer}");
+    }
+    let resolve = r#"{"from":"running","state":"resolved","verdict":"false_positive"}"#;
+    let (_, resolved) = server.send(&path, API, Some(resolve)).await;
+    assert_eq!(resolved["verdict"], "false_positive");
+    let (_, waiting) = server.send("/v1/incidents?state=waiting", API, None).await;
+    assert_eq!(waiting, json!([]));
+
+    let (_, overview) = server.send("/v1/overview?period=hour", API, None).await;
+    let incidents = &overview["incidents"];
+    assert_eq!(
+        (
+            &incidents["waiting"],
+            &incidents["running"],
+            &incidents["resolved"]
+        ),
+        (&json!(0), &json!(0), &json!(1))
+    );
 }
 
 #[tokio::test]

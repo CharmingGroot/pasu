@@ -21,20 +21,23 @@ use tokio::sync::Semaphore;
 use crate::bus::{lock, Bus, PublishError};
 use crate::correlate::Correlation;
 use crate::event::{Event, Millis};
+use crate::incident::{self, Actor, Step};
 use crate::ingest::{self, accept, Refusal, Source};
 use crate::log;
 use crate::names::Names;
 use crate::otlp::{self, Encoding, Signal, Unusable};
 use crate::overview::{Overview, Period};
-use crate::store::{Error, Filter, Page, Store};
+use crate::store::{Error, Filter, Page, Stepped, Store};
 use crate::token::Token;
 
 /// Raised when an older client can no longer read the answers.
 pub const API_VERSION: u32 = 1;
 const MAX_BODY: usize = 4 * 1024 * 1024;
 const MAX_PAGE: usize = 500;
-/// Events that the answer for one finding has.
+/// Events that the answer for one finding or incident has.
 const MAX_FINDING_EVENTS: usize = 200;
+/// Changes that the answer for one incident has.
+const MAX_CHANGES: usize = 200;
 const RETRY_AFTER_SECONDS: &str = "5";
 
 pub struct App {
@@ -61,6 +64,11 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/v1/quarantine", get(quarantine))
         .route("/v1/findings", get(findings))
         .route("/v1/findings/{number}", get(finding))
+        .route("/v1/incidents", get(incidents))
+        .route(
+            "/v1/incidents/{number}",
+            get(one_incident).patch(change_incident),
+        )
         .route("/v1/candidates", get(candidates))
         .fallback(|| async { Failure(StatusCode::NOT_FOUND, "no such resource") })
         .method_not_allowed_fallback(|| async {
@@ -132,6 +140,7 @@ struct List {
     limit: Option<usize>,
     connector: Option<String>,
     kind: Option<String>,
+    state: Option<incident::State>,
 }
 
 impl List {
@@ -149,7 +158,9 @@ impl List {
 }
 
 async fn ready(State(app): State<Arc<App>>) -> Result<&'static str, Failure> {
-    read(&app, Store::check_writable).await.map(|()| "ok")
+    stored(&app, |store| store.check_writable())
+        .await
+        .map(|()| "ok")
 }
 
 async fn version() -> Json<serde_json::Value> {
@@ -296,7 +307,7 @@ fn not_stored(connector: &str, error: &PublishError) -> Failure {
 async fn status(State(app): State<Arc<App>>, headers: HeaderMap) -> Result<Response, Failure> {
     authorize(&app, &headers)?;
     let consumer = app.bus.consumer();
-    let counts = read(&app, move |store| store.counts(consumer)).await?;
+    let counts = stored(&app, move |store| store.counts(consumer)).await?;
     let connectors: BTreeMap<_, _> = app
         .sources
         .iter()
@@ -340,7 +351,7 @@ async fn overview(
     authorize(&app, &headers)?;
     let now = log::now();
     let bars = since.period.bars(now);
-    let totals = read(&app, move |store| store.totals(bars)).await?;
+    let totals = stored(&app, move |store| store.totals(bars)).await?;
     let overview = Overview::new(
         &app.sources,
         &app.correlation,
@@ -372,7 +383,7 @@ async fn events(
         connector: list.connector,
         kind: list.kind,
     };
-    let rows = read(&app, move |store| store.events(page, &filter)).await?;
+    let rows = stored(&app, move |store| store.events(page, &filter)).await?;
     Ok(Json(numbered(&rows)).into_response())
 }
 
@@ -389,7 +400,7 @@ async fn quarantine(
 ) -> Result<Response, Failure> {
     authorize(&app, &headers)?;
     let page = list.page()?;
-    let rows = read(&app, move |store| store.quarantined(page)).await?;
+    let rows = stored(&app, move |store| store.quarantined(page)).await?;
     Ok(Json(rows).into_response())
 }
 
@@ -400,7 +411,7 @@ async fn findings(
 ) -> Result<Response, Failure> {
     authorize(&app, &headers)?;
     let page = list.page()?;
-    let rows = read(&app, move |store| store.findings(page)).await?;
+    let rows = stored(&app, move |store| store.findings(page)).await?;
     Ok(Json(rows).into_response())
 }
 
@@ -413,7 +424,7 @@ async fn finding(
     const UNKNOWN: Failure = Failure(StatusCode::NOT_FOUND, "no such finding");
     authorize(&app, &headers)?;
     let number: i64 = number.parse().map_err(|_| UNKNOWN)?;
-    let (finding, events) = read(&app, move |store| {
+    let (finding, events) = stored(&app, move |store| {
         let one = store.findings(Page::After(number.saturating_sub(1), 1))?;
         let one = one.into_iter().find(|one| one.number == number);
         Ok((one, store.finding_events(number, MAX_FINDING_EVENTS)?))
@@ -421,6 +432,67 @@ async fn finding(
     .await?;
     let finding = finding.ok_or(UNKNOWN)?;
     Ok(Json(json!({"finding": finding, "events": numbered(&events)})).into_response())
+}
+
+async fn incidents(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    Query(list): Query<List>,
+) -> Result<Response, Failure> {
+    authorize(&app, &headers)?;
+    let page = list.page()?;
+    let rows = stored(&app, move |store| store.incidents(page, list.state)).await?;
+    Ok(Json(rows).into_response())
+}
+
+const NO_INCIDENT: Failure = Failure(StatusCode::NOT_FOUND, "no such incident");
+
+/// One incident with its first events and what was done.
+async fn one_incident(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    Path(number): Path<String>,
+) -> Result<Response, Failure> {
+    authorize(&app, &headers)?;
+    let number: i64 = number.parse().map_err(|_| NO_INCIDENT)?;
+    let (incident, events, changes) = stored(&app, move |store| {
+        Ok((
+            store.incident(number)?,
+            store.incident_events(number, MAX_FINDING_EVENTS)?,
+            store.incident_changes(number, MAX_CHANGES)?,
+        ))
+    })
+    .await?;
+    let incident = incident.ok_or(NO_INCIDENT)?;
+    let events = numbered(&events);
+    Ok(Json(json!({"incident": incident, "events": events, "changes": changes})).into_response())
+}
+
+async fn change_incident(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    Path(number): Path<String>,
+    body: Bytes,
+) -> Result<Response, Failure> {
+    authorize(&app, &headers)?;
+    let number: i64 = number.parse().map_err(|_| NO_INCIDENT)?;
+    let step: Step = serde_json::from_slice(&body)
+        .map_err(|_| Failure(StatusCode::BAD_REQUEST, "the body cannot be read"))?;
+    step.check()
+        .map_err(|reason| Failure(StatusCode::BAD_REQUEST, reason))?;
+    let now = log::now();
+    match stored(&app, move |store| {
+        store.step(number, step, Actor::Person, now)
+    })
+    .await?
+    {
+        Stepped::Done(incident) => Ok(Json(incident).into_response()),
+        Stepped::Elsewhere => Err(Failure(
+            StatusCode::CONFLICT,
+            "the incident is in another state",
+        )),
+        Stepped::Unknown => Err(NO_INCIDENT),
+    }
 }
 
 fn authorize(app: &App, headers: &HeaderMap) -> Result<(), Failure> {
@@ -438,13 +510,13 @@ fn bearer(headers: &HeaderMap) -> Option<&str> {
         .strip_prefix("Bearer ")
 }
 
-async fn read<T, F>(app: &Arc<App>, work: F) -> Result<T, Failure>
+async fn stored<T, F>(app: &Arc<App>, work: F) -> Result<T, Failure>
 where
     T: Send + 'static,
-    F: FnOnce(&Store) -> Result<T, Error> + Send + 'static,
+    F: FnOnce(&mut Store) -> Result<T, Error> + Send + 'static,
 {
     let store = Arc::clone(&app.store);
-    blocking(move || work(&lock(&store)))
+    blocking(move || work(&mut lock(&store)))
         .await?
         .map_err(|error| {
             log::error("storage failed", json!({"error": error.to_string()}));

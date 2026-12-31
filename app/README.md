@@ -34,9 +34,10 @@ pasu-app --address http://127.0.0.1:8787 --token-file ./api.token
   When something new arrived, it moves along the lines once and the numbers
   count up; `src/motion.rs` has the order and the times. Nothing moves when the
   system asks for less motion.
-- **인시던트**: results of the rules, each with its events and a graph of who
-  acted on what. The server does not keep states of incidents yet, so all of
-  them are shown as waiting.
+- **인시던트**: incidents by state, each with its events, a graph of who acted
+  on what and what was done. Here an incident is started and resolved with a
+  verdict. Waiting and running ones are shown however old they are, resolved
+  ones only when that was in the period.
 - **이벤트**: all events, newest first, narrowed by connector and kind.
 
 Names and icons of connectors, kinds and rules come from the `names.yaml` of
