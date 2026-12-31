@@ -39,6 +39,12 @@ pasu-app --address http://127.0.0.1:8787 --token-file ./api.token
   verdict. Waiting and running ones are shown however old they are, resolved
   ones only when that was in the period.
 - **이벤트**: all events, newest first, narrowed by connector and kind.
+- **관리**: the files of every connector bundle, found by connector, kind, rule
+  or playbook, with what is before and after each. A changed bundle is checked
+  after a pause: problems name the file and the line, and the last records show
+  how many events would get another kind. Nothing is in use before 적용. A
+  playbook that would start without a person has to be confirmed by name.
+  Earlier versions open as a change of the current one.
 
 Names and icons of connectors, kinds and rules come from the `names.yaml` of
 the connector bundles, with the overview. Without a name the id is shown.
@@ -51,7 +57,7 @@ and only the keys in the lists work.
 
 | Keys | What they do |
 |---|---|
-| ⌘1, ⌘2, ⌘3, ⌘4 | 현황, 인시던트, 자산, 이벤트 |
+| ⌘1, ⌘2, ⌘3, ⌘4, ⌘5 | 현황, 인시던트, 자산, 이벤트, 관리 |
 | ⌥⌘1, ⌥⌘2, ⌥⌘3 | the last hour, day or week |
 | ⌘[ or Esc | close what is open, or go back |
 | ⌘R | ask the server at once |

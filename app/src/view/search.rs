@@ -4,11 +4,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
-use leptos::ev;
 use leptos::html::Input;
 use leptos::leptos_dom::helpers::TimeoutHandle;
 use leptos::prelude::*;
-use wasm_bindgen::JsCast;
 
 use super::parts::Icon;
 use super::Shared;
@@ -159,24 +157,7 @@ pub fn Search(sought: Sought, #[prop(into)] fields: Signal<Vec<Field>>) -> impl 
 #[component]
 fn Filter(sought: Sought, fields: Signal<Vec<Field>>) -> impl IntoView {
     let open = expect_context::<Shared>().filtering;
-    let outside = window_event_listener(ev::pointerdown, move |event| {
-        let on = event
-            .target()
-            .and_then(|on| on.dyn_into::<web_sys::Element>().ok());
-        if on.is_none_or(|on| !matches!(on.closest(".flt"), Ok(Some(_)))) {
-            open.set(false);
-        }
-    });
-    let escaped = window_event_listener(ev::keydown, move |event| {
-        if event.key() == "Escape" {
-            open.set(false);
-        }
-    });
-    on_cleanup(move || {
-        outside.remove();
-        escaped.remove();
-        open.try_set(false);
-    });
+    super::parts::close_outside(".flt", open);
     let chosen = Memo::new(move |_| {
         fields.with(|fields| {
             let all = fields

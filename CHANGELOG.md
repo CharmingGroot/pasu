@@ -84,6 +84,10 @@ All notable changes to pasu are documented here. The format follows
   and addresses of its events, and how many events of each kind, instead of the
   one entity that the rule compared. `GET /v1/incidents` has them as `targets`
   and `kinds`. The database moves to schema 4.
+- **Settings in the desktop app.** The page 관리 edits every file of a connector
+  bundle. It checks a change before it is used, shows the file and the line of
+  a problem and how the last records would be classified, and opens earlier
+  versions.
 - **Connector bundles can be changed while `pasu-server` runs.** Every bundle
   in use is stored as a revision. `POST /v1/connectors/{name}/checks` names
   what is wrong with a changed one by file and line, and otherwise reads the

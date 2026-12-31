@@ -116,6 +116,20 @@ pub enum Resource {
     Asset {
         number: i64,
     },
+    /// What all bundles together are.
+    Setup,
+    /// The bundle of a connector, with its texts.
+    Bundle {
+        connector: String,
+    },
+    /// The newest first.
+    Revisions {
+        connector: String,
+    },
+    Revision {
+        connector: String,
+        number: i64,
+    },
 }
 
 impl Resource {
@@ -555,6 +569,116 @@ pub struct StepChange {
     pub reason: Option<String>,
 }
 
+/// What all bundles together are.
+#[derive(Clone, Default, PartialEq, Deserialize)]
+pub struct Setup {
+    pub connectors: Vec<Connected>,
+    pub rules: Vec<RuleOf>,
+    pub playbooks: Vec<PlaybookOf>,
+    pub names: Labels,
+    pub warnings: Vec<Fault>,
+}
+
+#[derive(Clone, PartialEq, Deserialize)]
+pub struct Connected {
+    pub id: String,
+    pub group: String,
+    /// It describes assets instead of events.
+    pub assets: bool,
+    pub kinds: Vec<String>,
+    pub revision: Option<Revision>,
+    /// Its directory on the server has files that are not used.
+    pub passed_over: bool,
+}
+
+#[derive(Clone, Default, PartialEq, Deserialize)]
+pub struct RuleOf {
+    pub id: String,
+    /// With the name of the connector in front.
+    pub file: String,
+    pub reads: Vec<String>,
+    pub creates: Option<String>,
+}
+
+#[derive(Clone, Default, PartialEq, Deserialize)]
+pub struct PlaybookOf {
+    pub name: String,
+    /// With the name of the connector in front.
+    pub file: String,
+    pub rules: Vec<String>,
+    pub kinds: Vec<String>,
+    /// How often in one hour it starts without a person, if it does.
+    pub automatic: Option<i64>,
+}
+
+/// Something in a bundle that is wrong or odd.
+#[derive(Clone, PartialEq, Deserialize)]
+pub struct Fault {
+    pub connector: Option<String>,
+    pub file: Option<String>,
+    /// Counted from 1.
+    pub line: Option<usize>,
+    pub reason: String,
+}
+
+#[derive(Clone, PartialEq, Deserialize)]
+pub struct Revision {
+    pub number: i64,
+    pub at: i64,
+    /// `files` or `person`.
+    pub origin: String,
+    pub changed: Vec<String>,
+}
+
+/// The texts of a bundle by their paths.
+pub type Files = BTreeMap<String, String>;
+
+#[derive(Clone, PartialEq, Deserialize)]
+pub struct Bundle {
+    pub revision: Revision,
+    pub files: Files,
+}
+
+/// What a changed bundle would do.
+#[derive(Clone, PartialEq, Deserialize)]
+pub struct Check {
+    /// Any of them keeps the bundle from being used.
+    pub problems: Vec<Fault>,
+    pub warnings: Vec<Fault>,
+    /// Playbooks that would start without a person from now on.
+    pub automatic: Vec<Automatic>,
+    pub trial: Option<Trial>,
+}
+
+#[derive(Clone, PartialEq, Deserialize)]
+pub struct Automatic {
+    pub name: String,
+    pub actions: Vec<String>,
+}
+
+/// The last records, read by the bundle in use and by the changed one.
+#[derive(Clone, PartialEq, Deserialize)]
+pub struct Trial {
+    pub records: i64,
+    pub kinds: Vec<Moved>,
+    pub severities: i64,
+    pub unread: Unread,
+}
+
+#[derive(Clone, PartialEq, Deserialize)]
+pub struct Moved {
+    pub from: Option<String>,
+    pub to: Option<String>,
+    pub records: i64,
+}
+
+#[derive(Clone, PartialEq, Deserialize)]
+pub struct Unread {
+    pub before: i64,
+    pub after: i64,
+    pub reason: Option<String>,
+}
+
 #[derive(Clone, Deserialize)]
 pub struct Known {
     pub address: Option<String>,
@@ -575,9 +699,52 @@ pub async fn read<T: DeserializeOwned>(resource: &Resource) -> Result<T, Problem
     struct Read<'a> {
         resource: &'a Resource,
     }
-    let text = call("read", &Read { resource }).await?;
-    let text = text.as_string().ok_or(Problem::Failed)?;
+    parsed(&call("read", &Read { resource }).await?)
+}
+
+/// What the server answered, as its text.
+fn parsed<T: DeserializeOwned>(answer: &JsValue) -> Result<T, Problem> {
+    let text = answer.as_string().ok_or(Problem::Failed)?;
     serde_json::from_str(&text).map_err(|_| Problem::Failed)
+}
+
+/// Says what is wrong with a changed bundle, or what it would do.
+pub async fn check(connector: &str, files: &Files) -> Result<Check, Problem> {
+    #[derive(Serialize)]
+    struct Draft<'a> {
+        connector: &'a str,
+        files: &'a Files,
+    }
+    parsed(&call("check", &Draft { connector, files }).await?)
+}
+
+/// Uses a changed bundle, if `base` is still the one in use. `automatic` are
+/// the playbooks that were shown to start without a person.
+pub async fn apply(
+    connector: &str,
+    base: i64,
+    files: &Files,
+    automatic: Vec<String>,
+) -> Result<(), Problem> {
+    #[derive(Serialize)]
+    struct New<'a> {
+        base: i64,
+        files: &'a Files,
+        automatic: Vec<String>,
+    }
+    #[derive(Serialize)]
+    struct Apply<'a> {
+        connector: &'a str,
+        bundle: New<'a>,
+    }
+    let bundle = New {
+        base,
+        files,
+        automatic,
+    };
+    call("apply", &Apply { connector, bundle })
+        .await
+        .map(|_| ())
 }
 
 pub async fn known() -> Result<Known, Problem> {

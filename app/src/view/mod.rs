@@ -1,6 +1,8 @@
 //! The frame of all screens: the menu, the connection and shared parts.
 
+mod applying;
 mod assets;
+mod editor;
 mod events;
 mod flows;
 mod handling;
@@ -9,6 +11,7 @@ mod keys;
 mod moving;
 mod parts;
 mod search;
+mod setup;
 mod status;
 
 use std::time::Duration;
@@ -20,8 +23,11 @@ use leptos::task::spawn_local;
 use crate::api::{self, Labels, Overview, Period, Problem, Resource, State};
 use crate::data::Model;
 use crate::names;
+use crate::web::Node;
+use applying::Checked;
 use parts::Icon;
 use search::Sought;
+use setup::Settings;
 
 const EVERY: Duration = Duration::from_secs(5);
 const THEME: &str = "theme";
@@ -32,6 +38,7 @@ pub enum Page {
     Incidents,
     Assets,
     Events,
+    Setup,
 }
 
 /// What all screens read.
@@ -55,6 +62,10 @@ pub struct Shared {
     pub in_events: Sought,
     pub in_incidents: Sought,
     pub in_assets: Sought,
+    pub in_setup: Sought,
+    pub settings: Settings,
+    /// What the server said about a changed bundle.
+    pub checked: RwSignal<Option<Checked>>,
     /// Whether the values to choose from are open. Escape closes them first.
     pub filtering: RwSignal<bool>,
     /// The state that the list of incidents shows.
@@ -91,6 +102,9 @@ impl Shared {
             in_events: Sought::new(),
             in_incidents: Sought::new(),
             in_assets: Sought::new(),
+            in_setup: Sought::new(),
+            settings: Settings::new(),
+            checked: RwSignal::new(None),
             filtering: RwSignal::new(false),
             state: RwSignal::new(State::Waiting),
             incident: RwSignal::new(None),
@@ -142,6 +156,13 @@ impl Shared {
         self.state.set(state);
         self.incident.set(None);
         self.page.set(Page::Incidents);
+    }
+
+    /// Opens the settings of a connector, a kind, a rule or a playbook.
+    pub fn show_setup(self, node: Node) {
+        self.in_setup.clear();
+        self.settings.choose(node);
+        self.page.set(Page::Setup);
     }
 
     pub fn show_incident(self, number: i64) {
@@ -273,6 +294,7 @@ fn Screens(address: RwSignal<String>, connected: RwSignal<Option<bool>>) -> impl
                 shared.overview.set(None);
                 shared.incident.set(None);
                 shared.asset.set(None);
+                shared.settings.clear();
                 connected.set(Some(false));
             }
             shared.problem.set(answer.err());
@@ -293,6 +315,7 @@ fn Screens(address: RwSignal<String>, connected: RwSignal<Option<bool>>) -> impl
             {menu(Page::Incidents, "인시던트", names::CASE)}
             {menu(Page::Assets, "자산", names::ASSETS)}
             {menu(Page::Events, "이벤트", names::LIST)}
+            {menu(Page::Setup, "관리", names::SLIDERS)}
             <button class="end" aria-expanded=move || popup.get().to_string()
                 on:click=move |event| { event.stop_propagation(); popup.update(|open| *open = !*open) }>
                 <Icon path=names::PLUG/>"서버"
@@ -315,6 +338,7 @@ fn Screens(address: RwSignal<String>, connected: RwSignal<Option<bool>>) -> impl
             Page::Incidents => view! { <incidents::Incidents/> }.into_any(),
             Page::Assets => view! { <assets::Assets/> }.into_any(),
             Page::Events => view! { <events::Events/> }.into_any(),
+            Page::Setup => view! { <setup::Management/> }.into_any(),
         }}
     }
 }

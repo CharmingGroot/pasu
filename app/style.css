@@ -381,6 +381,86 @@ footer h3 .to { float: right; font-size: 12.5px; color: var(--sub); }
 .vs b .i { width: 15px; height: 15px; color: var(--sub); }
 .vs .u { color: var(--dim); }
 
+/* Settings */
+#setup > section { grid-template-rows: 48px auto auto minmax(0, 1fr) auto; border-left: 1px solid var(--line); }
+#setup > header { border-bottom: 1px solid var(--line); }
+.hd { display: flex; align-items: center; gap: 11px; padding: 6px 24px 0; min-width: 0; white-space: nowrap; }
+.hd h2 { overflow: hidden; text-overflow: ellipsis; }
+.u { color: var(--sub); }
+.rv, .ad { position: relative; }
+.rv { margin-left: auto; }
+.rv > button { display: flex; align-items: center; gap: 8px; padding: 5px 11px; border-radius: 7px; }
+.rv > button:hover, .rv > [aria-expanded=true], .ad > button:hover, .ad > [aria-expanded=true] { background: var(--hov); }
+.rv > button .i { width: 16px; height: 16px; color: var(--sub); }
+.rv small { color: var(--sub); font-size: 12.5px; }
+.rv .pop { position: absolute; display: block; left: auto; right: 0; top: 38px; bottom: auto; width: 440px; padding: 8px; max-height: min(420px, calc(100vh - 150px)); overflow: auto; }
+.rv .fa { grid-template-columns: minmax(0, 1fr) auto; }
+.web { position: relative; display: grid; align-items: start; grid-template-columns: repeat(3, 19% 8%) 19%; margin: 10px 24px 14px; }
+.web > div { grid-row: 1; min-width: 0; }
+.web > div:nth-of-type(1) { grid-column: 1; }
+.web > div:nth-of-type(2) { grid-column: 3; }
+.web > div:nth-of-type(3) { grid-column: 5; }
+.web > div:nth-of-type(4) { grid-column: 7; }
+.web h3 { height: 22px; margin: 0; }
+.web > svg { position: absolute; left: 0; top: 22px; width: 100%; fill: none; stroke: var(--dim); stroke-opacity: .7; }
+.web > svg path { vector-effect: non-scaling-stroke; }
+.web button { position: relative; display: flex; align-items: center; gap: 8px; width: 100%; height: 28px; white-space: nowrap; color: var(--sub); }
+.web button span { overflow: hidden; text-overflow: ellipsis; }
+.web button .i { width: 17px; height: 17px; }
+.web button:hover, .web .on { color: var(--text); }
+.web .on { font-weight: 600; }
+.web .on .i { color: var(--g0); }
+.web .go::after { content: ""; flex: 1 1 0; min-width: 0; border-top: 1px solid var(--dim); opacity: .7; }
+.web button.u { padding-left: 25px; }
+.tbs { display: flex; align-items: center; gap: 6px; padding: 0 24px; border-bottom: 1px solid var(--line); min-width: 0; }
+.tbs > div:first-child { display: flex; gap: 20px; overflow-x: auto; scrollbar-width: none; min-width: 0; }
+.tb { display: flex; align-items: center; gap: 5px; height: 36px; color: var(--dim); white-space: nowrap; border-bottom: 2px solid transparent; flex: none; }
+.tb:hover { color: var(--text); }
+.tb[aria-current] { color: var(--text); font-weight: 600; border-color: var(--text); }
+.tb button { display: flex; align-items: center; gap: 7px; }
+.tb .dl { display: none; color: var(--sub); }
+.tb[aria-current] .dl { display: flex; }
+.tb .dl:hover { color: var(--text); }
+.tb .dl .i { width: 13px; height: 13px; }
+.dt { width: 7px; height: 7px; border-radius: 50%; background: var(--g0); flex: none; }
+.ad > button { display: flex; padding: 5px; border-radius: 6px; color: var(--sub); }
+.ad > button .i { width: 16px; height: 16px; }
+.ad .pop { position: absolute; left: auto; right: 0; top: 34px; bottom: auto; gap: 8px; padding: 12px; }
+.ad input { width: 170px; font: inherit; color: var(--text); background: var(--rail); border: 1px solid var(--line); border-radius: 7px; padding: 5px 10px; outline: 0; user-select: text; }
+.ad input:focus { border-color: var(--text); }
+/* The field lies over the same text in colors: both need the same letters in the same places. */
+.code { overflow: auto; min-height: 0; font: 13px/20px ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace; tab-size: 2; }
+.sheet { position: relative; width: max-content; min-width: 100%; min-height: 100%; padding: 10px 0; cursor: text; }
+.sheet > div > div { height: 20px; padding: 0 28px 0 72px; white-space: pre; position: relative; }
+.sheet i { position: absolute; left: 0; width: 52px; text-align: right; font-style: normal; color: var(--dim); }
+.sheet .nw::before { content: ""; position: absolute; left: 60px; top: 0; bottom: 0; width: 3px; background: var(--g0); }
+.sheet .at { background: var(--hov); }
+.sheet .er { background: color-mix(in srgb, var(--s4) 16%, transparent); }
+.sheet .er i { color: var(--s4); }
+.sheet .ky { color: var(--g1); }
+.sheet .tx { color: var(--ok); }
+.sheet .cm { color: var(--dim); }
+.sheet textarea { position: absolute; left: 72px; right: 0; top: 10px; bottom: 0; width: calc(100% - 72px); height: calc(100% - 10px); font: inherit; tab-size: 2; color: transparent; caret-color: var(--text); background: none; border: 0; outline: 0; padding: 0; margin: 0; resize: none; overflow: hidden; white-space: pre; user-select: text; }
+.sheet textarea::selection { background: color-mix(in srgb, var(--g1) 34%, transparent); }
+.ap { display: flex; align-items: start; gap: 24px; min-height: 56px; padding: 12px 24px; border-top: 1px solid var(--line); }
+.ap.on { border-top-color: var(--g0); }
+.rs { flex: 1; min-width: 0; max-height: 132px; overflow: auto; }
+.rs > p { padding: 5px 0; }
+.rs h3 { margin: 0 0 4px; }
+.mv { display: flex; flex-wrap: wrap; gap: 4px 24px; }
+.mv li { display: flex; align-items: center; gap: 7px; white-space: nowrap; }
+.mv .i { width: 16px; height: 16px; }
+.mv b { margin-left: 3px; }
+.tu { display: flex; align-items: baseline; gap: 12px; width: 100%; padding: 4px 0; color: inherit; }
+.tu b { font-weight: 600; white-space: nowrap; }
+.tu span { overflow-wrap: anywhere; white-space: pre-wrap; }
+.tu:not(:disabled):hover span { text-decoration: underline; text-underline-offset: 3px; }
+.ap .do { margin-left: auto; flex: none; }
+.ap .pop { top: auto; bottom: 42px; width: max-content; }
+.ap .pop h3 { margin: 0; }
+.ap .pop p { display: grid; }
+.ap .pop small { color: var(--sub); }
+
 @media (max-width: 1180px) {
   .page:not(#incident) { grid-template-columns: 224px minmax(0, 1fr); }
   .page .tr { gap: 0 14px; }

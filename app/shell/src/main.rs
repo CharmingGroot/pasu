@@ -12,7 +12,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use serde::Serialize;
-use server::{Approval, Decision, Problem, Resource, Server, Step};
+use server::{Approval, Bundle, Decision, Files, Problem, Resource, Server, Step};
 use tauri::{Manager, State};
 
 /// The server in use. A server given on the command line is not saved.
@@ -119,6 +119,26 @@ async fn decide(
     blocking(move || server.decide(number, run, step, &decision)).await
 }
 
+#[tauri::command]
+async fn check(
+    connection: State<'_, Connection>,
+    connector: String,
+    files: Files,
+) -> Result<String, Problem> {
+    let server = connection.get().ok_or(Problem::NotConnected)?;
+    blocking(move || server.check_bundle(&connector, &files)).await
+}
+
+#[tauri::command]
+async fn apply(
+    connection: State<'_, Connection>,
+    connector: String,
+    bundle: Bundle,
+) -> Result<(), Problem> {
+    let server = connection.get().ok_or(Problem::NotConnected)?;
+    blocking(move || server.apply_bundle(&connector, &bundle)).await
+}
+
 async fn blocking<T, F>(work: F) -> Result<T, Problem>
 where
     T: Send + 'static,
@@ -171,7 +191,7 @@ fn main() {
         .menu(menu::new)
         .on_menu_event(|app, event| menu::chosen(app, event.id().as_ref()));
     app.invoke_handler(tauri::generate_handler![
-        known, connect, disconnect, read, change, automate, start, decide
+        known, connect, disconnect, read, change, automate, start, decide, check, apply
     ])
     .setup(move |app| {
         let directory = app.path().app_config_dir()?;
