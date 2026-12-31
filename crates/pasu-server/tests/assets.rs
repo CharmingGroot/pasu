@@ -291,6 +291,9 @@ async fn a_failure_reaches_what_uses_the_asset_and_not_what_only_talked_to_it() 
     let mut affected = [web, dev];
     affected.sort_unstable();
     assert_eq!(one["affected"], json!(affected));
+    assert_eq!(named(&all, "db-01")["affected"], 2);
+    // Only one that another was seen to reach.
+    assert_eq!(named(&all, "deploy").get("affected"), None);
 }
 
 #[tokio::test]

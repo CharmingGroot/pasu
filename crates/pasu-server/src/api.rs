@@ -21,7 +21,6 @@ use tokio::sync::{Notify, Semaphore};
 use crate::asset::{AssetSource, Inventory};
 use crate::bus::{lock, Bus, PublishError};
 use crate::correlate::Correlation;
-use crate::detect::affected;
 use crate::event::{Event, Millis};
 use crate::incident::{self, Actor, Incident, Step};
 use crate::ingest::{self, accept, Refusal, Source};
@@ -47,6 +46,8 @@ const MAX_CHANGES: usize = 200;
 const MAX_RUNS: usize = 20;
 /// Assets that one answer has.
 const MAX_ASSETS: usize = 2000;
+/// How many assets the list says for what fails with them.
+const MAX_COUNTED: usize = 50;
 /// Open incidents that the answer for one asset has.
 const MAX_ASSET_INCIDENTS: usize = 20;
 const MAX_CONTACTS: usize = 20_000;
@@ -747,10 +748,15 @@ async fn assets(
     authorize(&app, &headers)?;
     let search = search(&app, wish.q.as_deref())?;
     let mut all = inventory(&app).await?;
-    if let Some(search) = search {
-        all.keep(&search);
-    }
-    let total = all.first(MAX_ASSETS);
+    let (all, total) = blocking(move || {
+        all.count_affected(MAX_COUNTED);
+        if let Some(search) = search {
+            all.keep(&search);
+        }
+        let total = all.first(MAX_ASSETS);
+        (all, total)
+    })
+    .await?;
     Ok(Json(json!({
         "total": total,
         "sources": all.sources,
@@ -784,12 +790,10 @@ async fn one_asset(
             .collect::<Vec<_>>())
     })
     .await?;
-    let stated = all.links.iter().filter(|link| !link.observed);
-    let affected = affected(stated.map(|link| (link.from, link.to)), number);
     Ok(Json(json!({
         "asset": asset,
         "records": records,
-        "affected": affected,
+        "affected": all.affected(number),
         "incidents": incidents,
     }))
     .into_response())

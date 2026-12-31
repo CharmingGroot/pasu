@@ -39,7 +39,7 @@ use serde::{Deserialize, Serialize};
 
 pub use checks::{check, Fact, Oddity};
 pub use division::{divide, Continued, Division};
-pub use impact::affected;
+pub use impact::Uses;
 
 use crate::event::{Event, Millis, Severity, Value};
 use rules::Facts;

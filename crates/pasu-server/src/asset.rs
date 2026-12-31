@@ -1,12 +1,13 @@
 //! Devices, accounts and agents, put together from what sources say of them.
 //! Nothing here reads or writes: [`Inventory::new`] takes everything it needs.
 
+use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::net::IpAddr;
 
 use serde::{Deserialize, Serialize};
 
-use crate::detect::{check, Fact, Oddity};
+use crate::detect::{check, Fact, Oddity, Uses};
 use crate::event::{Millis, Severity};
 use crate::search::Search;
 
@@ -219,6 +220,9 @@ pub struct Asset {
     pub incidents: Vec<i64>,
     /// The highest of these incidents.
     pub severity: Option<Severity>,
+    /// How many assets fail with it, for those that most others use.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub affected: Option<usize>,
 }
 
 /// `from` uses `to`.
@@ -298,6 +302,35 @@ impl Inventory {
         }
     }
 
+    /// The assets that fail with `number`.
+    #[must_use]
+    pub fn affected(&self, number: i64) -> Vec<i64> {
+        self.uses().affected(number)
+    }
+
+    /// Counts what fails with each of the `limit` assets that most others use.
+    pub fn count_affected(&mut self, limit: usize) {
+        let mut users: HashMap<i64, usize> = HashMap::new();
+        for link in self.links.iter().filter(|link| !link.observed) {
+            *users.entry(link.to).or_default() += 1;
+        }
+        let mut most: Vec<_> = users.into_iter().collect();
+        most.sort_unstable_by_key(|(number, users)| (Reverse(*users), *number));
+        most.truncate(limit);
+        let most: BTreeSet<i64> = most.into_iter().map(|(number, _)| number).collect();
+        let uses = self.uses();
+        for one in &mut self.assets {
+            if most.contains(&one.number) {
+                one.affected = Some(uses.affected(one.number).len());
+            }
+        }
+    }
+
+    fn uses(&self) -> Uses {
+        let stated = self.links.iter().filter(|link| !link.observed);
+        Uses::new(stated.map(|link| (link.from, link.to)))
+    }
+
     /// Only what every word is found in, in a value of any source or in the
     /// name of a source.
     pub fn keep(&mut self, search: &Search) {
@@ -372,6 +405,7 @@ fn asset(number: i64, records: &[Stored]) -> Asset {
         seen_at: records.iter().map(|one| one.last_at).max().unwrap_or(0),
         incidents: Vec::new(),
         severity: None,
+        affected: None,
     }
 }
 
