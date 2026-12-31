@@ -26,16 +26,19 @@ pub(super) struct Facts {
     pub(super) created_kinds: Vec<String>,
     /// The longest reach of the rules.
     pub(super) longest: Millis,
-    rules: BTreeMap<String, Fact>,
+    pub(super) rules: BTreeMap<String, Fact>,
 }
 
-#[derive(Clone, Copy, Debug)]
-struct Fact {
+#[derive(Clone, Debug)]
+pub(super) struct Fact {
     /// Two events that have an effect on the same match are not further apart.
-    reach: Millis,
+    pub(super) reach: Millis,
     /// Whether an additional event can prevent a match.
     preventable: bool,
-    creates: bool,
+    /// The kinds of its events, in the order of the rule.
+    pub(super) reads: Vec<String>,
+    /// The kind of the event it creates, in contrast to a rule with a `cause`.
+    pub(super) creates: Option<String>,
 }
 
 impl Facts {
@@ -50,9 +53,10 @@ impl Facts {
             || decided_at.as_millis() >= from.saturating_add(fact.reach)
     }
 
-    /// Whether the rule creates an event, in contrast to a rule with a `cause`.
     pub(super) fn creates(&self, rule: &str) -> bool {
-        self.rules.get(rule).is_some_and(|fact| fact.creates)
+        self.rules
+            .get(rule)
+            .is_some_and(|fact| fact.creates.is_some())
     }
 }
 
@@ -158,11 +162,18 @@ fn facts(set: &RuleSet, texts: &BTreeMap<String, (&str, Rule)>) -> Result<Facts,
             let known = created.entry(&emit.kind).or_default();
             *known = known.max(one);
         }
+        let mut reads: Vec<String> = Vec::new();
+        for kind in text.events.iter().flat_map(Entry::kinds) {
+            if !reads.iter().any(|known| known == kind) {
+                reads.push(kind.to_owned());
+            }
+        }
         kinds.extend(used);
         let fact = Fact {
             reach,
             preventable,
-            creates: text.emit.is_some(),
+            reads,
+            creates: text.emit.as_ref().map(|emit| emit.kind.clone()),
         };
         rules.insert(rule.id().to_owned(), fact);
     }

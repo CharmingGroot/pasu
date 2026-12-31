@@ -933,3 +933,51 @@ impl Random {
         (self.0 >> 16) % limit
     }
 }
+
+#[test]
+fn an_entity_waits_until_a_match_uses_its_events_or_they_are_too_old() {
+    let detector = detector(&[FAILURES, CHAIN]);
+    let waiting = |events: &[Event], as_of: Millis| {
+        let as_of = START + as_of;
+        let matches = detector.evaluate(events, as_of).unwrap().matches;
+        detector.waiting(events, &matches, as_of)
+    };
+    let count = |rule: &str, count| BTreeMap::from([(rule.to_owned(), count)]);
+
+    let mut events = failures(&[("e1", 0), ("e2", 1)]);
+    events.push(event("e3", "login_failed", "web-2", MINUTE));
+    events.push(event("e4", "backup_done", "web-3", MINUTE));
+    assert_eq!(waiting(&events, 2 * MINUTE), count("burst", 2));
+    assert_eq!(waiting(&events, 6 * MINUTE), count("burst", 1 + 1));
+    assert_eq!(waiting(&events, 7 * MINUTE), BTreeMap::new());
+
+    // The match of one rule waits for the next event of the other one.
+    let mut events = failures(&[("e1", 0), ("e2", 1), ("e3", 2)]);
+    assert_eq!(waiting(&events, 3 * MINUTE), count("takeover", 1));
+    events.push(event("e4", "login", "web-1", 3 * MINUTE));
+    assert_eq!(waiting(&events, 4 * MINUTE), BTreeMap::new());
+}
+
+#[test]
+fn a_rule_names_what_it_reads_and_creates() {
+    let rules = detector(&[CHAIN, FAILURES]).rules();
+    let rules: Vec<_> = rules
+        .iter()
+        .map(|rule| {
+            (
+                rule.name.as_str(),
+                rule.reads.join(" "),
+                rule.creates.as_deref(),
+            )
+        })
+        .collect();
+    let expected = [
+        ("burst", "login_failed".to_owned(), Some("login_burst")),
+        (
+            "takeover",
+            "login_burst login".to_owned(),
+            Some("account_takeover"),
+        ),
+    ];
+    assert_eq!(rules, expected);
+}

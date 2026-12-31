@@ -14,6 +14,8 @@ const MAX_SOURCE_ID: usize = 200;
 pub struct Source {
     pub connector: Connector,
     pub token: Token,
+    /// How long nothing may arrive before the connector is reported as silent.
+    pub silent_after: Option<Millis>,
 }
 
 #[derive(Debug)]

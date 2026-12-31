@@ -1,5 +1,6 @@
 //! The only module that uses SQLite. One process owns the file.
 
+use std::collections::BTreeMap;
 use std::fs::{File, OpenOptions, TryLockError};
 use std::path::{Path, PathBuf};
 
@@ -11,6 +12,8 @@ use crate::event::{Event, Millis, Outcome, Raw};
 const APPLICATION: i64 = 0x5053_5256;
 const BUSY_TIMEOUT_MS: usize = 5_000;
 pub const MAX_LISTED_EVENTS: usize = 100;
+/// Receipts are counted for periods of this length.
+pub const TALLY_PERIOD: Millis = 5 * 60 * 1000;
 
 /// Each entry raises the schema by one version. Never change a released one.
 const MIGRATIONS: &[&str] = &["
@@ -30,6 +33,14 @@ const MIGRATIONS: &[&str] = &["
     CREATE TABLE quarantine(
         seq INTEGER PRIMARY KEY REFERENCES raw(seq),
         reason TEXT NOT NULL);
+    CREATE TABLE reception(connector TEXT PRIMARY KEY, last_at INTEGER NOT NULL);
+    CREATE TABLE tally(
+        at INTEGER NOT NULL,
+        connector TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        events INTEGER NOT NULL,
+        quarantined INTEGER NOT NULL,
+        PRIMARY KEY(at,connector,kind)) WITHOUT ROWID;
     CREATE TABLE progress(consumer TEXT PRIMARY KEY, seq INTEGER NOT NULL);
     CREATE TABLE finding(
         number INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -182,6 +193,27 @@ pub struct Counts {
     pub oldest_pending: Option<Millis>,
 }
 
+/// Events of one connector and kind.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+pub struct Flow {
+    pub connector: String,
+    /// `None` for events that no classification rule applied to.
+    pub kind: Option<String>,
+    pub events: i64,
+}
+
+/// What was received and found since a time.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Totals {
+    pub flows: Vec<Flow>,
+    /// Records that could not be read, by connector.
+    pub quarantined: BTreeMap<String, i64>,
+    /// Findings with an event since then, by rule.
+    pub findings: BTreeMap<String, i64>,
+    /// The last receipt of each connector, however long ago.
+    pub last_received: BTreeMap<String, Millis>,
+}
+
 pub struct Store {
     db: Connection,
     path: PathBuf,
@@ -304,6 +336,22 @@ impl Store {
             }
         }
         drop((insert, same));
+        let mut reception = self.db.prepare(
+            "INSERT INTO reception(connector,last_at) VALUES(?,?)
+             ON CONFLICT(connector) DO UPDATE SET last_at=max(last_at,excluded.last_at)",
+        )?;
+        let mut last: BTreeMap<&str, Millis> = BTreeMap::new();
+        for raw in records {
+            let at = last.entry(&raw.connector).or_insert(raw.received_at);
+            *at = raw.received_at.max(*at);
+        }
+        for (connector, at) in last {
+            reception.reset()?;
+            reception.bind((1, connector))?;
+            reception.bind((2, at))?;
+            reception.next()?;
+        }
+        drop(reception);
         tx.commit()?;
         Ok(appended)
     }
@@ -357,14 +405,33 @@ impl Store {
         let mut quarantine = self
             .db
             .prepare("INSERT INTO quarantine(seq,reason) VALUES(?,?)")?;
+        let mut tally = self.db.prepare(
+            "INSERT INTO tally(at,connector,kind,events,quarantined)
+             SELECT received_at-received_at%?,connector,?,?,? FROM raw WHERE seq=?
+             ON CONFLICT(at,connector,kind) DO UPDATE SET
+                 events=events+excluded.events,
+                 quarantined=quarantined+excluded.quarantined",
+        )?;
         for (seq, outcome) in outcomes {
+            let kind = match outcome {
+                Outcome::Event(found) => found.class.as_ref().map(|class| class.kind.as_str()),
+                Outcome::Quarantined { .. } => None,
+            };
+            let is_event = matches!(outcome, Outcome::Event(_));
+            tally.reset()?;
+            tally.bind((1, TALLY_PERIOD))?;
+            tally.bind((2, kind.unwrap_or_default()))?;
+            tally.bind((3, i64::from(is_event)))?;
+            tally.bind((4, i64::from(!is_event)))?;
+            tally.bind((5, *seq))?;
+            tally.next()?;
             match outcome {
                 Outcome::Event(found) => {
                     event.reset()?;
                     event.bind((1, *seq))?;
                     event.bind((2, found.id.as_str()))?;
                     event.bind((3, found.occurred_at))?;
-                    event.bind((4, found.class.as_ref().map(|class| class.kind.as_str())))?;
+                    event.bind((4, kind))?;
                     event.bind((5, serde_json::to_string(found)?.as_str()))?;
                     event.next()?;
                 }
@@ -376,7 +443,7 @@ impl Store {
                 }
             }
         }
-        drop((event, quarantine));
+        drop((event, quarantine, tally));
         let mut progress = self.db.prepare(
             "INSERT INTO progress(consumer,seq) VALUES(?,?)
              ON CONFLICT(consumer) DO UPDATE SET seq=excluded.seq",
@@ -644,6 +711,45 @@ impl Store {
             pending: self.pending(consumer)?,
             oldest_pending,
         })
+    }
+
+    /// Receipts of the periods from the one that contains `since`, and findings
+    /// from `since`. The effort depends on the number of periods, connectors
+    /// and kinds, not on the number of events.
+    pub fn totals(&self, since: Millis) -> Result<Totals, Error> {
+        let mut totals = Totals::default();
+        let mut rows = self.db.prepare(
+            "SELECT connector,kind,sum(events),sum(quarantined) FROM tally
+             WHERE at>=? GROUP BY connector,kind ORDER BY connector,kind",
+        )?;
+        rows.bind((1, since - since.rem_euclid(TALLY_PERIOD)))?;
+        while rows.next()? == State::Row {
+            let (connector, kind): (String, String) = (rows.read(0)?, rows.read(1)?);
+            let (events, quarantined): (i64, i64) = (rows.read(2)?, rows.read(3)?);
+            if quarantined > 0 {
+                totals.quarantined.insert(connector.clone(), quarantined);
+            }
+            if events > 0 {
+                totals.flows.push(Flow {
+                    connector,
+                    kind: (!kind.is_empty()).then_some(kind),
+                    events,
+                });
+            }
+        }
+        let mut rows = self.db.prepare(
+            "SELECT rule,count(*) FROM finding
+             WHERE last_at>=? AND merged_into IS NULL GROUP BY rule",
+        )?;
+        rows.bind((1, since))?;
+        while rows.next()? == State::Row {
+            totals.findings.insert(rows.read(0)?, rows.read(1)?);
+        }
+        let mut rows = self.db.prepare("SELECT connector,last_at FROM reception")?;
+        while rows.next()? == State::Row {
+            totals.last_received.insert(rows.read(0)?, rows.read(1)?);
+        }
+        Ok(totals)
     }
 
     /// Fails when the database cannot be written.

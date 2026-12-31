@@ -1,5 +1,6 @@
 # Alerts of any product that can send JSON, one alert per request.
 name: generic-alert
 version: "1"
+group: external
 records: one
 event_id: /id

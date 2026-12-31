@@ -100,6 +100,16 @@ pub struct Evaluation {
     pub invalid_events: Vec<String>,
 }
 
+/// What a rule uses and creates.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RuleInfo {
+    pub name: String,
+    /// The kinds of its events, in the order of the rule.
+    pub reads: Vec<String>,
+    /// The kind of a match. `None` for a rule that only names a cause.
+    pub creates: Option<String>,
+}
+
 impl Detector {
     /// `rules` holds the name and the text of each rule file. Without a file,
     /// nothing ever matches.
@@ -125,6 +135,72 @@ impl Detector {
     #[must_use]
     pub fn created_kinds(&self) -> &[String] {
         &self.facts.created_kinds
+    }
+
+    /// The enabled rules, sorted by name.
+    #[must_use]
+    pub fn rules(&self) -> Vec<RuleInfo> {
+        let rules = self.facts.rules.iter();
+        rules
+            .map(|(name, fact)| RuleInfo {
+                name: name.clone(),
+                reads: fact.reads.clone(),
+                creates: fact.creates.clone(),
+            })
+            .collect()
+    }
+
+    /// For each rule, the number of entities with an event that the rule reads
+    /// and that a match can still use: it is not older than the time of the
+    /// rule and no match of the rule in `matches` has it. This does not tell
+    /// how much of the rule is fulfilled.
+    #[must_use]
+    pub fn waiting(
+        &self,
+        events: &[Event],
+        matches: &[Match],
+        as_of: Millis,
+    ) -> BTreeMap<String, usize> {
+        let mut readers: HashMap<&str, Vec<&str>> = HashMap::new();
+        for (name, fact) in &self.facts.rules {
+            for kind in &fact.reads {
+                readers.entry(kind).or_default().push(name);
+            }
+        }
+        let mut used: HashMap<&str, HashSet<&String>> = HashMap::new();
+        for one in matches {
+            used.entry(&one.rule).or_default().extend(&one.events);
+        }
+        let received = events.iter().filter_map(|event| {
+            let kind = event.class.as_ref()?.kind.as_str();
+            let ids = std::slice::from_ref(&event.id);
+            Some((kind, event.entity()?, event.occurred_at, ids))
+        });
+        let created = matches.iter().map(|one| {
+            (
+                one.kind.as_str(),
+                one.entity.clone(),
+                one.at,
+                &one.events[..],
+            )
+        });
+        let mut waiting: BTreeMap<&str, HashSet<String>> = BTreeMap::new();
+        for (kind, entity, at, ids) in received.chain(created) {
+            for &rule in readers.get(kind).into_iter().flatten() {
+                let reach = self.facts.rules[rule].reach;
+                let is_used = |used: &HashSet<&String>| ids.iter().all(|id| used.contains(id));
+                if reach > 0
+                    && at >= as_of.saturating_sub(reach)
+                    && !used.get(rule).is_some_and(is_used)
+                {
+                    waiting.entry(rule).or_default().insert(entity.clone());
+                }
+            }
+        }
+        waiting
+            .into_iter()
+            .map(|(rule, entities)| (rule.to_owned(), entities.len()))
+            .collect()
     }
 
     /// How far before `as_of` the events of an evaluation have to begin: an

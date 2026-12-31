@@ -1,10 +1,14 @@
 //! The HTTP interface: data only, no pages.
+//!
+//! A path names a resource and the method says what happens to it. Lists take
+//! `after` and `limit`. Every error is `{"error": "..."}`.
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
 use axum::body::Bytes;
-use axum::extract::{DefaultBodyLimit, Path, Query, State};
+use axum::extract::{DefaultBodyLimit, FromRequestParts, Path, State};
+use axum::http::request::Parts;
 use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
@@ -14,8 +18,10 @@ use serde_json::json;
 
 use crate::bus::{lock, Bus, PublishError};
 use crate::correlate::Correlation;
+use crate::event::Millis;
 use crate::ingest::{accept, Refusal, Source};
 use crate::log;
+use crate::overview::{Overview, Period};
 use crate::store::{Error, Store};
 use crate::token::Token;
 
@@ -31,6 +37,7 @@ pub struct App {
     pub sources: Arc<BTreeMap<String, Source>>,
     pub correlation: Arc<Correlation>,
     pub token: Token,
+    pub started_at: Millis,
 }
 
 pub fn router(app: Arc<App>) -> Router {
@@ -38,12 +45,20 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/healthz", get(|| async { "ok" }))
         .route("/readyz", get(ready))
         .route("/v1/version", get(version))
-        .route("/v1/ingest/{connector}", post(ingest))
+        .route("/v1/connectors/{name}/records", post(ingest))
         .route("/v1/status", get(status))
+        .route("/v1/overview", get(overview))
         .route("/v1/events", get(events))
         .route("/v1/quarantine", get(quarantine))
         .route("/v1/findings", get(findings))
         .route("/v1/candidates", get(candidates))
+        .fallback(|| async { Failure(StatusCode::NOT_FOUND, "no such resource") })
+        .method_not_allowed_fallback(|| async {
+            Failure(
+                StatusCode::METHOD_NOT_ALLOWED,
+                "the resource has no such method",
+            )
+        })
         .layer(DefaultBodyLimit::max(MAX_BODY))
         .with_state(app)
 }
@@ -65,6 +80,24 @@ impl IntoResponse for Failure {
 
 const UNAUTHORIZED: Failure = Failure(StatusCode::UNAUTHORIZED, "missing or wrong token");
 const UNAVAILABLE: Failure = Failure(StatusCode::SERVICE_UNAVAILABLE, "storage is unavailable");
+
+/// Query parameters whose errors look like all others.
+struct Query<T>(T);
+
+impl<T, S> FromRequestParts<S> for Query<T>
+where
+    T: serde::de::DeserializeOwned,
+    S: Send + Sync,
+{
+    type Rejection = Failure;
+
+    async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Failure> {
+        axum::extract::Query::from_request_parts(parts, state)
+            .await
+            .map(|axum::extract::Query(value)| Self(value))
+            .map_err(|_| Failure(StatusCode::BAD_REQUEST, "a query parameter is not valid"))
+    }
+}
 
 #[derive(Deserialize)]
 struct Page {
@@ -154,6 +187,33 @@ async fn status(State(app): State<Arc<App>>, headers: HeaderMap) -> Result<Respo
         },
     }))
     .into_response())
+}
+
+#[derive(Deserialize)]
+struct Since {
+    #[serde(default)]
+    period: Period,
+}
+
+/// Everything the first page of a client shows, in one answer.
+async fn overview(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    Query(since): Query<Since>,
+) -> Result<Response, Failure> {
+    authorize(&app, &headers)?;
+    let now = log::now();
+    let since = since.period.start(now);
+    let totals = read(&app, move |store| store.totals(since)).await?;
+    let overview = Overview::new(
+        &app.sources,
+        &app.correlation,
+        totals,
+        since,
+        now,
+        app.started_at,
+    );
+    Ok(Json(overview).into_response())
 }
 
 /// Results that a later event can still prevent, soonest decided first.

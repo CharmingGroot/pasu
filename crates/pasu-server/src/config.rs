@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use serde::Deserialize;
 
 use crate::detect::Detector;
+use crate::event::Millis;
 use crate::ingest::Source;
 use crate::normalize::Connector;
 use crate::token::Token;
@@ -36,6 +37,9 @@ pub struct Config {
 pub struct ConnectorConfig {
     pub bundle: PathBuf,
     pub token_file: PathBuf,
+    /// Report the connector as silent when nothing arrives for this long.
+    /// Without it, the server does not judge: some sources rarely send.
+    pub silent_after_seconds: Option<u32>,
 }
 
 fn default_listen() -> SocketAddr {
@@ -88,7 +92,16 @@ impl Config {
             }
             let name = connector.name().to_owned();
             if sources
-                .insert(name.clone(), Source { connector, token })
+                .insert(
+                    name.clone(),
+                    Source {
+                        connector,
+                        token,
+                        silent_after: entry
+                            .silent_after_seconds
+                            .map(|seconds| Millis::from(seconds) * 1000),
+                    },
+                )
                 .is_some()
             {
                 return Err(format!("two connectors are named `{name}`"));
