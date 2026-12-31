@@ -122,22 +122,26 @@ pub fn Bars(
         place.set((f64::from(event.client_x()), area.top()));
         hover.set((at < count).then_some(at));
     };
-    let bars = move || {
+    let tall = Memo::new(move |_| {
         values.with(|values| {
             let most = values.iter().copied().max().unwrap_or(0).max(1) as f64;
-            values
-                .iter()
-                .enumerate()
-                .map(|(at, value)| {
-                    let tall =
-                        (*value as f64 / most * 96.0).max(if *value > 0 { 3.0 } else { 0.0 });
-                    view! {
-                        <rect x=at as f64 * 10.0 + 1.0 width="8" y=100.0 - tall height=tall
-                            class:on=move || hover.get() == Some(at)/>
-                    }
-                })
-                .collect_view()
+            let tall =
+                |value: &i64| (*value as f64 / most * 96.0).max(if *value > 0 { 3.0 } else { 0.0 });
+            values.iter().map(tall).collect::<Vec<_>>()
         })
+    });
+    // The elements stay, so that a bar can grow.
+    let count = Memo::new(move |_| tall.with(Vec::len));
+    let bars = move || {
+        (0..count.get())
+            .map(|at| {
+                let tall = Memo::new(move |_| tall.with(|tall| tall.get(at).copied().unwrap_or(0.0)));
+                view! {
+                    <rect x=at as f64 * 10.0 + 1.0 width="8" y=move || 100.0 - tall.get() height=tall
+                        class:on=move || hover.get() == Some(at)/>
+                }
+            })
+            .collect_view()
     };
     let edge = move |last: bool| {
         shared.overview.with(|overview| {

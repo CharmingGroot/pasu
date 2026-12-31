@@ -16,15 +16,24 @@ pub fn number(value: i64) -> String {
     out
 }
 
+fn wide(letter: char) -> f64 {
+    match letter {
+        ' ' => 4.0,
+        _ if letter.is_ascii() => 8.0,
+        _ => 13.0,
+    }
+}
+
+/// About how wide a name is, in pixels.
+pub fn width(name: &str) -> f64 {
+    name.chars().map(wide).sum()
+}
+
 /// Cuts a name to about `width` pixels.
 pub fn short(name: &str, width: f64) -> String {
     let mut used = 0.0;
     for (at, letter) in name.char_indices() {
-        used += match letter {
-            ' ' => 4.0,
-            _ if letter.is_ascii() => 8.0,
-            _ => 13.0,
-        };
+        used += wide(letter);
         if used > width {
             return format!("{}…", name[..at].trim_end());
         }

@@ -2,6 +2,7 @@
 
 mod events;
 mod incidents;
+mod moving;
 mod parts;
 mod status;
 mod wide;
@@ -107,6 +108,13 @@ pub fn App() -> impl IntoView {
         },
         EVERY,
     );
+    // A window that was covered got no answers meanwhile.
+    let seen = window_event_listener(ev::visibilitychange, move |_| {
+        if !document().hidden() && shared.live.get_untracked() {
+            shared.tick.update(|tick| *tick = tick.wrapping_add(1));
+        }
+    });
+    on_cleanup(move || seen.remove());
     // A refused token leaves the form, and what was typed, as it is.
     let shown = Memo::new(move |_| connected.get());
     view! {

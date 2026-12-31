@@ -27,6 +27,7 @@ pub struct Rule {
     pub kinds: Vec<usize>,
     pub icons: Vec<&'static str>,
     pub findings: u64,
+    pub grew: bool,
 }
 
 #[derive(Clone, PartialEq)]
@@ -120,6 +121,10 @@ impl Model {
                         .collect(),
                     icons: rule.reads.iter().map(|id| names::kind(id).1).collect(),
                     findings: count(rule.findings),
+                    grew: before.is_some_and(|before| {
+                        let same = before.rules.iter().find(|one| one.name == rule.name);
+                        same.map_or(0, |one| one.findings) < rule.findings
+                    }),
                 }
             })
             .collect();
@@ -204,6 +209,7 @@ pub mod tests {
                     kinds: vec![(i + 1) % kinds, (i + 2) % kinds],
                     icons: vec!["", ""],
                     findings: i as u64,
+                    grew: false,
                 })
                 .collect(),
             flows: (0..connectors)
@@ -246,6 +252,8 @@ pub mod tests {
         assert_eq!(model.connectors[1].name, "mine");
         let kinds: Vec<_> = model.kinds.iter().map(|kind| kind.id.as_str()).collect();
         assert_eq!(kinds, ["login_failed", "old"]);
+        assert_eq!(model.rules[0].findings, 3);
+        assert!(!model.rules[0].grew);
         // The second rule needs what the first one makes of failed logins.
         assert_eq!(model.rules[1].kinds, [0]);
         let grew: Vec<_> = model
