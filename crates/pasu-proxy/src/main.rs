@@ -180,6 +180,40 @@ struct Opt {
     #[clap(long, default_value_t = 100_000)]
     #[cfg(feature = "journal")]
     journal_limit: u32,
+    /// Send every decision to this OTLP receiver as an OpenTelemetry
+    /// span, over HTTP with protobuf bodies. The base URL, for example
+    /// `http://localhost:4318`. A receiver that does not answer never changes
+    /// a verdict; what it did not take is counted and reported at shutdown.
+    #[clap(long, value_name = "URL")]
+    #[cfg(feature = "otel")]
+    otlp_endpoint: Option<String>,
+    /// A file with the bearer token for the OTLP receiver.
+    #[clap(long, value_name = "PATH", requires = "otlp_endpoint")]
+    #[cfg(feature = "otel")]
+    otlp_token_file: Option<std::path::PathBuf>,
+}
+
+/// The OTLP receiver an operator asked for.
+#[cfg(feature = "otel")]
+fn open_otel(opt: &Opt) -> anyhow::Result<Option<Arc<pasu_audit::OtelSink>>> {
+    let Some(endpoint) = &opt.otlp_endpoint else {
+        return Ok(None);
+    };
+    let (_, otel) = pasu_audit::add_otel(None, endpoint, opt.otlp_token_file.as_deref())
+        .map_err(|error| anyhow::anyhow!("--otlp-endpoint: {error}"))?;
+    eprintln!("pasu-proxy: decisions are sent to {endpoint}");
+    Ok(Some(otel))
+}
+
+/// Send what is still queued, and say what was lost on the way.
+#[cfg(feature = "otel")]
+fn close_otel(otel: Option<Arc<pasu_audit::OtelSink>>) {
+    if let Some(stats) = otel.map(|sink| sink.finish()) {
+        eprintln!(
+            "pasu-proxy: sent {} decision(s) over OTLP, lost {}",
+            stats.sent, stats.lost
+        );
+    }
 }
 
 /// The journal an operator asked for, opened before anything listens: a proxy
@@ -487,6 +521,16 @@ async fn main() -> anyhow::Result<()> {
     if let Some(sink) = &journal {
         sinks.push(sink.clone());
     }
+    #[cfg(feature = "otel")]
+    let otel = {
+        // Says when the receiver stops taking decisions.
+        env_logger::init();
+        open_otel(&opt)?
+    };
+    #[cfg(feature = "otel")]
+    if let Some(sink) = &otel {
+        sinks.push(sink.clone());
+    }
 
     let served = serve(
         &opt,
@@ -500,6 +544,8 @@ async fn main() -> anyhow::Result<()> {
     .await;
     #[cfg(feature = "journal")]
     close_journal(journal);
+    #[cfg(feature = "otel")]
+    close_otel(otel);
     served
 }
 

@@ -210,7 +210,7 @@ The Linux rows require a Linux kernel and the eBPF toolchain to build and run.
 | Proxy without inspectors | `-p pasu-proxy --no-default-features` | Proxy, rules, UI and core. No built-in content inspector or ext_proc server. |
 | Proxy with one inspector | Append `--features pii-kr` or `--features presidio` to the previous row | Only the selected adapter is linked. |
 | Local audit sink | `-p pasu-audit` | JSONL and memory sinks. |
-| Audit export | `-p pasu-audit --features otel` | Optional OTLP exporter. The host must instantiate the sink. |
+| Audit export | `-p pasu-audit --features otel` | Optional OTLP/HTTP exporter. `pasu-proxy`, `pasu` and `pasu-daemon` use it with their `otel` feature and `--otlp-endpoint`. |
 | Run a guarded command | `-p pasu-cli --bin pasu` | Linux binary `pasu`, policy, egress and audit. |
 | Guard a configured scope | `-p pasu-cli --bin pasu-daemon` | Linux daemon. The package resolves the same dependencies for both binaries. |
 
