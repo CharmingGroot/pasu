@@ -5,18 +5,19 @@ use std::fs::{self, File};
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
 
-use super::{ConnectorError, CLASSIFIER, CONFIGURATION, EXAMPLES, MANIFEST};
+use super::{ConnectorError, CLASSIFIER, CONFIGURATION, EXAMPLES, MANIFEST, NAMES};
 
 const MAX_FILE: u64 = 1 << 20;
 const MAX_ENTRIES: usize = 64;
 const RULES: &str = "rules";
 const RULE_EXTENSION: &str = "yaml";
 /// `events.jsonl` and `playbooks` belong to the bundle and are not read here.
-const KNOWN: [&str; 8] = [
+const KNOWN: [&str; 9] = [
     MANIFEST,
     CONFIGURATION,
     CLASSIFIER,
     EXAMPLES,
+    NAMES,
     RULES,
     "events.jsonl",
     "playbooks",
@@ -67,6 +68,11 @@ impl Files {
             return Err(self.error(name, format!("larger than {MAX_FILE} bytes")));
         }
         Ok(text)
+    }
+
+    pub(super) fn read_optional(&self, name: &str) -> Result<Option<String>, ConnectorError> {
+        let exists = self.entries("")?.iter().any(|entry| entry == name);
+        exists.then(|| self.read(name)).transpose()
     }
 
     /// The rule files in the order of their names, which start with the name

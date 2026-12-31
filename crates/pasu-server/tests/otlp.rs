@@ -64,6 +64,7 @@ impl Server {
             .into();
         let detector = Config::detector(&sources).unwrap();
         let app = App {
+            names: pasu_server::names::Names::default(),
             bus: Bus::new(Arc::clone(&store), max_pending),
             store,
             sources: Arc::new(sources),

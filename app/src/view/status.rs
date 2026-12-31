@@ -624,7 +624,7 @@ fn RuleDetail(id: String, open: RwSignal<Option<Key>>) -> impl IntoView {
             findings.set(answer);
         },
     );
-    let title = names::rule(&id);
+    let title = shared.rule(&id);
     view! {
         <Close open/>
         <div class="d1">
@@ -640,7 +640,7 @@ fn RuleDetail(id: String, open: RwSignal<Option<Key>>) -> impl IntoView {
             <h3>"조건"</h3>
             <ul class="kinds">
                 {move || reads.get().into_iter().map(|id| {
-                    let (name, icon) = names::kind(&id);
+                    let (name, icon) = shared.kind(&id);
                     view! { <li><Icon path=icon/>{name}</li> }
                 }).collect_view()}
             </ul>
@@ -673,7 +673,7 @@ fn RuleDetail(id: String, open: RwSignal<Option<Key>>) -> impl IntoView {
 #[component]
 fn KindDetail(id: String, open: RwSignal<Option<Key>>) -> impl IntoView {
     let shared = expect_context::<Shared>();
-    let (name, icon) = names::kind(&id);
+    let (name, icon) = shared.kind(&id);
     let wanted = id.clone();
     let flows = from_overview(move |overview| {
         let flows = overview.flows.iter();
@@ -697,7 +697,7 @@ fn KindDetail(id: String, open: RwSignal<Option<Key>>) -> impl IntoView {
             <h3>"커넥터"</h3>
             <ul class="kinds">
                 {move || flows.with(|flows| flows.iter().map(|flow| {
-                    let (name, icon) = names::connector(&flow.connector);
+                    let (name, icon) = shared.connector(&flow.connector);
                     view! { <li><Icon path=icon/>{name}<b>{number(flow.events)}</b></li> }
                 }).collect_view())}
             </ul>
@@ -716,7 +716,7 @@ fn KindDetail(id: String, open: RwSignal<Option<Key>>) -> impl IntoView {
 #[component]
 fn ConnectorDetail(id: String, open: RwSignal<Option<Key>>) -> impl IntoView {
     let shared = expect_context::<Shared>();
-    let (name, icon) = names::connector(&id);
+    let (name, icon) = shared.connector(&id);
     let label = name.clone();
     let wanted = id.clone();
     let one = from_overview(move |overview| {
@@ -781,7 +781,7 @@ fn ConnectorDetail(id: String, open: RwSignal<Option<Key>>) -> impl IntoView {
             <h3>"이벤트"</h3>
             <ul class="kinds">
                 {move || flows.with(|flows| flows.iter().map(|flow| {
-                    let (name, icon) = names::kind(flow.kind.as_deref().unwrap_or(""));
+                    let (name, icon) = shared.kind(flow.kind.as_deref().unwrap_or(""));
                     view! { <li><Icon path=icon/>{name}<b>{number(flow.events)}</b></li> }
                 }).collect_view())}
             </ul>

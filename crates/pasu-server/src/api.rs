@@ -14,7 +14,7 @@ use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::json;
 use tokio::sync::Semaphore;
 
@@ -23,6 +23,7 @@ use crate::correlate::Correlation;
 use crate::event::{Event, Millis};
 use crate::ingest::{self, accept, Refusal, Source};
 use crate::log;
+use crate::names::Names;
 use crate::otlp::{self, Encoding, Signal, Unusable};
 use crate::overview::{Overview, Period};
 use crate::store::{Error, Filter, Page, Store};
@@ -41,6 +42,7 @@ pub struct App {
     pub bus: Bus,
     pub sources: Arc<BTreeMap<String, Source>>,
     pub correlation: Arc<Correlation>,
+    pub names: Names,
     pub token: Token,
     pub started_at: Millis,
 }
@@ -322,6 +324,13 @@ struct Since {
     period: Period,
 }
 
+#[derive(Serialize)]
+struct Front<'a> {
+    #[serde(flatten)]
+    overview: Overview,
+    names: &'a Names,
+}
+
 /// Everything the first page of a client shows, in one answer.
 async fn overview(
     State(app): State<Arc<App>>,
@@ -340,7 +349,8 @@ async fn overview(
         now,
         app.started_at,
     );
-    Ok(Json(overview).into_response())
+    let names = &app.names;
+    Ok(Json(Front { overview, names }).into_response())
 }
 
 /// Results that a later event can still prevent, soonest decided first.

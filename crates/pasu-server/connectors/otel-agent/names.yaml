@@ -1,0 +1,5 @@
+connector: { name: 도구와 모델 호출, icon: bot }
+kinds:
+  model_call: { name: 모델 호출, icon: chat }
+  tool_call: { name: 도구 호출, icon: tool }
+  tool_call_failed: { name: 도구 호출 실패, icon: tool }

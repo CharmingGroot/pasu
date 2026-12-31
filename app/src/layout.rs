@@ -160,7 +160,7 @@ impl Layout {
         }
         out.push(Row {
             key: Key::Unclassified,
-            name: names::kind("").0,
+            name: names::UNCLASSIFIED.to_owned(),
             count: unclassified,
             y: TOP + step * (out.kinds.len() as f64 + 0.5),
             h: step,

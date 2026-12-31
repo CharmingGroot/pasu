@@ -39,8 +39,9 @@ pasu-app --address http://127.0.0.1:8787 --token-file ./api.token
   them are shown as waiting.
 - **이벤트**: all events, newest first, narrowed by connector and kind.
 
-Names of the shipped connectors, kinds and rules are in `src/names.rs`. An id
-of any other bundle is shown as it is.
+Names and icons of connectors, kinds and rules come from the `names.yaml` of
+the connector bundles, with the overview. Without a name the id is shown.
+`src/names.rs` has the icons that a bundle can choose from.
 
 ## Build
 

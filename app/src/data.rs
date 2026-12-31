@@ -53,7 +53,7 @@ impl Model {
             .connectors
             .iter()
             .map(|one| {
-                let (name, icon) = names::connector(&one.name);
+                let (name, icon) = now.names.connector(&one.name);
                 Connector {
                     id: one.name.clone(),
                     name,
@@ -87,7 +87,7 @@ impl Model {
         let kinds: Vec<_> = ids
             .iter()
             .map(|id| {
-                let (name, icon) = names::kind(id);
+                let (name, icon) = now.names.kind(id);
                 Kind {
                     id: (*id).clone(),
                     name,
@@ -114,12 +114,12 @@ impl Model {
                 }
                 Rule {
                     id: rule.name.clone(),
-                    name: names::rule(&rule.name),
+                    name: now.names.rule(&rule.name),
                     kinds: reads
                         .iter()
                         .filter_map(|id| ids.iter().position(|kind| kind == id))
                         .collect(),
-                    icons: rule.reads.iter().map(|id| names::kind(id).1).collect(),
+                    icons: rule.reads.iter().map(|id| now.names.kind(id).1).collect(),
                     findings: count(rule.findings),
                     grew: before.is_some_and(|before| {
                         let same = before.rules.iter().find(|one| one.name == rule.name);
@@ -243,12 +243,14 @@ pub mod tests {
                     {{"connector":"mine","kind":"old","events":1,"bars":[1]}}],
                 "rules":[
                     {{"name":"first","reads":["login_failed"],"creates":"repeated","findings":3,"bars":[3],"waiting":0,"skipped":null}},
-                    {{"name":"second","reads":["repeated"],"creates":"x","findings":0,"bars":[0],"waiting":0,"skipped":null}}]}}"#
+                    {{"name":"second","reads":["repeated"],"creates":"x","findings":0,"bars":[0],"waiting":0,"skipped":null}}],
+                "names":{{"connectors":{{"generic-alert":{{"name":"Alerts"}}}},"kinds":{{}},"rules":{{}}}}}}"#
             ))
         };
         let model = Model::new(&overview(5), Some(&overview(4)));
         // Groups come in a fixed order.
         assert_eq!(model.connectors[0].id, "generic-alert");
+        assert_eq!(model.connectors[0].name, "Alerts");
         assert_eq!(model.connectors[1].name, "mine");
         let kinds: Vec<_> = model.kinds.iter().map(|kind| kind.id.as_str()).collect();
         assert_eq!(kinds, ["login_failed", "old"]);

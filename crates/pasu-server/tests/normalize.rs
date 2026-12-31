@@ -3,7 +3,9 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use pasu_server::detect::Detector;
 use pasu_server::event::{Event, Outcome, Raw, Severity, Value};
+use pasu_server::names::Names;
 use pasu_server::normalize::Connector;
 use tempfile::TempDir;
 
@@ -841,4 +843,78 @@ fn a_link_is_followed_only_inside_the_bundle() {
     let directory = Copy::of("generic-alert");
     fs::create_dir(directory.path("rules/nested.yaml")).unwrap();
     directory.refused("rules/nested.yaml", "not a regular file");
+}
+
+fn names(connectors: &[Connector]) -> (Names, Vec<String>) {
+    let rules: Vec<_> = connectors
+        .iter()
+        .flat_map(|one| one.rules().to_vec())
+        .collect();
+    Names::new(connectors, &Detector::new(&rules).unwrap().rules())
+}
+
+#[test]
+fn everything_in_the_shipped_bundles_has_a_name() {
+    let connectors = BUNDLES.map(load);
+    let (names, warnings) = names(&connectors);
+    assert_eq!(warnings, [""; 0]);
+    for connector in &connectors {
+        assert!(names.connectors.contains_key(connector.name()));
+        for kind in connector.kinds() {
+            assert!(names.kinds.contains_key(kind), "{kind}");
+        }
+        for (_, text) in connector.rules() {
+            let ids = text.lines().filter_map(|line| line.split_once("- id: "));
+            for (_, id) in ids {
+                assert!(names.rules.contains_key(id), "{id}");
+            }
+        }
+    }
+}
+
+#[test]
+fn names_are_optional_and_checked() {
+    let copy = Copy::of("generic-alert");
+    fs::remove_file(copy.path("names.yaml")).unwrap();
+    let (found, warnings) = names(&[copy.load()]);
+    assert!(found.connectors.is_empty() && found.kinds.is_empty() && warnings.is_empty());
+
+    for (text, reason) in [
+        ("connector: { name: '' }", "one line of 1 to 60"),
+        ("connector: { name: ' a' }", "without spaces"),
+        ("kinds: { a: { name: \"a\\nb\" } }", "a: a name must be"),
+        (
+            "kinds: { a: { name: a, icon: '<svg>' } }",
+            "an icon must be",
+        ),
+        ("kinds: { a: { name: a, color: red } }", "color"),
+        ("kind: {}", "kind"),
+    ] {
+        Copy::of("generic-alert")
+            .write("names.yaml", text)
+            .refused("names.yaml", reason);
+    }
+}
+
+#[test]
+fn a_name_for_something_unknown_is_reported() {
+    let first = Copy::of("generic-alert")
+        .write(
+            "names.yaml",
+            "kinds: { login_failed: { name: A }, typo: { name: B } }\nrules: { gone: { name: C } }",
+        )
+        .load();
+    let second = Copy::of("agent-activity")
+        .write("names.yaml", "kinds: { login_failed: { name: D } }")
+        .load();
+    let (names, warnings) = names(&[first, second]);
+    assert_eq!(names.kinds["login_failed"].name, "A");
+    let warnings = warnings.join("\n");
+    for part in [
+        "is a `typo`",
+        "no rule `gone`",
+        "calls `login_failed` \"A\"",
+    ] {
+        assert!(warnings.contains(part), "{warnings}");
+    }
 }

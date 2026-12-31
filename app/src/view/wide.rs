@@ -61,7 +61,7 @@ fn lines(overview: &Overview, region: Region) -> Vec<Line> {
             .connectors
             .iter()
             .map(|one| {
-                let (name, icon) = names::connector(&one.name);
+                let (name, icon) = overview.names.connector(&one.name);
                 let of = || flows.iter().filter(|flow| flow.connector == one.name);
                 Line {
                     id: one.name.clone(),
@@ -94,7 +94,7 @@ fn lines(overview: &Overview, region: Region) -> Vec<Line> {
             let mut lines: Vec<_> = ids
                 .into_iter()
                 .map(|id| {
-                    let (name, icon) = names::kind(id);
+                    let (name, icon) = overview.names.kind(id);
                     let flows = of(id);
                     Line {
                         id: id.to_owned(),
@@ -105,7 +105,7 @@ fn lines(overview: &Overview, region: Region) -> Vec<Line> {
                         fourth: String::new(),
                         icons: flows
                             .iter()
-                            .map(|flow| names::connector(&flow.connector))
+                            .map(|flow| overview.names.connector(&flow.connector))
                             .collect(),
                         last: None,
                         silent: false,
@@ -120,12 +120,16 @@ fn lines(overview: &Overview, region: Region) -> Vec<Line> {
             .iter()
             .map(|rule| Line {
                 id: rule.name.clone(),
-                name: names::rule(&rule.name),
+                name: overview.names.rule(&rule.name),
                 icon: names::CASE,
                 bars: rule.bars.clone(),
                 count: rule.findings,
                 fourth: number(rule.waiting),
-                icons: rule.reads.iter().map(|id| names::kind(id)).collect(),
+                icons: rule
+                    .reads
+                    .iter()
+                    .map(|id| overview.names.kind(id))
+                    .collect(),
                 last: None,
                 silent: false,
             })

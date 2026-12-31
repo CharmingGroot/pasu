@@ -81,6 +81,22 @@ pub struct Overview {
     pub connectors: Vec<Connector>,
     pub flows: Vec<Flow>,
     pub rules: Vec<Rule>,
+    /// A server without them is shown with ids.
+    #[serde(default)]
+    pub names: Labels,
+}
+
+#[derive(Clone, Default, PartialEq, Deserialize)]
+pub struct Labels {
+    pub connectors: BTreeMap<String, Label>,
+    pub kinds: BTreeMap<String, Label>,
+    pub rules: BTreeMap<String, Label>,
+}
+
+#[derive(Clone, PartialEq, Deserialize)]
+pub struct Label {
+    pub name: String,
+    pub icon: Option<String>,
 }
 
 #[derive(Clone, PartialEq, Deserialize)]
