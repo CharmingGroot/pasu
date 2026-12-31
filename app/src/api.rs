@@ -100,6 +100,104 @@ pub enum Resource {
     Incident {
         number: i64,
     },
+    Assets {
+        /// Words to find.
+        q: Option<String>,
+    },
+    Asset {
+        number: i64,
+    },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AssetKind {
+    Host,
+    User,
+    Agent,
+}
+
+/// Why a person should look at an asset.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Doubt {
+    /// The connector should have it.
+    Missing(String),
+    NamesDiffer,
+    SameName,
+}
+
+#[derive(Clone, PartialEq, Deserialize)]
+pub struct Asset {
+    pub number: i64,
+    pub kind: AssetKind,
+    pub name: String,
+    pub team: Option<String>,
+    pub sources: Vec<String>,
+    pub doubts: Vec<Doubt>,
+    pub seen_at: i64,
+    /// Those that are open.
+    pub incidents: Vec<i64>,
+    pub severity: Option<String>,
+    /// How many others fail with it, if many use it.
+    #[serde(default)]
+    pub affected: Option<usize>,
+}
+
+impl Asset {
+    /// Its name in lists and in the picture.
+    pub fn called(&self) -> &str {
+        match self.kind {
+            AssetKind::Host => crate::text::host(&self.name),
+            _ => &self.name,
+        }
+    }
+}
+
+/// `from` uses `to`, or was only seen to reach it.
+#[derive(Clone, Copy, PartialEq, Eq, Deserialize)]
+pub struct Link {
+    pub from: i64,
+    pub to: i64,
+    pub observed: bool,
+}
+
+#[derive(Clone, PartialEq, Deserialize)]
+pub struct AssetSource {
+    pub connector: String,
+    pub silent: bool,
+    pub assets: usize,
+}
+
+#[derive(Clone, Default, PartialEq, Deserialize)]
+pub struct Inventory {
+    pub total: usize,
+    pub sources: Vec<AssetSource>,
+    pub assets: Vec<Asset>,
+    pub links: Vec<Link>,
+    /// Why the assets were not checked.
+    pub incomplete: Option<String>,
+}
+
+/// One asset, and what each source says of it.
+#[derive(Clone, PartialEq, Deserialize)]
+pub struct AssetStory {
+    pub asset: Asset,
+    pub records: Vec<AssetRecord>,
+    /// The assets that fail with it.
+    pub affected: Vec<i64>,
+    pub incidents: Vec<Incident>,
+}
+
+#[derive(Clone, PartialEq, Deserialize)]
+pub struct AssetRecord {
+    /// Empty for what the events say.
+    pub connector: String,
+    pub name: String,
+    pub macs: Vec<String>,
+    pub ips: Vec<String>,
+    pub team: Option<String>,
+    pub last_at: i64,
 }
 
 #[derive(Clone, Default, PartialEq, Deserialize)]

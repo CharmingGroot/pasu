@@ -1,7 +1,7 @@
 //! What connectors, kinds and rules are called on the screen. The names come
 //! from the connector bundles, over the server. Without one, the id is shown.
 
-use crate::api::{Label, Labels, RunState, State, StepState, Verdict};
+use crate::api::{AssetKind, Label, Labels, RunState, State, StepState, Verdict};
 
 pub const DOTS: &str = "M5 12h.01M12 12h.01M19 12h.01";
 pub const FLOW: &str = "M4 6c8 0 8 6 16 6M4 18c8 0 8-6 16-6M4 12h16";
@@ -16,6 +16,9 @@ pub const FIND: &str = "M10.5 4a6.5 6.5 0 1 0 0 13a6.5 6.5 0 0 0 0-13M15.5 15.5 
 pub const WIDEN: &str = "M8 8l-4 4 4 4M16 8l4 4-4 4M4 12h16";
 pub const NARROW: &str = "M3 12h6M6 9l3 3-3 3M21 12h-6M18 9l-3 3 3 3";
 pub const OFFLINE: &str = "M3.5 9.5c5-4.5 12-4.5 17 0M7 13c3-2.5 7-2.5 10 0M12 17.5v.1M4.5 4l15 16";
+
+/// Three things that are linked.
+pub const ASSETS: &str = "M12 3a2.6 2.6 0 1 0 0 5.2a2.6 2.6 0 0 0 0-5.2M5.6 15.4a2.6 2.6 0 1 0 0 5.2a2.6 2.6 0 0 0 0-5.2M18.4 15.4a2.6 2.6 0 1 0 0 5.2a2.6 2.6 0 0 0 0-5.2M10.8 7.9 6.9 15.6M13.2 7.9l3.9 7.7M8.2 18h7.6";
 
 const TOOL: &str = "M4 5h16v14H4zM8 10l2.5 2.5L8 15M13 15h3.5";
 const FILE: &str = "M6 3h8l4 4v14H6zM14 3v4h4M9 13h6M9 17h4";
@@ -130,6 +133,19 @@ pub const VERDICTS: [(Verdict, &str); 3] = [
 pub fn state(state: State) -> (&'static str, &'static str) {
     let one = STATES.iter().find(|one| one.0 == state);
     one.map_or(("", ""), |one| (one.1, one.2))
+}
+
+/// The kinds of assets with their names and icons.
+pub const KINDS: [(AssetKind, &str, &str); 3] = [
+    (AssetKind::Host, "서버", HOST),
+    (AssetKind::User, "계정", USER),
+    (AssetKind::Agent, "에이전트", BOT),
+];
+
+/// A name and an icon.
+pub fn kind(kind: AssetKind) -> (&'static str, &'static str) {
+    let one = KINDS.iter().find(|one| one.0 == kind);
+    one.map_or(("", HOST), |one| (one.1, one.2))
 }
 
 pub fn verdict(verdict: Verdict) -> &'static str {

@@ -80,6 +80,16 @@ pub fn length(milliseconds: i64) -> String {
     }
 }
 
+/// The name of a device without its domain. An address stays as it is.
+pub fn host(name: &str) -> &str {
+    match name.split_once('.') {
+        Some((first, _)) if !first.is_empty() && !first.bytes().all(|one| one.is_ascii_digit()) => {
+            first
+        }
+        _ => name,
+    }
+}
+
 /// The name in an entity such as `host:build-01`.
 pub fn entity(id: &str) -> &str {
     match id.split_once(':') {
@@ -132,6 +142,9 @@ mod tests {
         assert_eq!(number(1_234_567), "1,234,567");
         assert_eq!(short("connector", 100.0), "connector");
         assert_eq!(short("a long name", 50.0), "a long…");
+        assert_eq!(host("build-01.example.com"), "build-01");
+        assert_eq!(host("192.0.2.7"), "192.0.2.7");
+        assert_eq!(host("deploy"), "deploy");
         assert_eq!(entity("host:build-01"), "build-01");
         assert_eq!(entity("2001:db8::1"), "2001:db8::1");
         assert_eq!(length(59_999), "59초");

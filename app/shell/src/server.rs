@@ -47,6 +47,13 @@ pub enum Resource {
     Incident {
         number: i64,
     },
+    Assets {
+        /// Words to find.
+        q: Option<String>,
+    },
+    Asset {
+        number: i64,
+    },
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize)]
@@ -254,6 +261,11 @@ impl Server {
                 self.get("v1/incidents", &query)
             }
             Resource::Incident { number } => self.get(&format!("v1/incidents/{number}"), &[]),
+            Resource::Assets { q } => {
+                let query: Vec<_> = q.map(|q| ("q", q)).into_iter().collect();
+                self.get("v1/assets", &query)
+            }
+            Resource::Asset { number } => self.get(&format!("v1/assets/{number}"), &[]),
         }
     }
 

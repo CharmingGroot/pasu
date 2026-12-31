@@ -4,6 +4,7 @@ mod api;
 mod data;
 mod graph;
 mod layout;
+mod map;
 mod motion;
 mod names;
 mod text;
