@@ -48,6 +48,17 @@ struct Opt {
     #[clap(long, default_value_t = 100_000)]
     #[cfg(feature = "journal")]
     journal_limit: u32,
+    /// Send every kernel drop pasu reports to this OTLP receiver as an OpenTelemetry
+    /// span, over HTTP with protobuf bodies. The base URL, for example
+    /// `http://localhost:4318`. A receiver that does not answer never changes
+    /// a verdict; what it did not take is counted and reported at shutdown.
+    #[clap(long, value_name = "URL")]
+    #[cfg(feature = "otel")]
+    otlp_endpoint: Option<String>,
+    /// A file with the bearer token for the OTLP receiver.
+    #[clap(long, value_name = "PATH", requires = "otlp_endpoint")]
+    #[cfg(feature = "otel")]
+    otlp_token_file: Option<std::path::PathBuf>,
 }
 
 /// Load the ruleset from exactly one of `--policy <file>` or `--policy-dir
@@ -104,6 +115,31 @@ fn close_journal(journal: Option<std::sync::Arc<pasu_audit::JournalSink>>) {
     }
 }
 
+/// Add the OTLP receiver the operator asked for to the guard's sinks.
+#[cfg(feature = "otel")]
+fn open_otel(
+    endpoint: Option<&str>,
+    token_file: Option<&std::path::Path>,
+    cfg: &mut GuardConfig,
+) -> anyhow::Result<Option<std::sync::Arc<pasu_audit::OtelSink>>> {
+    let Some(endpoint) = endpoint else {
+        return Ok(None);
+    };
+    let (sink, otel) = pasu_audit::add_otel(cfg.audit.clone(), endpoint, token_file)
+        .map_err(|error| anyhow::anyhow!("--otlp-endpoint: {error}"))?;
+    cfg.audit = Some(sink);
+    println!("otlp: {endpoint}");
+    Ok(Some(otel))
+}
+
+/// Send what is still queued and report the totals.
+#[cfg(feature = "otel")]
+fn close_otel(otel: Option<std::sync::Arc<pasu_audit::OtelSink>>) {
+    if let Some(stats) = otel.map(|sink| sink.finish()) {
+        println!("otlp sent {} decision(s), lost {}", stats.sent, stats.lost);
+    }
+}
+
 fn load(opt: Opt) -> anyhow::Result<GuardConfig> {
     let ruleset = load_ruleset(&opt)?;
     let allowlist = ruleset.egress_allowlist()?;
@@ -149,6 +185,8 @@ async fn main() -> anyhow::Result<()> {
     let opt = Opt::parse();
     #[cfg(feature = "journal")]
     let (journal_path, journal_limit) = (opt.journal.clone(), opt.journal_limit);
+    #[cfg(feature = "otel")]
+    let (otlp_endpoint, otlp_token_file) = (opt.otlp_endpoint.clone(), opt.otlp_token_file.clone());
     #[allow(unused_mut)]
     let mut cfg = load(opt)?;
     #[cfg(feature = "journal")]
@@ -158,9 +196,17 @@ async fn main() -> anyhow::Result<()> {
         "pasu-daemon",
         &mut cfg,
     )?;
+    #[cfg(feature = "otel")]
+    let otel = open_otel(
+        otlp_endpoint.as_deref(),
+        otlp_token_file.as_deref(),
+        &mut cfg,
+    )?;
     let served = guard::run(cfg).await;
     #[cfg(feature = "journal")]
     close_journal(journal);
+    #[cfg(feature = "otel")]
+    close_otel(otel);
     served
 }
 
@@ -193,6 +239,10 @@ mod tests {
             journal: None,
             #[cfg(feature = "journal")]
             journal_limit: 1,
+            #[cfg(feature = "otel")]
+            otlp_endpoint: None,
+            #[cfg(feature = "otel")]
+            otlp_token_file: None,
         }
     }
 
@@ -257,6 +307,10 @@ mod tests {
             journal: None,
             #[cfg(feature = "journal")]
             journal_limit: 1,
+            #[cfg(feature = "otel")]
+            otlp_endpoint: None,
+            #[cfg(feature = "otel")]
+            otlp_token_file: None,
         };
         let cfg = load(o).unwrap();
         let mut ips = cfg.allow.clone();
@@ -282,6 +336,10 @@ mod tests {
             journal: None,
             #[cfg(feature = "journal")]
             journal_limit: 1,
+            #[cfg(feature = "otel")]
+            otlp_endpoint: None,
+            #[cfg(feature = "otel")]
+            otlp_token_file: None,
         };
         assert!(load(o).is_err());
     }

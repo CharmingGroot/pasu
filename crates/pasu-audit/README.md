@@ -7,7 +7,7 @@ a `Guard` to record its decisions. Requires Rust 1.86.
 | --- | --- |
 | `JsonlSink` | One JSON object per line, to stderr or any `Write` |
 | `MemorySink` | A list in memory, for tests |
-| `OtelSink` | One OpenTelemetry span per record over OTLP, with the `otel` feature |
+| `OtelSink` | One OpenTelemetry span per record over OTLP/HTTP, with the `otel` feature |
 
 ```rust
 use pasu_audit::JsonlSink;
