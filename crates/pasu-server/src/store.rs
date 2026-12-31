@@ -4,6 +4,7 @@ mod automatic;
 mod incidents;
 mod runs;
 mod search;
+mod undo;
 
 use std::collections::BTreeMap;
 use std::fs::{File, OpenOptions, TryLockError};
@@ -77,6 +78,7 @@ const MIGRATIONS: &[&str] = &[
     runs::TABLES,
     incidents::PARTS,
     automatic::TABLES,
+    undo::TABLES,
 ];
 
 #[derive(Debug)]
@@ -1024,6 +1026,7 @@ mod tests {
         MIGRATIONS[2],
         MIGRATIONS[3],
         MIGRATIONS[4],
+        MIGRATIONS[5],
         "ALTER TABLE raw ADD COLUMN note TEXT",
     ];
 
@@ -1080,8 +1083,8 @@ mod tests {
         assert_eq!(store.read_after(0, 9).unwrap().len(), 1);
         drop(store);
 
-        let backup = dir.path().join("db.schema-5.backup");
-        assert!(matches!(Store::open(&path), Err(Error::TooNew(6))));
+        let backup = dir.path().join("db.schema-6.backup");
+        assert!(matches!(Store::open(&path), Err(Error::TooNew(7))));
         assert_eq!(
             Store::open(&backup)
                 .unwrap()
@@ -1103,6 +1106,7 @@ mod tests {
             MIGRATIONS[2],
             MIGRATIONS[3],
             MIGRATIONS[4],
+            MIGRATIONS[5],
             "CREATE TABLE extra(x); not sql",
         ];
         assert!(Store::open_with(&path, broken).is_err());

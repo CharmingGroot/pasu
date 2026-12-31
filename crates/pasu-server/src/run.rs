@@ -37,6 +37,8 @@ pub struct Run {
     pub playbook: String,
     /// Started without a person.
     pub automatic: bool,
+    /// The run whose steps this one takes back.
+    pub undoes: Option<i64>,
     pub state: RunState,
     pub quiet_for: Option<Millis>,
     pub started_at: Millis,
@@ -93,6 +95,8 @@ pub enum HeldBecause {
 pub struct Progress {
     pub playbook: String,
     pub state: RunState,
+    /// It takes back what another run did.
+    pub undo: bool,
     pub done: i64,
     pub steps: i64,
 }
@@ -130,4 +134,6 @@ pub struct Order {
     pub action: String,
     pub target: Target,
     pub values: Vec<String>,
+    /// The id that the step to take back was sent with.
+    pub undoes: Option<String>,
 }

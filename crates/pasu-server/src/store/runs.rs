@@ -51,6 +51,14 @@ pub(super) const TABLES: &str = "
 const CURRENT: &str = "(SELECT min(number) FROM run_step WHERE run=run.number
      AND NOT(state='done' OR state='failed' AND keep_going))";
 
+/// A step of a run that begins.
+pub(super) struct NewStep<'a> {
+    pub task: &'a Task,
+    pub keep_going: bool,
+    /// The run and the number of the step that it takes back.
+    pub undoes: Option<(i64, i64)>,
+}
+
 /// What became of a wish of a person.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Handled {
@@ -114,25 +122,62 @@ impl Store {
         if one.state == State::Resolved || self.active_run(incident)?.is_some() {
             return Ok(Handled::Elsewhere);
         }
+        let automatic = actor != Actor::Person;
+        let run = self.insert_run(
+            incident,
+            &plan.playbook,
+            plan.quiet_for,
+            automatic,
+            None,
+            now,
+        )?;
+        let steps = plan.steps.iter().map(|step| NewStep {
+            task: &step.task,
+            keep_going: step.keep_going,
+            undoes: None,
+        });
+        self.insert_steps(run, steps)?;
+        self.put(incident, State::Running, None, actor, now)?;
+        Ok(Handled::Done)
+    }
+
+    pub(super) fn insert_run(
+        &self,
+        incident: i64,
+        playbook: &str,
+        quiet_for: Option<Millis>,
+        automatic: bool,
+        undoes: Option<i64>,
+        now: Millis,
+    ) -> Result<i64, Error> {
         let mut insert = self.db.prepare(
-            "INSERT INTO run(incident,playbook,state,quiet_for,started_at,automatic)
-             VALUES(?,?,'running',?,?,?) RETURNING number",
+            "INSERT INTO run(incident,playbook,state,quiet_for,started_at,automatic,undoes)
+             VALUES(?,?,'running',?,?,?,?) RETURNING number",
         )?;
         insert.bind((1, incident))?;
-        insert.bind((2, plan.playbook.as_str()))?;
-        insert.bind((3, plan.quiet_for))?;
+        insert.bind((2, playbook))?;
+        insert.bind((3, quiet_for))?;
         insert.bind((4, now))?;
-        insert.bind((5, i64::from(actor != Actor::Person)))?;
+        insert.bind((5, i64::from(automatic)))?;
+        insert.bind((6, undoes))?;
         insert.next()?;
-        let run: i64 = insert.read(0)?;
+        let run = insert.read(0)?;
         while insert.next()? != sqlite::State::Done {}
-        drop(insert);
+        Ok(run)
+    }
+
+    pub(super) fn insert_steps<'a>(
+        &self,
+        run: i64,
+        steps: impl Iterator<Item = NewStep<'a>>,
+    ) -> Result<(), Error> {
         let mut insert = self.db.prepare(
-            "INSERT INTO run_step(run,number,id,action,body,keep_going,state)
-             VALUES(?,?,'step_'||lower(hex(randomblob(16))),?,?,?,'pending')",
+            "INSERT INTO run_step(run,number,id,action,body,keep_going,state,undoes)
+             VALUES(?,?,'step_'||lower(hex(randomblob(16))),?,?,?,'pending',
+                 (SELECT id FROM run_step WHERE run=? AND number=?))",
         )?;
-        for (at, step) in plan.steps.iter().enumerate() {
-            let action = match &step.task {
+        for (at, step) in steps.enumerate() {
+            let action = match step.task {
                 Task::Action { action, .. } => Some(action.as_str()),
                 Task::Manual { .. } => None,
             };
@@ -140,20 +185,20 @@ impl Store {
             insert.bind((1, run))?;
             insert.bind((2, count(at + 1)))?;
             insert.bind((3, action))?;
-            insert.bind((4, serde_json::to_string(&step.task)?.as_str()))?;
+            insert.bind((4, serde_json::to_string(step.task)?.as_str()))?;
             insert.bind((5, i64::from(step.keep_going)))?;
+            insert.bind((6, step.undoes.map(|(run, _)| run)))?;
+            insert.bind((7, step.undoes.map(|(_, step)| step)))?;
             insert.next()?;
         }
-        drop(insert);
-        self.put(incident, State::Running, None, actor, now)?;
-        Ok(Handled::Done)
+        Ok(())
     }
 
     /// Up to `limit` steps to send now. They are marked as sent.
     pub fn take_steps(&mut self, limit: usize, now: Millis) -> Result<Vec<Order>, Error> {
         let tx = Transaction::begin(&self.db)?;
         let mut rows = self.db.prepare(format!(
-            "SELECT id,incident,run.number,step.number,body FROM run
+            "SELECT id,incident,run.number,step.number,body,step.undoes FROM run
              JOIN run_step AS step ON step.run=run.number AND step.number={CURRENT}
              WHERE run.state='running' AND step.state='pending' AND action IS NOT NULL
              AND due_at<=? ORDER BY due_at,run.number LIMIT ?"
@@ -178,6 +223,7 @@ impl Store {
                 action,
                 target,
                 values,
+                undoes: rows.read(5)?,
             });
         }
         drop(rows);
@@ -243,6 +289,9 @@ impl Store {
             return self.advance(run, incident, now);
         }
         self.end(run, RunState::Stopped, now)?;
+        if self.is_undo(run)? {
+            return Ok(());
+        }
         self.put(incident, State::Waiting, None, Actor::Playbook, now)
     }
 
@@ -308,7 +357,7 @@ impl Store {
         let mut row = self.db.prepare(format!(
             "SELECT run.state,step.state,action IS NULL,step.number={CURRENT},
                  run.number=(SELECT max(number) FROM run AS other WHERE other.incident=run.incident),
-                 incident.state FROM run
+                 incident.state,run.undoes IS NOT NULL FROM run
              JOIN run_step AS step ON step.run=run.number
              JOIN incident ON incident.number=incident
              WHERE incident=? AND run.number=? AND step.number=?"
@@ -323,7 +372,8 @@ impl Store {
         let state: StepState = value(&row.read::<String, _>(1)?)?;
         let manual = row.read::<i64, _>(2)? != 0;
         let current = row.read::<Option<i64>, _>(3)? == Some(1) && row.read::<i64, _>(4)? == 1;
-        let open = value::<State>(&row.read::<String, _>(5)?)? != State::Resolved;
+        let undo = row.read::<i64, _>(6)? != 0;
+        let open = undo || value::<State>(&row.read::<String, _>(5)?)? != State::Resolved;
         drop(row);
         let possible = match run_state {
             RunState::Running => manual && decision.to == StepState::Done,
@@ -346,7 +396,9 @@ impl Store {
             self.db.execute(format!(
                 "UPDATE run SET state='running',ended_at=NULL WHERE number={run}"
             ))?;
-            self.put(incident, State::Running, None, Actor::Person, now)?;
+            if !undo {
+                self.put(incident, State::Running, None, Actor::Person, now)?;
+            }
         }
         self.advance(run, incident, now)?;
         tx.commit()?;
@@ -359,6 +411,9 @@ impl Store {
         let Some((run, state)) = self.active_run(incident)? else {
             return Ok(());
         };
+        if self.is_undo(run)? {
+            return Ok(());
+        }
         let ended = if state == RunState::Watching && to == State::Resolved {
             RunState::Finished
         } else {
@@ -392,6 +447,9 @@ impl Store {
     /// for a person to say.
     fn complete(&self, run: i64, incident: i64, now: Millis) -> Result<(), Error> {
         self.end(run, RunState::Finished, now)?;
+        if self.is_undo(run)? {
+            return Ok(());
+        }
         let verdict = Some(Verdict::Undecided);
         self.put(incident, State::Resolved, verdict, Actor::Playbook, now)
     }
@@ -407,7 +465,16 @@ impl Store {
         Ok(())
     }
 
-    fn active_run(&self, incident: i64) -> Result<Option<(i64, RunState)>, Error> {
+    /// Such a run leaves the state of the incident alone.
+    fn is_undo(&self, run: i64) -> Result<bool, Error> {
+        let mut row = self
+            .db
+            .prepare("SELECT 1 FROM run WHERE number=? AND undoes IS NOT NULL")?;
+        row.bind((1, run))?;
+        Ok(row.next()? == sqlite::State::Row)
+    }
+
+    pub(super) fn active_run(&self, incident: i64) -> Result<Option<(i64, RunState)>, Error> {
         let mut row = self.db.prepare(
             "SELECT number,state FROM run WHERE incident=? AND state IN ('running','watching')",
         )?;
@@ -463,9 +530,8 @@ impl Store {
     /// The last runs of an incident, oldest first.
     pub fn runs(&self, incident: i64, limit: usize) -> Result<Vec<Run>, Error> {
         let mut rows = self.db.prepare(
-            "SELECT number,playbook,state,quiet_for,started_at,watched_from,ended_at,automatic
-             FROM run
-             WHERE incident=? ORDER BY number DESC LIMIT ?",
+            "SELECT number,playbook,state,quiet_for,started_at,watched_from,ended_at,automatic,
+                 undoes FROM run WHERE incident=? ORDER BY number DESC LIMIT ?",
         )?;
         rows.bind((1, incident))?;
         rows.bind((2, count(limit)))?;
@@ -481,6 +547,7 @@ impl Store {
                 watched_from: rows.read(5)?,
                 ended_at: rows.read(6)?,
                 automatic: rows.read::<i64, _>(7)? != 0,
+                undoes: rows.read(8)?,
                 steps: self.run_steps(number)?,
                 changes: self.run_changes(number)?,
             });
@@ -529,7 +596,7 @@ impl Store {
         let mut row = self.db.prepare(
             "SELECT playbook,state,
                  (SELECT count(*) FROM run_step WHERE run=run.number AND state='done'),
-                 (SELECT count(*) FROM run_step WHERE run=run.number)
+                 (SELECT count(*) FROM run_step WHERE run=run.number),undoes IS NOT NULL
              FROM run WHERE incident=? ORDER BY number DESC LIMIT 1",
         )?;
         row.bind((1, incident))?;
@@ -541,6 +608,7 @@ impl Store {
             state: value(&row.read::<String, _>(1)?)?,
             done: row.read(2)?,
             steps: row.read(3)?,
+            undo: row.read::<i64, _>(4)? != 0,
         }))
     }
 }

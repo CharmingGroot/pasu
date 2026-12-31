@@ -32,8 +32,8 @@
 | `/v1/findings/{번호}` | `GET` | 상관분석 결과 하나와 근거 이벤트(최대 200건) | 구현 |
 | `/v1/status`, `/v1/version` | `GET` | 서버 상태, API 버전 | 구현 |
 | `/v1/incidents` | `GET` | 인시던트 목록. `state`와 `q`로 좁힐 수 있음([검색](#검색)) | 구현 |
-| `/v1/incidents/{번호}` | `GET`, `PATCH` | 인시던트 하나와 근거 이벤트(최대 200건), 처리 기록, 조건이 맞는 플레이북(`plans`)과 실행한 플레이북(`runs`), 자동 실행을 하지 않은 이유(`held`). 상태와 판정 변경([인시던트 저장](#인시던트-저장)) | 구현 |
-| `/v1/incidents/{번호}/runs` | `POST` | 플레이북 승인과 실행. `{"playbook": …, "plan": …}` | 구현 |
+| `/v1/incidents/{번호}` | `GET`, `PATCH` | 인시던트 하나와 근거 이벤트(최대 200건), 처리 기록, 조건이 맞는 플레이북(`plans`)과 실행한 플레이북(`runs`), 자동 실행을 하지 않은 이유(`held`), 되돌릴 수 있는 실행(`undos`). 상태와 판정 변경([인시던트 저장](#인시던트-저장)) | 구현 |
+| `/v1/incidents/{번호}/runs` | `POST` | 플레이북 승인과 실행. `{"playbook": …, "plan": …}`. 실행 되돌리기는 `{"undoes": 실행 번호, "plan": …}` | 구현 |
 | `/v1/incidents/{번호}/runs/{번호}/steps/{번호}` | `PATCH` | 사람이 정하는 단계의 상태. `{"from": "pending", "state": "done"}` | 구현 |
 | `/v1/automation` | `GET`, `PATCH` | 승인 없이 실행되는 플레이북과 전체 중지 여부. `{"stopped": true}`([자동 실행](incidents.md#자동-실행)) | 구현 |
 
@@ -86,6 +86,7 @@ connectors:
 ```
 
 - 헤더 `webhook-id`는 단계마다 하나이고 다시 보낼 때도 같음. 받는 쪽은 이 번호로 중복 실행을 막아야 함. `webhook-timestamp`와 `webhook-signature`로 위조와 재전송을 확인함.
+- 되돌리는 요청에는 `data.undoes`에 원래 요청의 `webhook-id`가 있음. 받는 쪽은 이 번호로 자신이 만든 차단 규칙을 찾을 수 있음.
 - 받는 쪽은 동작을 마친 뒤 2xx로 응답함.
 
 | 응답 | 처리 |

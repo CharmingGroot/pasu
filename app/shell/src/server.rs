@@ -78,7 +78,11 @@ pub struct Step {
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Approval {
-    pub playbook: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub playbook: Option<String>,
+    /// The run to take back.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub undoes: Option<i64>,
     pub plan: String,
 }
 
@@ -465,7 +469,8 @@ mod tests {
         let (address, asked) = answer(vec!["201 {}", "200 {}", "409 {}", "200 {}"]);
         let server = Server::new(&address, "t").unwrap();
         let approval = Approval {
-            playbook: "box-stop".into(),
+            playbook: Some("box-stop".into()),
+            undoes: None,
             plan: "0a".into(),
         };
         let decision = Decision {

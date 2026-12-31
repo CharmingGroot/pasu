@@ -287,6 +287,20 @@ pub struct IncidentStory {
     pub runs: Vec<Run>,
     #[serde(default)]
     pub held: Option<Held>,
+    /// What earlier runs did and can be taken back now, the newest first.
+    #[serde(default)]
+    pub undos: Vec<Undo>,
+}
+
+#[derive(Clone, PartialEq, Deserialize)]
+pub struct Undo {
+    /// Another one when anything in it changes.
+    pub id: String,
+    pub run: i64,
+    pub playbook: String,
+    pub steps: Vec<Planned>,
+    /// What cannot be taken back.
+    pub kept: Vec<Task>,
 }
 
 /// An automatic playbook that was left to a person.
@@ -311,6 +325,8 @@ pub enum RunState {
 pub struct Progress {
     pub playbook: String,
     pub state: RunState,
+    #[serde(default)]
+    pub undo: bool,
     pub done: i64,
     pub steps: i64,
 }
@@ -334,6 +350,9 @@ pub struct Planned {
     /// Why the step cannot be done.
     #[serde(default)]
     pub problem: Option<String>,
+    /// Of a step that is taken back: other incidents that had the same done.
+    #[serde(default)]
+    pub also: Vec<i64>,
 }
 
 #[derive(Clone, PartialEq, Deserialize)]
@@ -356,6 +375,9 @@ pub struct Run {
     pub playbook: String,
     #[serde(default)]
     pub automatic: bool,
+    /// The run that this one takes back.
+    #[serde(default)]
+    pub undoes: Option<i64>,
     pub state: RunState,
     pub quiet_for: Option<i64>,
     pub started_at: i64,
@@ -491,23 +513,32 @@ pub async fn automate(stopped: bool) -> Result<(), Problem> {
     call("automate", &Automate { stopped }).await.map(|_| ())
 }
 
-/// Starts a playbook as it was shown.
-pub async fn start(number: i64, plan: Plan) -> Result<(), Problem> {
+/// What a person approves to start.
+#[derive(Clone, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Start {
+    Playbook(String),
+    /// Takes back a run.
+    Undoes(i64),
+}
+
+/// Starts something as it was shown: `plan` is the id of that.
+pub async fn start(number: i64, what: Start, plan: String) -> Result<(), Problem> {
     #[derive(Serialize)]
     struct Approval {
-        playbook: String,
+        #[serde(flatten)]
+        what: Start,
         plan: String,
     }
     #[derive(Serialize)]
-    struct Start {
+    struct Approved {
         number: i64,
         approval: Approval,
     }
-    let approval = Approval {
-        playbook: plan.playbook,
-        plan: plan.id,
-    };
-    call("start", &Start { number, approval }).await.map(|_| ())
+    let approval = Approval { what, plan };
+    call("start", &Approved { number, approval })
+        .await
+        .map(|_| ())
 }
 
 /// Says what becomes of a step that is in the state `from`.

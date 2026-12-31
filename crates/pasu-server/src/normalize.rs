@@ -229,6 +229,15 @@ impl Manifest {
                 "the action `{action}` must be 1 to {MAX_LABEL} of the characters a-z, 0-9 and -"
             ));
         }
+        for (name, action) in &self.actions {
+            let Some(undo) = &action.undo else { continue };
+            let same = |other: &Action| other.target == action.target;
+            if undo == name || !self.actions.get(undo).is_some_and(same) {
+                return Err(format!(
+                    "`undo` of `{name}` must be another action with the same target"
+                ));
+            }
+        }
         let is_version = |c: char| c.is_ascii_alphanumeric() || ".-+_".contains(c);
         if !is_label(&self.version, is_version) {
             return Err(format!(

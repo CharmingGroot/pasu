@@ -80,7 +80,7 @@ impl Responder {
         let Some(endpoint) = endpoint else {
             return Answer::Refused(Reason::NoAddress);
         };
-        let body = json!({
+        let mut body = json!({
             "type": order.action,
             "data": {
                 "incident": order.incident,
@@ -90,6 +90,9 @@ impl Responder {
                 "values": order.values,
             },
         });
+        if let Some(undone) = &order.undoes {
+            body["data"]["undoes"] = json!(undone);
+        }
         webhook::send(
             &self.client,
             endpoint,

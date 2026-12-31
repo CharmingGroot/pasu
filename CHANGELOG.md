@@ -84,6 +84,13 @@ All notable changes to pasu are documented here. The format follows
   and addresses of its events, and how many events of each kind, instead of the
   one entity that the rule compared. `GET /v1/incidents` has them as `targets`
   and `kinds`. The database moves to schema 4.
+- **What a playbook did can be taken back.** An action of a connector names
+  its opposite, as in `block-source: { target: src_ip, undo: unblock-source }`.
+  Once a run is over, a person can approve the opposite steps in reverse
+  order, also when the incident is resolved, whose state stays as it is. The
+  plan names what cannot be taken back, and other incidents that had the same
+  done to the same target. A request carries the `webhook-id` of the one that
+  it takes back in `undoes`. The database moves to schema 6.
 - **Playbooks that start without a person.** `automatic: { per_hour: 5 }` in a
   playbook starts it for a new incident that it fits, once, and for so many
   incidents in an hour. With two that fit, above the limit, or with a step

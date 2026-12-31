@@ -8,7 +8,8 @@ use leptos::task::spawn_local;
 use super::parts::Icon;
 use super::Shared;
 use crate::api::{
-    self, IncidentStory, Plan, Problem, Run, RunState, RunStep, State, StepState, Task,
+    self, IncidentStory, Plan, Planned, Problem, Run, RunState, RunStep, Start, State, StepState,
+    Task, Undo,
 };
 use crate::names::{self, SUBJECTS};
 use crate::text::{length, number, time};
@@ -38,6 +39,12 @@ fn reach(shared: Shared, task: &Task) -> Option<String> {
     let field = SUBJECTS.iter().find(|(id, ..)| id == target);
     let field = field.map_or(target.as_str(), |(_, name, _)| name);
     Some(format!("{connector} → {field} {}", values.join(", ")))
+}
+
+/// The other incidents that had the same done to one of the targets.
+fn also(others: &[i64]) -> Option<String> {
+    let numbers: Vec<_> = others.iter().map(i64::to_string).collect();
+    (!numbers.is_empty()).then(|| format!("인시던트 {}에서도 실행함", numbers.join(", ")))
 }
 
 /// What a person can ask the server for here.
@@ -94,8 +101,30 @@ pub fn Handling(
     let of = move |what: fn(&IncidentStory) -> Option<Run>| {
         answer.with(|one| one.as_ref().and_then(what))
     };
-    let run = Memo::new(move |_| of(|one| one.runs.last().cloned()));
-    let plans = Memo::new(move |_| answer.with(|one| one.as_ref().map(|one| one.plans.clone())));
+    let run =
+        Memo::new(move |_| of(|one| one.runs.iter().rfind(|one| one.undoes.is_none()).cloned()));
+    // Taking something back is a run of its own, below what it is about.
+    let undoing =
+        Memo::new(move |_| of(|one| one.runs.last().filter(|one| one.undoes.is_some()).cloned()));
+    let undone = Memo::new(move |_| {
+        answer.with(|one| {
+            let runs = one.as_ref().map_or(&[][..], |one| &one.runs);
+            let last = runs.iter().rfind(|one| one.undoes.is_none());
+            last.is_some_and(|last| runs.iter().any(|one| one.undoes == Some(last.number)))
+        })
+    });
+    let plans = Memo::new(move |_| {
+        answer.with(|one| {
+            let plans = one.as_ref()?.plans.iter().cloned();
+            Some(plans.map(Offer::from).collect::<Vec<_>>())
+        })
+    });
+    let undos = Memo::new(move |_| {
+        answer.with(|one| {
+            let undos = one.iter().flat_map(|one| one.undos.iter().cloned());
+            undos.map(Offer::from).collect::<Vec<_>>()
+        })
+    });
     let resolved = Memo::new(move |_| {
         answer.with(|one| {
             one.as_ref()
@@ -110,11 +139,13 @@ pub fn Handling(
         })
     });
     // The playbook that is open. A single one is, unless it was closed.
-    let chosen = RwSignal::new(None::<Option<String>>);
+    let chosen = RwSignal::new(None::<Option<Start>>);
     // What was under the pointer can be gone without the pointer leaving it.
     Effect::new(move |_| {
         run.track();
+        undoing.track();
         plans.track();
+        undos.track();
         chosen.track();
         pointed.set(None);
     });
@@ -123,36 +154,94 @@ pub fn Handling(
     };
     view! {
         <h3>"플레이북"{move || held.get().map(|text| view! { <small>{text}</small> })}</h3>
-        {move || run.get().map(|run| view! { <Running run hand resolved/> })}
+        {move || run.get().map(|run| view! { <Running run hand over=Signal::derive(move || resolved.get() || undone.get())/> })}
+        {move || undoing.get().map(|run| view! { <Running run hand over=Signal::stored(false)/> })}
         {move || plans.get().filter(|plans| !plans.is_empty()).map(|plans| {
             let single = plans.len() == 1 && run.with(Option::is_none);
             view! {
                 <div class="plan">
-                    {plans.into_iter().map(|plan| view! { <Fitting plan hand chosen single/> }).collect_view()}
+                    {plans.into_iter().map(|offer| view! { <Offered offer hand chosen single/> }).collect_view()}
                 </div>
             }
+        })}
+        {move || Some(undos.get()).filter(|undos| !undos.is_empty()).map(|undos| view! {
+            <div class="plan">
+                {undos.into_iter().map(|offer| view! { <Offered offer hand chosen single=false/> }).collect_view()}
+            </div>
         })}
         {move || nothing().then(|| view! { <p class="no">"없음"</p> })}
     }
 }
 
-/// A playbook that fits, to approve.
+/// Steps to approve: of a playbook that fits, or to take back a run.
+#[derive(Clone, PartialEq)]
+struct Offer {
+    /// Of what was shown.
+    id: String,
+    what: Start,
+    playbook: String,
+    automatic: bool,
+    steps: Vec<Planned>,
+    kept: Vec<Task>,
+    quiet_for: Option<i64>,
+}
+
+impl From<Plan> for Offer {
+    fn from(plan: Plan) -> Self {
+        Self {
+            id: plan.id,
+            what: Start::Playbook(plan.playbook.clone()),
+            playbook: plan.playbook,
+            automatic: plan.automatic.is_some(),
+            steps: plan.steps,
+            kept: Vec::new(),
+            quiet_for: plan.quiet_for,
+        }
+    }
+}
+
+impl From<Undo> for Offer {
+    fn from(undo: Undo) -> Self {
+        Self {
+            id: undo.id,
+            what: Start::Undoes(undo.run),
+            playbook: undo.playbook,
+            automatic: false,
+            steps: undo.steps,
+            kept: undo.kept,
+            quiet_for: None,
+        }
+    }
+}
+
+/// The name of a playbook, or of taking it back.
+pub fn title(shared: Shared, playbook: &str, undo: bool) -> String {
+    let name = shared.playbook(playbook);
+    if undo {
+        format!("{name} 되돌리기")
+    } else {
+        name
+    }
+}
+
 #[component]
-fn Fitting(
-    plan: Plan,
+fn Offered(
+    offer: Offer,
     hand: Hand,
-    chosen: RwSignal<Option<Option<String>>>,
+    chosen: RwSignal<Option<Option<Start>>>,
     single: bool,
 ) -> impl IntoView {
     let shared = hand.shared;
-    let id = StoredValue::new(plan.playbook.clone());
+    let id = StoredValue::new(offer.what.clone());
+    let undo = matches!(offer.what, Start::Undoes(_));
+    let playbook = offer.playbook.clone();
     let open = move || match chosen.get() {
         Some(open) => id.with_value(|id| open.as_ref() == Some(id)),
         None => single,
     };
-    let count = plan.steps.len() as i64;
-    let automatic = plan.automatic.is_some();
-    let plan = StoredValue::new(plan);
+    let count = offer.steps.len() as i64;
+    let automatic = offer.automatic;
+    let plan = StoredValue::new(offer);
     let steps = move || {
         plan.with_value(|plan| {
             plan.steps
@@ -167,10 +256,27 @@ fn Fitting(
                         <li class="now" class:er=bad on:mouseenter=move |_| point() on:mouseleave=move |_| hand.pointed.set(None)>
                             <Icon path=icon/><span>{name}</span>
                             {text.map(|text| view! { <small class:bad=bad>{text}</small> })}
+                            {also(&step.also).map(|text| view! { <small class="bad">{text}</small> })}
                         </li>
                     }
                 })
                 .collect_view()
+        })
+    };
+    let kept = move || {
+        plan.with_value(|plan| {
+            let row = |task: &Task| {
+                let (name, icon) = label(shared, task);
+                let text = reach(shared, task);
+                view! {
+                    <li>
+                        <Icon path=icon/><span>{name}</span>
+                        {text.map(|text| view! { <small>{text}</small> })}
+                        <small>"되돌릴 수 없음"</small>
+                    </li>
+                }
+            };
+            plan.kept.iter().map(row).collect_view()
         })
     };
     let ready = plan.with_value(|plan| plan.steps.iter().all(|step| step.problem.is_none()));
@@ -181,11 +287,11 @@ fn Fitting(
                 let next = (!open()).then(|| id.get_value());
                 chosen.set(Some(next));
             }>
-            <Icon path=names::MORE/><b>{move || id.with_value(|id| shared.playbook(id))}</b><small>{automatic.then_some("자동, ")}{number(count)}"단계"</small>
+            <Icon path=names::MORE/><b>{move || title(shared, &playbook, undo)}</b><small>{automatic.then_some("자동, ")}{number(count)}"단계"</small>
         </button>
         <Show when=open>
             <ol class="sp">
-                {steps}
+                {steps}{kept}
                 {quiet.map(|quiet| view! {
                     <li class="now"><Icon path=names::EYE/><span>"재발 확인"</span><small>{length(quiet)}</small></li>
                 })}
@@ -194,8 +300,8 @@ fn Fitting(
                 <button class="b p" disabled=move || !ready || hand.busy.get()
                     on:click=move |_| {
                         chosen.set(None);
-                        hand.ask(api::start(hand.number, plan.get_value()));
-                    }>"승인하고 실행"</button>
+                        hand.ask(api::start(hand.number, id.get_value(), plan.with_value(|plan| plan.id.clone())));
+                    }>{if undo { "승인하고 되돌리기" } else { "승인하고 실행" }}</button>
             </div>
         </Show>
     }
@@ -203,10 +309,16 @@ fn Fitting(
 
 /// The last run, and what a person can do about the step that it is at.
 #[component]
-fn Running(run: Run, hand: Hand, resolved: Memo<bool>) -> impl IntoView {
+fn Running(
+    run: Run,
+    hand: Hand,
+    /// Nothing can be done about it any more.
+    #[prop(into)]
+    over: Signal<bool>,
+) -> impl IntoView {
     let shared = hand.shared;
     let at = run.current().map(|step| step.number);
-    let (state, name) = (run.state, run.playbook.clone());
+    let (state, name, undo) = (run.state, run.playbook.clone(), run.undoes.is_some());
     let automatic = run.automatic;
     let bad = matches!(state, RunState::Stopped | RunState::Recurred);
     let steps = run
@@ -214,7 +326,7 @@ fn Running(run: Run, hand: Hand, resolved: Memo<bool>) -> impl IntoView {
         .iter()
         .map(|step| {
             let now = at == Some(step.number) && state != RunState::Finished;
-            view! { <Step step=step.clone() state run=run.number now hand resolved/> }
+            view! { <Step step=step.clone() state run=run.number now hand over/> }
         })
         .collect_view();
     let watch = run.quiet_for.map(|quiet| {
@@ -234,7 +346,7 @@ fn Running(run: Run, hand: Hand, resolved: Memo<bool>) -> impl IntoView {
     });
     view! {
         <div class="plan">
-            <div class="pt"><b>{move || shared.playbook(&name)}</b><small class:bad=bad>{automatic.then_some("자동, ")}{names::run(state)}</small></div>
+            <div class="pt"><b>{move || title(shared, &name, undo)}</b><small class:bad=bad>{automatic.then_some("자동, ")}{names::run(state)}</small></div>
             <ol class="sp">{steps}{watch}</ol>
         </div>
     }
@@ -248,7 +360,7 @@ fn Step(
     run: i64,
     now: bool,
     hand: Hand,
-    resolved: Memo<bool>,
+    over: Signal<bool>,
 ) -> impl IntoView {
     let shared = hand.shared;
     let (name, icon) = label(shared, &step.task);
@@ -279,7 +391,7 @@ fn Step(
     let choices = StoredValue::new(choices);
     let (at, from) = (step.number, step.state);
     let point = hand.point(&step.task);
-    let can = move || now && !resolved.get() && choices.with_value(|all| !all.is_empty());
+    let can = move || now && !over.get() && choices.with_value(|all| !all.is_empty());
     view! {
         <li class:dn=step.state == StepState::Done class:er=bad class:now=now
             on:mouseenter=move |_| point() on:mouseleave=move |_| hand.pointed.set(None)>
