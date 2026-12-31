@@ -172,5 +172,10 @@ fn a_killed_server_loses_and_repeats_nothing() {
 
 fn post(address: &str, id: &str) -> Option<Value> {
     let body = json!({"id": id, "message": "Failed login", "source_ip": "192.0.2.1"}).to_string();
-    request(address, "POST /v1/ingest/generic-alert", SENDER, &body)
+    request(
+        address,
+        "POST /v1/connectors/generic-alert/records",
+        SENDER,
+        &body,
+    )
 }

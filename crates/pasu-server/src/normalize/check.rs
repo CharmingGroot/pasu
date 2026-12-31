@@ -47,6 +47,8 @@ pub(super) struct Checked {
     pub(super) schema: OutputSchema,
     /// The names of the classification rules.
     pub(super) rules: BTreeSet<String>,
+    /// The kinds they give.
+    pub(super) kinds: BTreeSet<String>,
     pub(super) warnings: Vec<String>,
 }
 
@@ -71,13 +73,14 @@ pub(super) fn check(config: &Config, specs: &Specs) -> Result<Checked, String> {
         return Err("limits.backtrack_steps is not supported".to_owned());
     }
     check_schema(resp.schema())?;
-    let rules = check_classifier(mapper)?;
+    let (rules, kinds) = check_classifier(mapper)?;
     let warnings = specs.report().diagnostics().iter().filter(|diagnostic| {
         !matches!(diagnostic.kind(), DiagnosticKind::AbsentField(name) if is_fixed(name))
     });
     Ok(Checked {
         schema: resp.schema().clone(),
         rules,
+        kinds,
         warnings: warnings.map(ToString::to_string).collect(),
     })
 }
@@ -129,8 +132,11 @@ fn check_value_field(field: &Field) -> Result<(), String> {
     }
 }
 
-/// Kind and rule are given together or not at all, by one classifier.
-fn check_classifier(mapper: &MapperSection) -> Result<BTreeSet<String>, String> {
+/// Kind and rule are given together or not at all, by one classifier. Returns
+/// the names of its rules and the kinds.
+fn check_classifier(
+    mapper: &MapperSection,
+) -> Result<(BTreeSet<String>, BTreeSet<String>), String> {
     let is_class = |name: &str| name == field::KIND || name == field::RULE;
     let mut classifiers = mapper
         .classifiers
@@ -147,6 +153,7 @@ fn check_classifier(mapper: &MapperSection) -> Result<BTreeSet<String>, String> 
     }
 
     let mut names = BTreeSet::new();
+    let mut kinds = BTreeSet::new();
     for (index, rule) in classifier.rules.iter().enumerate() {
         let (Some(kind), Some(name)) = (
             value(&rule.values, field::KIND),
@@ -167,6 +174,7 @@ fn check_classifier(mapper: &MapperSection) -> Result<BTreeSet<String>, String> 
         if !names.insert(name.to_owned()) {
             return Err(format!("two classifier rules have the name `{name}`"));
         }
+        kinds.insert(kind.to_owned());
     }
 
     if !mapper
@@ -176,7 +184,7 @@ fn check_classifier(mapper: &MapperSection) -> Result<BTreeSet<String>, String> 
     {
         check_severities(classifier)?;
     }
-    Ok(names)
+    Ok((names, kinds))
 }
 
 fn check_severities(classifier: &ClassifierEntry) -> Result<(), String> {

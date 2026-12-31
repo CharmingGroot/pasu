@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex};
 
 use pasu_server::bus::{Bus, PublishError};
 use pasu_server::event::{Class, Event, Outcome, Raw, Severity, Subject};
-use pasu_server::store::{restore, verify, Appended, Error, Store};
+use pasu_server::store::{restore, verify, Appended, Error, Flow, Store, TALLY_PERIOD};
 
 fn raw(id: &str, body: &str) -> Raw {
     Raw {
@@ -222,5 +222,97 @@ fn files_are_readable_by_their_owner_only() {
         let entry = entry.unwrap();
         let mode = entry.metadata().unwrap().permissions().mode() & 0o777;
         assert_eq!(mode, 0o600, "{:?}", entry.file_name());
+    }
+}
+
+#[test]
+fn receipts_are_counted_by_period_connector_and_kind() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = open(&dir.path().join("db"));
+    let at = |id: &str, connector: &str, received_at| Raw {
+        connector: connector.into(),
+        received_at,
+        ..raw(id, "x")
+    };
+    let records = [
+        at("1", "a", TALLY_PERIOD - 1),
+        at("2", "a", TALLY_PERIOD),
+        at("3", "a", TALLY_PERIOD + 1),
+        at("4", "a", TALLY_PERIOD + 2),
+        at("5", "b", 2 * TALLY_PERIOD),
+    ];
+    store.append(&records).unwrap();
+    let unread = Outcome::Quarantined { reason: "r".into() };
+    // The time of the event has no effect, only its receipt has.
+    let outcomes = [
+        (1, event("1", Some("k"), 5)),
+        (2, event("2", Some("k"), 5)),
+        (3, event("3", None, 5)),
+        (4, unread),
+    ];
+    store.finish("normalize", &outcomes).unwrap();
+    store
+        .finish("normalize", &[(5, event("5", Some("k"), 5))])
+        .unwrap();
+
+    let flow = |connector: &str, kind: Option<&str>, events| Flow {
+        connector: connector.into(),
+        kind: kind.map(Into::into),
+        events,
+    };
+    let later = store.totals(TALLY_PERIOD + 9).unwrap();
+    let expected = [
+        flow("a", None, 1),
+        flow("a", Some("k"), 1),
+        flow("b", Some("k"), 1),
+    ];
+    assert_eq!(later.flows, expected);
+    assert_eq!(later.quarantined, [("a".to_owned(), 1)].into());
+    let all = store.totals(0).unwrap();
+    assert_eq!(all.flows[1], flow("a", Some("k"), 2));
+
+    // A redelivery adds no event but shows that the connector works.
+    store.append(&[at("1", "a", 9 * TALLY_PERIOD)]).unwrap();
+    store.append(&[at("6", "a", 8 * TALLY_PERIOD)]).unwrap();
+    let totals = store.totals(0).unwrap();
+    assert_eq!(totals.flows, all.flows);
+    assert_eq!(totals.last_received["a"], 9 * TALLY_PERIOD);
+}
+
+#[test]
+#[ignore = "measures the time of the totals"]
+fn time_of_the_totals() {
+    const PAIRS: i64 = 200;
+    const PERIODS: i64 = 7 * 24 * 12;
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = open(&dir.path().join("db"));
+    for period in 0..PERIODS {
+        let id = |pair| format!("{period}-{pair}");
+        let records: Vec<_> = (0..PAIRS)
+            .map(|pair| Raw {
+                connector: format!("c{}", pair % 20),
+                received_at: period * TALLY_PERIOD,
+                ..raw(&id(pair), "x")
+            })
+            .collect();
+        store.append(&records).unwrap();
+        let outcomes: Vec<_> = (0..PAIRS)
+            .map(|pair| {
+                let kind = format!("k{pair}");
+                (period * PAIRS + pair + 1, event(&id(pair), Some(&kind), 5))
+            })
+            .collect();
+        store.finish("normalize", &outcomes).unwrap();
+    }
+    for (name, periods) in [("hour", 12), ("day", 288), ("week", PERIODS)] {
+        let mut times: Vec<_> = (0..21)
+            .map(|_| {
+                let started = std::time::Instant::now();
+                store.totals((PERIODS - periods) * TALLY_PERIOD).unwrap();
+                started.elapsed()
+            })
+            .collect();
+        times.sort();
+        println!("{name}: median {:?}, longest {:?}", times[10], times[20]);
     }
 }

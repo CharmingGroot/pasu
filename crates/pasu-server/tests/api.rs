@@ -9,9 +9,12 @@ use pasu_server::api::{router, App};
 use pasu_server::bus::Bus;
 use pasu_server::config::Config;
 use pasu_server::correlate::Correlation;
+use pasu_server::event::Raw;
 use pasu_server::ingest::Source;
+use pasu_server::log;
 use pasu_server::normalize::Connector;
-use pasu_server::store::Store;
+use pasu_server::overview::Overview;
+use pasu_server::store::{Store, Totals};
 use pasu_server::token::Token;
 use pasu_server::worker::step;
 use serde_json::{json, Value};
@@ -19,7 +22,7 @@ use tower::ServiceExt;
 
 const API: &str = "api-token-api-token-api-token-api-token";
 const SENDER: &str = "sender-token-sender-token-sender-token";
-const ALERT: &str = "/v1/ingest/generic-alert";
+const ALERT: &str = "/v1/connectors/generic-alert/records";
 
 struct Server {
     app: Arc<App>,
@@ -34,6 +37,7 @@ impl Server {
         let source = Source {
             connector: Connector::load(&bundle).unwrap(),
             token: Token::new(SENDER).unwrap(),
+            silent_after: Some(60_000),
         };
         let sources = [("generic-alert".to_owned(), source)].into();
         let detector = Config::detector(&sources).unwrap();
@@ -44,6 +48,7 @@ impl Server {
                 sources: Arc::new(sources),
                 correlation: Arc::new(Correlation::new(detector, 60)),
                 token: Token::new(API).unwrap(),
+                started_at: log::now(),
             }),
             _dir: dir,
         }
@@ -136,6 +141,89 @@ async fn repeated_failures_and_a_login_are_found() {
 }
 
 #[tokio::test]
+async fn the_overview_joins_what_arrived_with_what_is_configured() {
+    let server = Server::new(100);
+    for (id, message) in [("1", "Failed login"), ("2", "Failed login"), ("3", "hello")] {
+        server.send(ALERT, SENDER, Some(&alert(id, message))).await;
+    }
+    server.send(ALERT, SENDER, Some("no JSON")).await;
+    let removed = Raw {
+        id: "old:1".into(),
+        connector: "old".into(),
+        received_at: log::now(),
+        body: "x".into(),
+    };
+    server.app.bus.publish(&[removed]).unwrap();
+    server.normalize();
+    let at = 1_767_607_200_000; // 2026-01-05T10:00:00Z, the time of the alerts
+    server.app.correlation.step(&server.app.store, at).unwrap();
+
+    let (status, overview) = server.send("/v1/overview?period=hour", API, None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        overview["flows"],
+        json!([
+            {"connector": "generic-alert", "kind": null, "events": 1},
+            {"connector": "generic-alert", "kind": "login_failed", "events": 2},
+        ])
+    );
+    let connector = &overview["connectors"][0];
+    assert_eq!(connector["name"], "generic-alert");
+    assert_eq!(connector["group"], "external");
+    assert_eq!(connector["quarantined"], 1);
+    assert_eq!(connector["silent"], false);
+    assert!(connector["last_received_at"].is_i64());
+    assert_eq!(
+        connector["kinds"],
+        json!(["login_failed", "login_succeeded", "network_alert"])
+    );
+    let removed = &overview["connectors"][1];
+    assert_eq!(
+        (
+            &removed["name"],
+            &removed["version"],
+            &removed["quarantined"]
+        ),
+        (&json!("old"), &Value::Null, &json!(1))
+    );
+    assert_eq!(
+        overview["rules"][1],
+        json!({
+            "name": "generic-alert-repeated-login-failures",
+            "reads": ["login_failed"],
+            "creates": "repeated_login_failures",
+            "findings": 0,
+            "waiting": 1,
+            "candidates": 0,
+            "skipped": null,
+        })
+    );
+}
+
+#[tokio::test]
+async fn a_connector_is_silent_after_its_limit_and_not_right_after_a_start() {
+    let server = Server::new(100);
+    let app = &server.app;
+    let silent = |started_at, last: Option<i64>, now| {
+        let totals = Totals {
+            last_received: last
+                .map(|at| ("generic-alert".to_owned(), at))
+                .into_iter()
+                .collect(),
+            ..Totals::default()
+        };
+        let overview = Overview::new(&app.sources, &app.correlation, totals, 0, now, started_at);
+        overview.connectors[0].silent
+    };
+    assert!(!silent(0, None, 60_000));
+    assert!(silent(0, None, 60_001));
+    assert!(!silent(0, Some(1_000), 61_000));
+    assert!(silent(0, Some(1_000), 61_001));
+    // The server itself was off for longer than the limit.
+    assert!(!silent(500_000, Some(1_000), 560_000));
+}
+
+#[tokio::test]
 async fn a_time_in_the_future_is_replaced_by_the_receipt() {
     let server = Server::new(100);
     let body = json!({"id": 1, "time": "2999-01-01T00:00:00Z", "message": "x"}).to_string();
@@ -170,9 +258,10 @@ async fn a_token_opens_its_own_part_only() {
     for (path, token, body) in [
         (ALERT, API, Some(body.as_str())),
         (ALERT, "", Some(&body)),
-        ("/v1/ingest/other", SENDER, Some(&body)),
+        ("/v1/connectors/other/records", SENDER, Some(&body)),
         ("/v1/events", SENDER, None),
         ("/v1/status", SENDER, None),
+        ("/v1/overview", SENDER, None),
         ("/v1/quarantine", SENDER, None),
         ("/v1/findings", "", None),
         ("/v1/candidates", SENDER, None),
@@ -202,5 +291,20 @@ async fn health_and_version_need_no_token() {
     let server = Server::new(1);
     for path in ["/healthz", "/readyz", "/v1/version"] {
         assert_eq!(server.send(path, "", None).await.0, StatusCode::OK);
+    }
+}
+
+#[tokio::test]
+async fn every_error_has_the_same_form() {
+    let server = Server::new(1);
+    for (path, body, expected) in [
+        ("/v1/overview?period=year", None, StatusCode::BAD_REQUEST),
+        ("/v1/events?after=x", None, StatusCode::BAD_REQUEST),
+        ("/v1/nothing", None, StatusCode::NOT_FOUND),
+        ("/v1/events", Some("x"), StatusCode::METHOD_NOT_ALLOWED),
+    ] {
+        let (status, answer) = server.send(path, API, body).await;
+        assert_eq!(status, expected, "{path}");
+        assert!(answer["error"].is_string(), "{path}");
     }
 }

@@ -13,7 +13,7 @@ use serde_json::json;
 use tokio::sync::{watch, Notify};
 
 use crate::bus::lock;
-use crate::detect::{divide, Candidate, Detector, Match, RuleError, WINDOW_MARGIN};
+use crate::detect::{divide, Candidate, Detector, Match, RuleError, RuleInfo, WINDOW_MARGIN};
 use crate::event::{Event, Millis};
 use crate::log;
 use crate::store::{Change, Error, Store};
@@ -45,6 +45,8 @@ pub struct Status {
     /// Until when the absence of an event is decided.
     pub as_of: Option<Millis>,
     pub candidates: Vec<Candidate>,
+    /// For each rule, the entities that [`Detector::waiting`] counts.
+    pub waiting: BTreeMap<String, usize>,
     /// Rules that were not evaluated, with the reason.
     pub skipped: Vec<(String, String)>,
     pub invalid_events: Vec<String>,
@@ -83,6 +85,11 @@ impl Correlation {
             lateness: Millis::from(lateness_seconds) * 1000,
             status: Mutex::default(),
         }
+    }
+
+    #[must_use]
+    pub fn rules(&self) -> Vec<RuleInfo> {
+        self.detector.rules()
     }
 
     #[must_use]
@@ -152,6 +159,9 @@ impl Correlation {
             change.last_at = times.max().unwrap_or(as_of);
         }
         store.save_findings(&changes, as_of, input.seq)?;
+        drop(store);
+        let matches = [matches, evaluation.matches].concat();
+        let waiting = self.detector.waiting(&input.events, &matches, as_of);
 
         Ok((
             new,
@@ -159,6 +169,7 @@ impl Correlation {
                 took_ms: 0,
                 as_of: Some(as_of),
                 candidates: evaluation.candidates,
+                waiting,
                 skipped: evaluation.skipped,
                 invalid_events: evaluation.invalid_events,
                 incomplete: input.incomplete,

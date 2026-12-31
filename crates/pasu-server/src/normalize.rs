@@ -3,7 +3,7 @@
 //! A bundle is a directory:
 //!
 //! ```text
-//! connector.yaml   name, version, records, event_id
+//! connector.yaml   name, version, group, records, event_id
 //! normalize.yaml   one moldette configuration
 //! examples.yaml    records and the values expected of them
 //! rules/*.yaml     correlation rules, returned as they are
@@ -20,7 +20,7 @@ use std::path::Path;
 
 use moldette::config::{Config, Registry};
 use moldette::{Context, Pipeline, Response, Timestamp};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use crate::event::{Millis, Outcome, Raw};
 use files::Files;
@@ -37,7 +37,21 @@ pub struct Connector {
     manifest: Manifest,
     pipeline: Pipeline,
     rules: Vec<(String, String)>,
+    kinds: Vec<String>,
     warnings: Vec<String>,
+}
+
+/// Where the events of a connector come from, to show similar ones together.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Group {
+    /// Records of AI agents.
+    Agent,
+    /// Other systems.
+    External,
+    /// A bundle that does not name a group.
+    #[default]
+    Custom,
 }
 
 #[derive(Debug, Deserialize)]
@@ -45,6 +59,8 @@ pub struct Connector {
 struct Manifest {
     name: String,
     version: String,
+    #[serde(default)]
+    group: Group,
     records: Framing,
     /// JSON pointer to the id that the source gave a record.
     event_id: Option<String>,
@@ -81,6 +97,7 @@ impl Connector {
             manifest,
             pipeline,
             rules,
+            kinds: checked.kinds.iter().cloned().collect(),
             warnings: Vec::new(),
         };
         let untested = examples::run(&connector, &files.read(EXAMPLES)?, &checked)
@@ -99,6 +116,17 @@ impl Connector {
     #[must_use]
     pub fn version(&self) -> &str {
         &self.manifest.version
+    }
+
+    #[must_use]
+    pub fn group(&self) -> Group {
+        self.manifest.group
+    }
+
+    /// The kinds that its classification rules give, sorted.
+    #[must_use]
+    pub fn kinds(&self) -> &[String] {
+        &self.kinds
     }
 
     /// Texts of the correlation rule files of the bundle, with their names.

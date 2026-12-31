@@ -13,6 +13,7 @@ pub mod event;
 pub mod ingest;
 pub mod log;
 pub mod normalize;
+pub mod overview;
 pub mod store;
 pub mod token;
 pub mod worker;

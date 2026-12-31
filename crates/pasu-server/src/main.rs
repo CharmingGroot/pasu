@@ -117,6 +117,7 @@ async fn serve(config: &Config) -> Result<()> {
         sources,
         correlation,
         token,
+        started_at: log::now(),
     });
     let listener = tokio::net::TcpListener::bind(config.listen)
         .await
