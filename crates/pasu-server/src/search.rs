@@ -74,7 +74,7 @@ mod tests {
                 ("login".to_owned(), label("로그인 성공")),
                 ("login_failed".to_owned(), label("로그인 실패")),
             ]),
-            rules: BTreeMap::new(),
+            ..Names::default()
         };
         let search = |text: &str| Search::new(text, &names, &["fw", "box"]);
         assert_eq!(search("  "), Ok(None));

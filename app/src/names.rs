@@ -1,7 +1,7 @@
 //! What connectors, kinds and rules are called on the screen. The names come
 //! from the connector bundles, over the server. Without one, the id is shown.
 
-use crate::api::{Label, Labels, State, Verdict};
+use crate::api::{Label, Labels, RunState, State, StepState, Verdict};
 
 pub const DOTS: &str = "M5 12h.01M12 12h.01M19 12h.01";
 pub const FLOW: &str = "M4 6c8 0 8 6 16 6M4 18c8 0 8-6 16-6M4 12h16";
@@ -10,6 +10,7 @@ pub const LIST: &str = "M4 6h16M4 12h16M4 18h10";
 pub const THEME: &str = "M12 4a8 8 0 1 0 0 16zM12 4a8 8 0 0 1 0 16";
 pub const PLUG: &str = "M9 3v5M15 3v5M6 8h12v3a6 6 0 0 1-12 0zM12 17v4";
 pub const BACK: &str = "M14 6l-6 6 6 6";
+pub const MORE: &str = "M9 6l6 6-6 6";
 pub const CLOSE: &str = "M6 6l12 12M18 6 6 18";
 pub const FIND: &str = "M10.5 4a6.5 6.5 0 1 0 0 13a6.5 6.5 0 0 0 0-13M15.5 15.5 20 20";
 pub const WIDEN: &str = "M8 8l-4 4 4 4M16 8l4 4-4 4M4 12h16";
@@ -22,11 +23,11 @@ const GLOBE: &str = "M12 3a9 9 0 1 0 0 18a9 9 0 0 0 0-18M3 12h18M12 3c5 5 5 13 0
 const WALL: &str = "M4 5h16v14H4zM4 9.7h16M4 14.3h16M10 5v4.7M15 9.7v4.6M9 14.3V19";
 const KEY: &str = "M8 11a4 4 0 1 0 0 8a4 4 0 0 0 0-8M11 12.2 19.5 4M16 7.5l3 3";
 const BOT: &str = "M5 9h14v10H5zM12 5v4M9 13.5v1M15 13.5v1";
-const USER: &str = "M12 4a4 4 0 1 0 0 8a4 4 0 0 0 0-8M4.5 20c1-4.5 14-4.5 15 0";
+pub const USER: &str = "M12 4a4 4 0 1 0 0 8a4 4 0 0 0 0-8M4.5 20c1-4.5 14-4.5 15 0";
 const HOST: &str = "M4 5h16v10H4zM9 20h6M12 15v5";
 const BELL: &str = "M6 16v-5a6 6 0 0 1 12 0v5l1.5 2h-15zM10 20.5h4";
-const EYE: &str = "M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12zM12 9.5a2.5 2.5 0 1 0 0 5a2.5 2.5 0 0 0 0-5";
-const CHECK: &str = "M5 12.5l4.5 4.5L19 7.5";
+pub const EYE: &str = "M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12zM12 9.5a2.5 2.5 0 1 0 0 5a2.5 2.5 0 0 0 0-5";
+pub const CHECK: &str = "M5 12.5l4.5 4.5L19 7.5";
 const ALERT: &str = "M12 3a9 9 0 1 0 0 18a9 9 0 0 0 0-18M12 7v6M12 16v.1";
 const LINK: &str = "M9 15l6-6M8 11l-2 2a4 4 0 0 0 5.5 5.5l2-2M16 13l2-2a4 4 0 0 0-5.5-5.5l-2 2";
 const CHAT: &str = "M4 5h16v11h-9l-4 4v-4H4z";
@@ -83,6 +84,15 @@ impl Labels {
     pub fn rule(&self, id: &str) -> String {
         shown(self.rules.get(id), id).0
     }
+
+    pub fn playbook(&self, id: &str) -> String {
+        shown(self.playbooks.get(id), id).0
+    }
+
+    /// A name and an icon.
+    pub fn action(&self, id: &str) -> (String, &'static str) {
+        shown(self.actions.get(id), id)
+    }
 }
 
 pub fn group(id: &str) -> usize {
@@ -125,6 +135,51 @@ pub fn state(state: State) -> (&'static str, &'static str) {
 pub fn verdict(verdict: Verdict) -> &'static str {
     let one = VERDICTS.iter().find(|one| one.0 == verdict);
     one.map_or("", |one| one.1)
+}
+
+pub fn run(state: RunState) -> &'static str {
+    match state {
+        RunState::Running => "실행 중",
+        RunState::Watching => "재발 확인",
+        RunState::Stopped => "멈춤",
+        RunState::Recurred => "재발함",
+        RunState::Finished => "끝남",
+    }
+}
+
+pub fn step(state: StepState) -> &'static str {
+    match state {
+        StepState::Pending => "대기",
+        StepState::Sending => "실행 중",
+        StepState::Done => "완료",
+        StepState::Failed => "실패",
+        StepState::Unknown => "확인 필요",
+    }
+}
+
+/// Why a step was not done, or cannot be.
+pub fn reason(id: &str) -> String {
+    match id {
+        "unreachable" => "연결 안 됨".to_owned(),
+        "no_answer" => "응답 없음".to_owned(),
+        "interrupted" => "서버가 중단됨".to_owned(),
+        "no_address" => "커넥터 주소 없음".to_owned(),
+        "no_target" => "대상 없음".to_owned(),
+        "too_many_targets" => "대상이 너무 많음".to_owned(),
+        _ => match id.strip_prefix("status_") {
+            Some(code) => format!("응답 {code}"),
+            None => id.to_owned(),
+        },
+    }
+}
+
+/// Who changed something.
+pub fn who(actor: &str) -> &'static str {
+    match actor {
+        "person" => "사람",
+        "playbook" => "플레이북",
+        _ => "상관분석",
+    }
 }
 
 pub fn severity(id: &str) -> (&'static str, usize) {

@@ -1,6 +1,7 @@
 //! The only module that uses SQLite. One process owns the file.
 
 mod incidents;
+mod runs;
 mod search;
 
 use std::collections::BTreeMap;
@@ -13,6 +14,7 @@ use crate::detect::Match;
 use crate::event::{Event, Millis, Outcome, Raw};
 use crate::search::Search;
 pub use incidents::{IncidentTotal, StateCount, Stepped};
+pub use runs::Handled;
 
 const APPLICATION: i64 = 0x5053_5256;
 const BUSY_TIMEOUT_MS: usize = 5_000;
@@ -70,6 +72,7 @@ const MIGRATIONS: &[&str] = &[
         seq INTEGER NOT NULL);
 ",
     incidents::TABLES,
+    runs::TABLES,
 ];
 
 #[derive(Debug)]
@@ -1014,6 +1017,7 @@ mod tests {
     const NEXT: &[&str] = &[
         MIGRATIONS[0],
         MIGRATIONS[1],
+        MIGRATIONS[2],
         "ALTER TABLE raw ADD COLUMN note TEXT",
     ];
 
@@ -1036,8 +1040,8 @@ mod tests {
         assert_eq!(store.read_after(0, 9).unwrap().len(), 1);
         drop(store);
 
-        let backup = dir.path().join("db.schema-2.backup");
-        assert!(matches!(Store::open(&path), Err(Error::TooNew(3))));
+        let backup = dir.path().join("db.schema-3.backup");
+        assert!(matches!(Store::open(&path), Err(Error::TooNew(4))));
         assert_eq!(
             Store::open(&backup)
                 .unwrap()
@@ -1056,6 +1060,7 @@ mod tests {
         let broken = &[
             MIGRATIONS[0],
             MIGRATIONS[1],
+            MIGRATIONS[2],
             "CREATE TABLE extra(x); not sql",
         ];
         assert!(Store::open_with(&path, broken).is_err());

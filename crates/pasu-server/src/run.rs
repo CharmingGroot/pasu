@@ -1,0 +1,111 @@
+//! A playbook at work on one incident. Its steps are a copy: a later change of
+//! the playbook does not reach them.
+
+use serde::{Deserialize, Serialize};
+
+use crate::event::Millis;
+use crate::incident::Actor;
+use crate::playbook::{Target, Task};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RunState {
+    Running,
+    /// All steps are over. Something new now means that they did not help.
+    Watching,
+    /// A step failed, or a person took the incident back.
+    Stopped,
+    Recurred,
+    Finished,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StepState {
+    Pending,
+    Sending,
+    Done,
+    Failed,
+    /// Sent, but not known whether it was carried out. Only a person can say
+    /// what happens next.
+    Unknown,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Run {
+    pub number: i64,
+    pub playbook: String,
+    pub state: RunState,
+    pub quiet_for: Option<Millis>,
+    pub started_at: Millis,
+    pub watched_from: Option<Millis>,
+    pub ended_at: Option<Millis>,
+    pub steps: Vec<RunStep>,
+    /// What became of the steps, oldest first.
+    pub changes: Vec<StepChange>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct RunStep {
+    /// Counts from 1.
+    pub number: i64,
+    #[serde(flatten)]
+    pub task: Task,
+    pub keep_going: bool,
+    pub state: StepState,
+    /// Why the last attempt was not successful.
+    pub reason: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct StepChange {
+    pub at: Millis,
+    pub actor: Actor,
+    pub step: i64,
+    pub state: StepState,
+    pub reason: Option<String>,
+}
+
+/// The last run of an incident, for a list.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Progress {
+    pub playbook: String,
+    pub state: RunState,
+    pub done: i64,
+    pub steps: i64,
+}
+
+/// What a person says about a step.
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Decision {
+    /// The state that the sender saw. In another state nothing is changed.
+    pub from: StepState,
+    /// `done`, or `pending` to do it (again) and go on from there.
+    #[serde(rename = "state")]
+    pub to: StepState,
+}
+
+impl Decision {
+    /// Why no step can be changed like this.
+    pub fn check(&self) -> Result<(), &'static str> {
+        use StepState::{Done, Failed, Pending, Unknown};
+        match (self.from, self.to) {
+            (Pending | Failed | Unknown, Done | Pending) => Ok(()),
+            _ => Err("a waiting, failed or unknown step becomes done or pending"),
+        }
+    }
+}
+
+/// A step that has to be sent.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Order {
+    /// The same for every attempt of the step.
+    pub id: String,
+    pub incident: i64,
+    pub run: i64,
+    pub step: i64,
+    pub action: String,
+    pub target: Target,
+    pub values: Vec<String>,
+}

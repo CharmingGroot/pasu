@@ -10,8 +10,9 @@ use super::{ConnectorError, CLASSIFIER, CONFIGURATION, EXAMPLES, MANIFEST, NAMES
 const MAX_FILE: u64 = 1 << 20;
 const MAX_ENTRIES: usize = 64;
 const RULES: &str = "rules";
-const RULE_EXTENSION: &str = "yaml";
-/// `events.jsonl` and `playbooks` belong to the bundle and are not read here.
+const PLAYBOOKS: &str = "playbooks";
+const EXTENSION: &str = "yaml";
+/// `events.jsonl` belongs to the bundle and is not read here.
 const KNOWN: [&str; 9] = [
     MANIFEST,
     CONFIGURATION,
@@ -20,7 +21,7 @@ const KNOWN: [&str; 9] = [
     NAMES,
     RULES,
     "events.jsonl",
-    "playbooks",
+    PLAYBOOKS,
     "README.md",
 ];
 
@@ -75,18 +76,26 @@ impl Files {
         exists.then(|| self.read(name)).transpose()
     }
 
-    /// The rule files in the order of their names, which start with the name
-    /// of the bundle.
     pub(super) fn rules(&self, bundle: &str) -> Result<Vec<(String, String)>, ConnectorError> {
-        if !self.entries("")?.iter().any(|name| name == RULES) {
+        self.all(RULES, bundle)
+    }
+
+    pub(super) fn playbooks(&self, bundle: &str) -> Result<Vec<(String, String)>, ConnectorError> {
+        self.all(PLAYBOOKS, bundle)
+    }
+
+    /// The files of a directory in the order of their names, which start with
+    /// the name of the bundle.
+    fn all(&self, directory: &str, bundle: &str) -> Result<Vec<(String, String)>, ConnectorError> {
+        if !self.entries("")?.iter().any(|name| name == directory) {
             return Ok(Vec::new());
         }
-        self.entries(RULES)?
+        self.entries(directory)?
             .into_iter()
             .map(|name| {
-                let file = format!("{RULES}/{name}");
-                if Path::new(&name).extension() != Some(RULE_EXTENSION.as_ref()) {
-                    return Err(self.error(&file, "a rule file must end in .yaml"));
+                let file = format!("{directory}/{name}");
+                if Path::new(&name).extension() != Some(EXTENSION.as_ref()) {
+                    return Err(self.error(&file, "the name must end in .yaml"));
                 }
                 Ok((format!("{bundle}/{file}"), self.read(&file)?))
             })

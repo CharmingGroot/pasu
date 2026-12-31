@@ -8,6 +8,7 @@
 //! classifier.yaml  moldette: kind, rule, techniques and severity
 //! examples.yaml    records and the values expected of them
 //! rules/*.yaml     correlation rules, returned as they are
+//! playbooks/*.yaml what can be done about an incident, returned as it is
 //! names.yaml       what a screen calls them, optional
 //! ```
 
@@ -18,6 +19,7 @@ mod examples;
 mod files;
 mod records;
 
+use std::collections::BTreeMap;
 use std::fmt;
 use std::path::Path;
 
@@ -26,6 +28,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::event::{Millis, Outcome, Raw};
 use crate::names::Bundle;
+use crate::playbook::Action;
 use files::Files;
 use records::Framing;
 
@@ -42,6 +45,7 @@ pub struct Connector {
     manifest: Manifest,
     pipeline: Pipeline,
     rules: Vec<(String, String)>,
+    playbooks: Vec<(String, String)>,
     kinds: Vec<String>,
     names: Bundle,
     warnings: Vec<String>,
@@ -70,6 +74,9 @@ struct Manifest {
     records: Framing,
     /// JSON pointer to the id that the source gave a record.
     event_id: Option<String>,
+    /// What the system behind the connector can be asked to do.
+    #[serde(default)]
+    actions: BTreeMap<String, Action>,
 }
 
 #[derive(Debug)]
@@ -99,6 +106,7 @@ impl Connector {
                 .map_err(|error| files.error(error.file, error.reason))?;
 
         let rules = files.rules(&manifest.name)?;
+        let playbooks = files.playbooks(&manifest.name)?;
         let names = match files.read_optional(NAMES)? {
             Some(text) => Bundle::read(&text).map_err(|reason| files.error(NAMES, reason))?,
             None => Bundle::default(),
@@ -107,6 +115,7 @@ impl Connector {
             manifest,
             pipeline,
             rules,
+            playbooks,
             kinds: checked.kinds.iter().cloned().collect(),
             names,
             warnings: Vec::new(),
@@ -149,6 +158,17 @@ impl Connector {
     #[must_use]
     pub fn rules(&self) -> &[(String, String)] {
         &self.rules
+    }
+
+    /// Texts of the playbook files of the bundle, with their names.
+    #[must_use]
+    pub fn playbooks(&self) -> &[(String, String)] {
+        &self.playbooks
+    }
+
+    #[must_use]
+    pub fn actions(&self) -> &BTreeMap<String, Action> {
+        &self.manifest.actions
     }
 
     /// Findings that do not stop the bundle from loading, such as a
@@ -202,6 +222,11 @@ impl Manifest {
         if !is_label(&self.name, is_name) {
             return Err(format!(
                 "name must be 1 to {MAX_LABEL} of the characters a-z, 0-9 and -"
+            ));
+        }
+        if let Some(action) = self.actions.keys().find(|one| !is_label(one, is_name)) {
+            return Err(format!(
+                "the action `{action}` must be 1 to {MAX_LABEL} of the characters a-z, 0-9 and -"
             ));
         }
         let is_version = |c: char| c.is_ascii_alphanumeric() || ".-+_".contains(c);

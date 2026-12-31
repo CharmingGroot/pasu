@@ -80,6 +80,13 @@ All notable changes to pasu are documented here. The format follows
 
 ### Added
 
+- **Playbooks.** A connector bundle can have `playbooks/*.yaml`: when one
+  fits, and its steps, for a connector or for a person. A person approves the
+  steps with their targets on the page of the incident, and `pasu-server` runs
+  exactly these. It asks connectors with signed webhooks, sends a step again
+  only when it was certainly not carried out, and resolves the incident when
+  nothing new happens for the time in `verify`. The database moves to schema 3;
+  a backup of the old file is made first.
 - **The event and incident lists have a search.** `GET /v1/events` and
   `GET /v1/incidents` take words in `q` and find them in values and in the
   names that the screen shows. `GET /v1/flows` counts what was found by

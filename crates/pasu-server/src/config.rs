@@ -10,7 +10,9 @@ use crate::detect::Detector;
 use crate::event::Millis;
 use crate::ingest::Source;
 use crate::normalize::Connector;
+use crate::playbook::Playbooks;
 use crate::token::Token;
+use crate::webhook::Endpoint;
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -40,6 +42,16 @@ pub struct ConnectorConfig {
     /// Report the connector as silent when nothing arrives for this long.
     /// Without it, the server does not judge: some sources rarely send.
     pub silent_after_seconds: Option<u32>,
+    /// Without it, no playbook can use the actions of the bundle.
+    pub actions: Option<ActionsConfig>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ActionsConfig {
+    /// Receives the signed requests. Must use https outside this host.
+    pub url: String,
+    pub secret_file: PathBuf,
 }
 
 fn default_listen() -> SocketAddr {
@@ -73,6 +85,9 @@ impl Config {
         for connector in &mut config.connectors {
             connector.bundle = base.join(&connector.bundle);
             connector.token_file = base.join(&connector.token_file);
+            if let Some(actions) = &mut connector.actions {
+                actions.secret_file = base.join(&actions.secret_file);
+            }
         }
         Ok(config)
     }
@@ -90,6 +105,11 @@ impl Config {
                     entry.token_file.display()
                 ));
             }
+            let actions = entry
+                .actions
+                .as_ref()
+                .map(|one| Endpoint::from_file(&one.url, &one.secret_file))
+                .transpose()?;
             let name = connector.name().to_owned();
             if sources
                 .insert(
@@ -100,6 +120,7 @@ impl Config {
                         silent_after: entry
                             .silent_after_seconds
                             .map(|seconds| Millis::from(seconds) * 1000),
+                        actions,
                     },
                 )
                 .is_some()
@@ -108,6 +129,18 @@ impl Config {
             }
         }
         Ok(sources)
+    }
+
+    /// The playbooks of all connectors, and what is odd about them.
+    pub fn playbooks(
+        sources: &BTreeMap<String, Source>,
+        detector: &Detector,
+    ) -> Result<(Playbooks, Vec<String>), String> {
+        let sources = sources.values();
+        let connectors: Vec<_> = sources
+            .map(|source| (&source.connector, source.actions.is_some()))
+            .collect();
+        Playbooks::new(&connectors, &detector.rules())
     }
 
     /// Reads the rules of all connectors together: a rule can use the events

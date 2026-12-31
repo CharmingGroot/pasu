@@ -58,6 +58,7 @@ impl Server {
                     connector: Connector::load(&bundle).unwrap(),
                     token: Token::new(TOKEN).unwrap(),
                     silent_after: None,
+                    actions: None,
                 };
                 (name.to_owned(), source)
             })
@@ -65,6 +66,8 @@ impl Server {
         let detector = Config::detector(&sources).unwrap();
         let app = App {
             names: pasu_server::names::Names::default(),
+            playbooks: Arc::default(),
+            respond: Arc::default(),
             bus: Bus::new(Arc::clone(&store), max_pending),
             store,
             sources: Arc::new(sources),

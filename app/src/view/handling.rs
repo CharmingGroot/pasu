@@ -1,0 +1,290 @@
+//! What is done about one incident: the playbooks that fit, and the run of one.
+
+use std::future::Future;
+
+use leptos::prelude::*;
+use leptos::task::spawn_local;
+
+use super::parts::Icon;
+use super::Shared;
+use crate::api::{
+    self, IncidentStory, Plan, Problem, Run, RunState, RunStep, State, StepState, Task,
+};
+use crate::names::{self, SUBJECTS};
+use crate::text::{length, number, time};
+
+/// What a step is called, with an icon.
+pub fn label(shared: Shared, task: &Task) -> (String, &'static str) {
+    match task {
+        Task::Action { action, .. } => shared.action(action),
+        Task::Manual { text } => (text.clone(), names::USER),
+    }
+}
+
+/// Which connector is asked, and about whom.
+fn reach(shared: Shared, task: &Task) -> Option<String> {
+    let Task::Action {
+        action,
+        target,
+        values,
+    } = task
+    else {
+        return None;
+    };
+    let connector = action
+        .split_once('.')
+        .map_or("", |(connector, _)| connector);
+    let connector = shared.names.with(|names| names.connector(connector).0);
+    let field = SUBJECTS.iter().find(|(id, ..)| id == target);
+    let field = field.map_or(target.as_str(), |(_, name, _)| name);
+    Some(format!("{connector} → {field} {}", values.join(", ")))
+}
+
+/// What a person can ask the server for here.
+#[derive(Clone, Copy)]
+struct Hand {
+    number: i64,
+    shared: Shared,
+    busy: RwSignal<bool>,
+    refused: RwSignal<Option<&'static str>>,
+    pointed: Pointed,
+}
+
+/// The field and the values of the step under the pointer.
+pub type Pointed = RwSignal<Option<(String, Vec<String>)>>;
+
+impl Hand {
+    fn point(self, task: &Task) -> impl Fn() + 'static {
+        let at = match task {
+            Task::Action { target, values, .. } => Some((target.clone(), values.clone())),
+            Task::Manual { .. } => None,
+        };
+        move || self.pointed.set(at.clone())
+    }
+
+    fn ask(self, work: impl Future<Output = Result<(), Problem>> + 'static) {
+        if self.busy.get_untracked() {
+            return;
+        }
+        self.busy.set(true);
+        spawn_local(async move {
+            let answer = work.await;
+            // The page can be closed by now.
+            let _ = self.busy.try_set(false);
+            let _ = self.refused.try_set(answer.err().map(Problem::text));
+            self.shared.refresh();
+        });
+    }
+}
+
+#[component]
+pub fn Handling(
+    number: i64,
+    answer: RwSignal<Option<IncidentStory>>,
+    refused: RwSignal<Option<&'static str>>,
+    pointed: Pointed,
+) -> impl IntoView {
+    let hand = Hand {
+        number,
+        shared: expect_context(),
+        busy: RwSignal::new(false),
+        refused,
+        pointed,
+    };
+    let of = move |what: fn(&IncidentStory) -> Option<Run>| {
+        answer.with(|one| one.as_ref().and_then(what))
+    };
+    let run = Memo::new(move |_| of(|one| one.runs.last().cloned()));
+    let plans = Memo::new(move |_| answer.with(|one| one.as_ref().map(|one| one.plans.clone())));
+    let resolved = Memo::new(move |_| {
+        answer.with(|one| {
+            one.as_ref()
+                .is_some_and(|one| one.incident.state == State::Resolved)
+        })
+    });
+    // The playbook that is open. A single one is, unless it was closed.
+    let chosen = RwSignal::new(None::<Option<String>>);
+    // What was under the pointer can be gone without the pointer leaving it.
+    Effect::new(move |_| {
+        run.track();
+        plans.track();
+        chosen.track();
+        pointed.set(None);
+    });
+    let nothing = move || {
+        run.with(Option::is_none) && plans.with(|plans| plans.as_ref().is_some_and(Vec::is_empty))
+    };
+    view! {
+        <h3>"플레이북"</h3>
+        {move || run.get().map(|run| view! { <Running run hand resolved/> })}
+        {move || plans.get().filter(|plans| !plans.is_empty()).map(|plans| {
+            let single = plans.len() == 1 && run.with(Option::is_none);
+            view! {
+                <div class="plan">
+                    {plans.into_iter().map(|plan| view! { <Fitting plan hand chosen single/> }).collect_view()}
+                </div>
+            }
+        })}
+        {move || nothing().then(|| view! { <p class="no">"없음"</p> })}
+    }
+}
+
+/// A playbook that fits, to approve.
+#[component]
+fn Fitting(
+    plan: Plan,
+    hand: Hand,
+    chosen: RwSignal<Option<Option<String>>>,
+    single: bool,
+) -> impl IntoView {
+    let shared = hand.shared;
+    let id = StoredValue::new(plan.playbook.clone());
+    let open = move || match chosen.get() {
+        Some(open) => id.with_value(|id| open.as_ref() == Some(id)),
+        None => single,
+    };
+    let count = plan.steps.len() as i64;
+    let plan = StoredValue::new(plan);
+    let steps = move || {
+        plan.with_value(|plan| {
+            plan.steps
+                .iter()
+                .map(|step| {
+                    let (name, icon) = label(shared, &step.task);
+                    let problem = step.problem.as_deref().map(names::reason);
+                    let bad = problem.is_some();
+                    let text = problem.or_else(|| reach(shared, &step.task));
+                    let point = hand.point(&step.task);
+                    view! {
+                        <li class="now" class:er=bad on:mouseenter=move |_| point() on:mouseleave=move |_| hand.pointed.set(None)>
+                            <Icon path=icon/><span>{name}</span>
+                            {text.map(|text| view! { <small class:bad=bad>{text}</small> })}
+                        </li>
+                    }
+                })
+                .collect_view()
+        })
+    };
+    let ready = plan.with_value(|plan| plan.steps.iter().all(|step| step.problem.is_none()));
+    let quiet = plan.with_value(|plan| plan.quiet_for);
+    view! {
+        <button class="pt" aria-expanded=move || open().to_string()
+            on:click=move |_| {
+                let next = (!open()).then(|| id.get_value());
+                chosen.set(Some(next));
+            }>
+            <Icon path=names::MORE/><b>{move || id.with_value(|id| shared.playbook(id))}</b><small>{number(count)}"단계"</small>
+        </button>
+        <Show when=open>
+            <ol class="sp">
+                {steps}
+                {quiet.map(|quiet| view! {
+                    <li class="now"><Icon path=names::EYE/><span>"재발 확인"</span><small>{length(quiet)}</small></li>
+                })}
+            </ol>
+            <div class="act">
+                <button class="b p" disabled=move || !ready || hand.busy.get()
+                    on:click=move |_| {
+                        chosen.set(None);
+                        hand.ask(api::start(hand.number, plan.get_value()));
+                    }>"승인하고 실행"</button>
+            </div>
+        </Show>
+    }
+}
+
+/// The last run, and what a person can do about the step that it is at.
+#[component]
+fn Running(run: Run, hand: Hand, resolved: Memo<bool>) -> impl IntoView {
+    let shared = hand.shared;
+    let at = run.current().map(|step| step.number);
+    let (state, name) = (run.state, run.playbook.clone());
+    let bad = matches!(state, RunState::Stopped | RunState::Recurred);
+    let steps = run
+        .steps
+        .iter()
+        .map(|step| {
+            let now = at == Some(step.number) && state != RunState::Finished;
+            view! { <Step step=step.clone() state run=run.number now hand resolved/> }
+        })
+        .collect_view();
+    let watch = run.quiet_for.map(|quiet| {
+        let until = run.watched_from.filter(|_| state == RunState::Watching);
+        let text = match until {
+            Some(from) => format!("{}까지", time(from + quiet)),
+            None if state == RunState::Recurred => "다시 발생함".to_owned(),
+            None => length(quiet),
+        };
+        let done = state == RunState::Finished;
+        let icon = if done { names::CHECK } else { names::EYE };
+        view! {
+            <li class:dn=done class:now=state == RunState::Watching class:er=state == RunState::Recurred>
+                <Icon path=icon/><span>"재발 확인"</span><small>{text}</small>
+            </li>
+        }
+    });
+    view! {
+        <div class="plan">
+            <div class="pt"><b>{move || shared.playbook(&name)}</b><small class:bad=bad>{names::run(state)}</small></div>
+            <ol class="sp">{steps}{watch}</ol>
+        </div>
+    }
+}
+
+#[component]
+fn Step(
+    step: RunStep,
+    /// Of the run.
+    state: RunState,
+    run: i64,
+    now: bool,
+    hand: Hand,
+    resolved: Memo<bool>,
+) -> impl IntoView {
+    let shared = hand.shared;
+    let (name, icon) = label(shared, &step.task);
+    let manual = matches!(step.task, Task::Manual { .. });
+    let bad = matches!(step.state, StepState::Failed | StepState::Unknown);
+    let icon = match step.state {
+        StepState::Done => names::CHECK,
+        _ if bad => names::CASE,
+        _ => icon,
+    };
+    let reason = step.reason.as_deref().map(names::reason);
+    let became = match (step.state, reason) {
+        (StepState::Pending, Some(reason)) => Some(format!("다시 시도함, {reason}")),
+        (StepState::Pending | StepState::Done, _) => None,
+        (state, Some(reason)) => Some(format!("{}, {reason}", names::step(state))),
+        (state, None) => Some(names::step(state).to_owned()),
+    };
+    // A name for each thing that can be said about the step.
+    let choices: Vec<(&str, StepState)> = match (state, step.state) {
+        (RunState::Running, StepState::Pending) if manual => vec![("완료", StepState::Done)],
+        (RunState::Stopped, StepState::Pending) => vec![("이어서 실행", StepState::Pending)],
+        (RunState::Stopped, StepState::Failed | StepState::Unknown) => vec![
+            ("다시 실행", StepState::Pending),
+            ("완료로 표시", StepState::Done),
+        ],
+        _ => Vec::new(),
+    };
+    let choices = StoredValue::new(choices);
+    let (at, from) = (step.number, step.state);
+    let point = hand.point(&step.task);
+    let can = move || now && !resolved.get() && choices.with_value(|all| !all.is_empty());
+    view! {
+        <li class:dn=step.state == StepState::Done class:er=bad class:now=now
+            on:mouseenter=move |_| point() on:mouseleave=move |_| hand.pointed.set(None)>
+            <Icon path=icon/><span>{name}</span>
+            {reach(shared, &step.task).map(|text| view! { <small>{text}</small> })}
+            {became.map(|text| view! { <small class:bad=bad>{text}</small> })}
+            <Show when=can>
+                <div class="act">
+                    {choices.get_value().into_iter().map(|(name, to)| view! {
+                        <button class="b" disabled=hand.busy
+                            on:click=move |_| hand.ask(api::decide(hand.number, run, at, from, to))>{name}</button>
+                    }).collect_view()}
+                </div>
+            </Show>
+        </li>
+    }
+}

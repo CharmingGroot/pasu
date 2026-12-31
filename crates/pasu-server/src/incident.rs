@@ -4,6 +4,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::event::{Millis, Severity};
+use crate::run::Progress;
 
 /// A result joins an open incident of its entity when at most this much time
 /// is between them.
@@ -33,6 +34,8 @@ pub enum Actor {
     /// A correlation rule opened the incident.
     Rule,
     Person,
+    /// A step of a playbook, or the watch after the last one.
+    Playbook,
 }
 
 /// A change of the state or, of a resolved incident, of the verdict.
@@ -78,6 +81,8 @@ pub struct Incident {
     /// The rules that found it, in the order they did.
     pub rules: Vec<String>,
     pub event_count: i64,
+    /// The last run of a playbook.
+    pub run: Option<Progress>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]

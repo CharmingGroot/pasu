@@ -7,6 +7,7 @@ use crate::event::{Millis, Raw};
 use crate::normalize::Connector;
 use crate::store::Appended;
 use crate::token::Token;
+use crate::webhook::Endpoint;
 
 const MAX_SOURCE_ID: usize = 200;
 
@@ -16,6 +17,8 @@ pub struct Source {
     pub token: Token,
     /// How long nothing may arrive before the connector is reported as silent.
     pub silent_after: Option<Millis>,
+    /// Where to send what it can be asked to do.
+    pub actions: Option<Endpoint>,
 }
 
 #[derive(Debug)]

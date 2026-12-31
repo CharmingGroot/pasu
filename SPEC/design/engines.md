@@ -153,7 +153,7 @@ connectors/<이름>/
   names.yaml         화면용 이름과 아이콘. 생략할 수 있음
   rules/*.yaml       chainette 규칙
   events.jsonl       chainette 시험용 이벤트
-  playbooks/*.yaml   기본 플레이북
+  playbooks/*.yaml   기본 플레이북([형식](incidents.md#플레이북-파일))
 ```
 
 - 공통 필드 12개를 모두 선언해야 함. 빠지거나 이름이 틀리면 설정을 거부함.
@@ -171,6 +171,10 @@ kinds:
   login_failed: { name: 로그인 실패, icon: user }
 rules:
   generic-alert-repeated-login-failures: { name: 반복된 로그인 실패 }
+playbooks:
+  generic-alert-check-login: { name: 로그인 확인 }
+actions:
+  lock-user: { name: 계정 잠금, icon: key }
 ```
 
 - 이름은 표시에만 사용함. 저장, 규칙, API의 조건은 식별자를 사용하므로 이름을 바꿔도 지난 이벤트와 결과에 영향이 없음.

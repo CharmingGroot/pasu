@@ -177,8 +177,11 @@ footer h2 { display: flex; align-items: center; gap: 9px; word-break: keep-all; 
 .ics { display: flex; align-items: center; gap: 9px; }
 .ics .i { width: 17px; height: 17px; }
 .ics em { display: flex; }
-.cases .tr { grid-template-columns: minmax(280px, 1.8fr) minmax(130px, 1fr) 90px 90px 160px; min-height: 56px; }
-.cases.all .tr { grid-template-columns: minmax(280px, 1.8fr) minmax(110px, 1fr) 76px 86px 60px 120px; }
+.cases .tr { grid-template-columns: minmax(270px, 1.6fr) minmax(120px, 1fr) 70px minmax(150px, 1fr) 60px 130px; min-height: 56px; }
+.cases.all .tr { grid-template-columns: minmax(270px, 1.6fr) minmax(110px, 1fr) 70px 86px minmax(150px, 1fr) 60px 120px; }
+.pb { display: flex; align-items: baseline; gap: 8px; }
+.pb span { overflow: hidden; text-overflow: ellipsis; }
+.pb small { color: var(--sub); flex: none; }
 .cases .th { min-height: 36px; }
 .cases b { font-weight: 600; font-size: 15px; }
 .bundle { width: 74px; flex: none; }
@@ -231,12 +234,32 @@ footer h2 { display: flex; align-items: center; gap: 9px; word-break: keep-all; 
 .log li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 10px; padding: 5px 0; }
 .log small { grid-row: 2; color: var(--dim); }
 .log time { color: var(--dim); font-size: 12.5px; }
-#incident { grid-template-columns: 340px minmax(0, 1fr) 280px; }
+#incident { grid-template-columns: 320px minmax(0, 1fr) 340px; }
 #incident > header { border-bottom: 1px solid var(--line); }
 #incident > aside { border-right: 1px solid var(--line); padding: 16px 16px 24px 20px; }
 #incident > .about { border: 0; border-left: 1px solid var(--line); padding: 16px 20px; }
 .about h3 { margin: 10px 12px 12px; }
 .about .kinds { padding: 0 12px; }
+/* A playbook: the steps in order, with a mark for what became of each. */
+.plan { display: grid; gap: 2px; margin-bottom: 22px; }
+.plan .pt { display: flex; align-items: baseline; gap: 10px; width: 100%; padding: 8px 12px; border-radius: 7px; }
+.plan button.pt:hover { background: var(--hov); }
+.plan .pt b { font-weight: 600; font-size: 15px; }
+.plan .pt .i { width: 14px; height: 14px; align-self: center; margin: 0 -4px 0 -3px; color: var(--sub); transition: transform .18s; }
+.plan [aria-expanded=true] .i { transform: rotate(90deg); }
+.plan .pt small { margin-left: auto; color: var(--sub); }
+.act { display: flex; flex-wrap: wrap; gap: 8px; padding: 2px 12px 8px 42px; }
+.sp { padding: 4px 12px 0; }
+.sp li { position: relative; display: grid; grid-template-columns: 20px minmax(0, 1fr); gap: 0 10px; padding-bottom: 14px; color: var(--sub); }
+.sp li > .i { width: 18px; height: 18px; margin-top: 1.5px; }
+.sp li:not(:last-child)::before { content: ""; position: absolute; left: 8.5px; top: 25px; bottom: 3px; border-left: 1.5px solid var(--line); }
+.sp span { overflow-wrap: anywhere; word-break: keep-all; }
+.sp small { grid-column: 2; font-size: 12.5px; color: var(--dim); overflow-wrap: anywhere; user-select: text; }
+.sp .dn > .i { color: var(--ok); }
+.sp .now { color: var(--text); }
+.sp .now > span { font-weight: 600; }
+.sp .er > .i { color: var(--s4); }
+.sp .act { grid-column: 2; padding: 8px 0 2px; }
 .tl li { position: relative; transition: opacity .2s; }
 .tl button { display: grid; grid-template-columns: 30px minmax(0, 1fr) auto; width: 100%; padding: 9px 10px 14px; border-radius: 7px; }
 .tl button:hover { background: var(--hov); }
@@ -257,7 +280,9 @@ footer h2 { display: flex; align-items: center; gap: 9px; word-break: keep-all; 
   .page:not(#incident) { grid-template-columns: 224px minmax(0, 1fr); }
   .page .tr { gap: 0 14px; }
   #events .tr { grid-template-columns: 76px minmax(110px, 1fr) minmax(104px, 1fr) minmax(130px, 1.5fr) 58px; }
-  #incidents .cases .tr { grid-template-columns: minmax(230px, 1.8fr) minmax(100px, 1fr) 66px 46px 92px; }
+  #incidents .cases .tr { grid-template-columns: minmax(220px, 1.6fr) minmax(90px, .8fr) 66px minmax(110px, 1fr) 92px; }
+  .page .cases .n { display: none; }
+  #incident { grid-template-columns: 280px minmax(0, 1fr) 300px; }
   .find { width: 240px; }
 }
 @media (max-height: 760px) {

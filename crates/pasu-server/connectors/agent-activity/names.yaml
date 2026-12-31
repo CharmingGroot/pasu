@@ -5,3 +5,5 @@ kinds:
   network_connection: { name: 외부 접속, icon: globe }
 rules:
   agent-activity-connection-after-credential-access: { name: 인증 정보 접근 뒤 외부 접속 }
+playbooks:
+  agent-activity-replace-credentials: { name: 인증 정보 교체 }
