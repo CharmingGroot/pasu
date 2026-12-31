@@ -821,6 +821,12 @@ async fn one_asset(
     authorize(&app, &headers)?;
     let number: i64 = number.parse().map_err(|_| UNKNOWN)?;
     let all = inventory(&app).await?;
+    let watches = app.current.get().correlation.status().watches;
+    let (all, rules) = blocking(move || {
+        let rules = all.watched(number, &watches);
+        (all, rules)
+    })
+    .await?;
     let (asset, records) = all.asset(number).ok_or(UNKNOWN)?;
     let mut newest = asset.incidents.clone();
     newest.sort_unstable_by(|a, b| b.cmp(a));
@@ -838,6 +844,7 @@ async fn one_asset(
         "asset": asset,
         "records": records,
         "affected": all.affected(number),
+        "rules": rules,
         "incidents": incidents,
     }))
     .into_response())

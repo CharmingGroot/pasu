@@ -374,7 +374,10 @@ h3 small { margin-left: 10px; font-weight: 400; color: var(--sub); }
 .rk p.no { padding: 0 10px; }
 footer h3 .to { float: right; font-size: 12.5px; color: var(--sub); }
 #assets footer > div { padding: 16px 28px 6px; }
-#assets footer .wide { flex-grow: 1.7; }
+#assets footer .wide { flex: 0 1 auto; max-width: max(46%, min(54%, 100% - 510px)); scrollbar-width: none; }
+.rk .wt { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 0 10px; white-space: normal; word-break: keep-all; text-align: left; }
+.rk .wt time { grid-column: 2; }
+#assets footer .wide + div + div .sv { font-size: 0; gap: 0; }
 .vs { display: grid; gap: 4px 18px; white-space: nowrap; user-select: text; }
 .vs > * { overflow: hidden; text-overflow: ellipsis; }
 .vs b { display: flex; align-items: center; gap: 7px; font-weight: 600; }

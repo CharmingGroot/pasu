@@ -84,6 +84,9 @@ All notable changes to pasu are documented here. The format follows
   and addresses of its events, and how many events of each kind, instead of the
   one entity that the rule compared. `GET /v1/incidents` has them as `targets`
   and `kinds`. The database moves to schema 4.
+- **An asset shows the rules that wait with its events.** `GET
+  /v1/assets/{number}` has them as `rules`, each with the number of events of
+  each kind and the time when the last one stops to count.
 - **Settings in the desktop app.** The page 관리 edits every file of a connector
   bundle. It checks a change before it is used, shows the file and the line of
   a problem and how the last records would be classified, and opens earlier

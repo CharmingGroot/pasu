@@ -36,7 +36,7 @@
 | `/v1/incidents/{번호}/runs` | `POST` | 플레이북 승인과 실행. `{"playbook": …, "plan": …}`. 실행 되돌리기는 `{"undoes": 실행 번호, "plan": …}` | 구현 |
 | `/v1/incidents/{번호}/runs/{번호}/steps/{번호}` | `PATCH` | 사람이 정하는 단계의 상태. `{"from": "pending", "state": "done"}` | 구현 |
 | `/v1/assets` | `GET` | 자산, 자산 사이의 연결, 자산 소스. `q`로 좁힐 수 있음([자산 관리](assets.md)) | 구현 |
-| `/v1/assets/{번호}` | `GET` | 자산 하나와 소스별 값, 영향받는 자산, 관련 인시던트(최대 20건) | 구현 |
+| `/v1/assets/{번호}` | `GET` | 자산 하나와 소스별 값, 영향받는 자산, 상관분석 중인 규칙(`rules`), 관련 인시던트(최대 20건) | 구현 |
 | `/v1/automation` | `GET`, `PATCH` | 승인 없이 실행되는 플레이북과 전체 중지 여부. `{"stopped": true}`([자동 실행](incidents.md#자동-실행)) | 구현 |
 | `/v1/setup` | `GET` | 커넥터, 규칙, 플레이북의 개요와 서로의 관계, 사용 중인 버전, 경고 | 구현 |
 | `/v1/connectors/{이름}` | `GET` | 사용 중인 커넥터 묶음의 파일과 버전 | 구현 |

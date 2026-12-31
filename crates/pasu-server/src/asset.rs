@@ -7,6 +7,7 @@ use std::net::IpAddr;
 
 use serde::{Deserialize, Serialize};
 
+use crate::correlate::Watch;
 use crate::detect::{check, Fact, Oddity, Uses};
 use crate::event::{Millis, Severity};
 use crate::search::Search;
@@ -198,6 +199,16 @@ pub struct Involved {
     pub value: String,
 }
 
+/// A rule that waits with events about an asset.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Watched {
+    pub rule: String,
+    /// The number of events of each kind that count.
+    pub kinds: BTreeMap<String, usize>,
+    /// When the last of them stops to count.
+    pub until: Millis,
+}
+
 /// Two things that were in one event, such as `user:deploy` and `host:web-01`.
 #[derive(Clone, Debug)]
 pub struct Contact {
@@ -243,6 +254,7 @@ pub struct Inventory {
     /// Why the assets were not checked.
     pub incomplete: Option<String>,
     records: BTreeMap<i64, Vec<Stored>>,
+    places: Places,
 }
 
 impl Inventory {
@@ -284,7 +296,10 @@ impl Inventory {
             })
             .collect();
         for one in involved {
-            let Some(asset) = places.involved(one).and_then(|at| assets.get_mut(&at)) else {
+            let Some(asset) = places
+                .involved(&one.field, &one.value)
+                .and_then(|at| assets.get_mut(&at))
+            else {
                 continue;
             };
             if !asset.incidents.contains(&one.incident) {
@@ -299,7 +314,31 @@ impl Inventory {
             links,
             incomplete,
             records: of,
+            places,
         }
+    }
+
+    /// The rules that wait with events about the asset `number`, those with the
+    /// most kinds first.
+    #[must_use]
+    pub fn watched(&self, number: i64, watches: &[Watch]) -> Vec<Watched> {
+        let mut rules: BTreeMap<&str, Watched> = BTreeMap::new();
+        let own = watches.iter().filter(|one| {
+            let mut about = one.about.iter();
+            about.any(|(field, value)| self.places.involved(field, value) == Some(number))
+        });
+        for one in own {
+            let rule = rules.entry(&one.rule).or_insert_with(|| Watched {
+                rule: one.rule.clone(),
+                kinds: BTreeMap::new(),
+                until: one.until,
+            });
+            *rule.kinds.entry(one.kind.clone()).or_default() += one.events;
+            rule.until = rule.until.max(one.until);
+        }
+        let mut rules: Vec<_> = rules.into_values().collect();
+        rules.sort_by_key(|one| Reverse(one.kinds.len()));
+        rules
     }
 
     /// The assets that fail with `number`.
@@ -480,6 +519,7 @@ fn doubts(
 
 /// Which asset a name or an address is of. The first one counts for a name. An
 /// address that several have is of none.
+#[derive(Debug, Default)]
 struct Places {
     names: HashMap<(Kind, String), i64>,
     ips: HashMap<String, Option<i64>>,
@@ -515,10 +555,11 @@ impl Places {
         self.ips.get(ip).copied().flatten()
     }
 
-    fn involved(&self, one: &Involved) -> Option<i64> {
-        match Kind::read(&one.field) {
-            Some(kind) => self.name(kind, &one.value),
-            None => self.ip(&one.value),
+    /// Of a field of the subject of an event.
+    fn involved(&self, field: &str, value: &str) -> Option<i64> {
+        match Kind::read(field) {
+            Some(kind) => self.name(kind, value),
+            None => self.ip(value),
         }
     }
 

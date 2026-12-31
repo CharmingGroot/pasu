@@ -116,6 +116,18 @@ pub struct RuleInfo {
     pub file: String,
 }
 
+/// An event, or a match of another rule, that a rule waits with.
+#[derive(Clone, Debug)]
+pub struct Open<'a> {
+    pub rule: &'a str,
+    pub kind: &'a str,
+    pub entity: String,
+    /// The ids of the received events.
+    pub events: &'a [String],
+    /// The last time at which a match can use it.
+    pub until: Millis,
+}
+
 impl Detector {
     /// `rules` holds the name and the text of each rule file. Without a file,
     /// nothing ever matches.
@@ -157,20 +169,20 @@ impl Detector {
             .collect()
     }
 
-    /// For each rule, the number of entities with an event that the rule reads
-    /// and that a match can still use: it is not older than the time of the
-    /// rule and no match of the rule in `matches` has it. This does not tell
-    /// how much of the rule is fulfilled.
+    /// What each rule can begin a match with: an event that does not need an
+    /// earlier one, is not older than the time of the rule, and is in no match
+    /// of the rule in `matches`. This does not tell how much of the rule is
+    /// fulfilled.
     #[must_use]
-    pub fn waiting(
-        &self,
-        events: &[Event],
-        matches: &[Match],
+    pub fn open<'a>(
+        &'a self,
+        events: &'a [Event],
+        matches: &'a [Match],
         as_of: Millis,
-    ) -> BTreeMap<String, usize> {
+    ) -> Vec<Open<'a>> {
         let mut readers: HashMap<&str, Vec<&str>> = HashMap::new();
         for (name, fact) in &self.facts.rules {
-            for kind in &fact.reads {
+            for kind in &fact.begins {
                 readers.entry(kind).or_default().push(name);
             }
         }
@@ -191,7 +203,7 @@ impl Detector {
                 &one.events[..],
             )
         });
-        let mut waiting: BTreeMap<&str, HashSet<String>> = BTreeMap::new();
+        let mut open = Vec::new();
         for (kind, entity, at, ids) in received.chain(created) {
             for &rule in readers.get(kind).into_iter().flatten() {
                 let reach = self.facts.rules[rule].reach;
@@ -200,14 +212,17 @@ impl Detector {
                     && at >= as_of.saturating_sub(reach)
                     && !used.get(rule).is_some_and(is_used)
                 {
-                    waiting.entry(rule).or_default().insert(entity.clone());
+                    open.push(Open {
+                        rule,
+                        kind,
+                        entity: entity.clone(),
+                        events: ids,
+                        until: at.saturating_add(reach),
+                    });
                 }
             }
         }
-        waiting
-            .into_iter()
-            .map(|(rule, entities)| (rule.to_owned(), entities.len()))
-            .collect()
+        open
     }
 
     /// How far before `as_of` the events of an evaluation have to begin: an

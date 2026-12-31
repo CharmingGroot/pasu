@@ -47,6 +47,20 @@ pub struct Subject {
     pub run: Option<String>,
 }
 
+impl Subject {
+    /// The fields that can name an asset.
+    pub fn assets(&self) -> impl Iterator<Item = (&'static str, &str)> {
+        let fields = [
+            ("host", &self.host),
+            ("user", &self.user),
+            ("src_ip", &self.src_ip),
+            ("dst_ip", &self.dst_ip),
+        ];
+        let fields = fields.into_iter();
+        fields.filter_map(|(field, value)| Some((field, value.as_deref()?)))
+    }
+}
+
 /// How a rule of the connector classified a record.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Class {
