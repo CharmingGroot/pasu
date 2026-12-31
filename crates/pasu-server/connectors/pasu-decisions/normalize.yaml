@@ -1,0 +1,36 @@
+schemas:
+  - name: event
+    version: 1
+    fields:
+      - {name: occurred_at, type: timestamp}
+      - {name: severity, type: string, required: true}
+      - {name: source_severity, type: string}
+      - {name: kind, type: string}
+      - {name: rule, type: string}
+      - {name: techniques, type: string, list: true}
+      - {name: host, type: string}
+      - {name: user, type: string}
+      - {name: process, type: string}
+      - {name: src_ip, type: ip}
+      - {name: dst_ip, type: ip}
+      - {name: run, type: string}
+      - {name: verdict, type: string}
+      - {name: subject, type: string}
+      - {name: layer, type: string}
+
+parser:
+  format: json
+  fields:
+    occurred_at: /time
+    host: /resource/host.name
+    run: /resource/pasu.run.id
+    verdict: /attributes/pasu.verdict
+    subject: /attributes/pasu.subject
+    layer: /attributes/pasu.layer
+  ignored: [/id]
+
+mapper:
+  schema: {name: event, version: 1}
+
+resp:
+  schema: {name: event, version: 1}

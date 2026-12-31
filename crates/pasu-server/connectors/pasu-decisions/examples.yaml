@@ -1,0 +1,19 @@
+- name: denied tool call
+  record: '{"id":"span:5b8efff798038103d269b633813fc60c/00f067aa0ba902b1","signal":"span","name":"proxy-tool","time":"2026-01-05T10:00:00.250000000Z","resource":{"service.name":"pasu","host.name":"build-01.example.com"},"attributes":{"pasu.layer":"proxy-tool","pasu.verdict":"deny","pasu.subject":"transfer_funds","pasu.tool":"transfer_funds"},"status":"error"}'
+  fields:
+    occurred_at: "2026-01-05T10:00:00.25Z"
+    severity: medium
+    kind: action_denied
+    rule: denied
+    host: build-01.example.com
+    subject: transfer_funds
+    layer: proxy-tool
+- name: call that waits for a person
+  record: '{"id":"span:5b8efff798038103d269b633813fc60c/00f067aa0ba902b2","signal":"span","name":"proxy-tool","time":"2026-01-05T10:00:00.250000000Z","resource":{"service.name":"pasu","host.name":"build-01.example.com"},"attributes":{"pasu.layer":"proxy-tool","pasu.verdict":"ask","pasu.subject":"delete_branch"}}'
+  fields: {severity: low, kind: approval_requested, rule: asked}
+- name: allowed connection
+  record: '{"id":"span:5b8efff798038103d269b633813fc60c/00f067aa0ba902b3","signal":"span","name":"egress","time":"2026-01-05T10:00:00.250000000Z","resource":{"service.name":"pasu","host.name":"build-01.example.com"},"attributes":{"pasu.layer":"egress","pasu.verdict":"allow","pasu.subject":"api.example.com:443"}}'
+  fields: {severity: info, kind: action_allowed, rule: allowed, run: null}
+- name: another span
+  record: '{"id":"span:5b8efff798038103d269b633813fc60c/00f067aa0ba902b4","signal":"span","name":"startup","time":"2026-01-05T10:00:00.250000000Z","resource":{"service.name":"pasu","host.name":"build-01.example.com"},"attributes":{}}'
+  fields: {severity: info, kind: null, rule: null}

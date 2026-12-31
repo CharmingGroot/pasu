@@ -1,0 +1,41 @@
+schemas:
+  - name: event
+    version: 1
+    fields:
+      - {name: occurred_at, type: timestamp}
+      - {name: severity, type: string, required: true}
+      - {name: source_severity, type: string}
+      - {name: kind, type: string}
+      - {name: rule, type: string}
+      - {name: techniques, type: string, list: true}
+      - {name: host, type: string}
+      - {name: user, type: string}
+      - {name: process, type: string}
+      - {name: src_ip, type: ip}
+      - {name: dst_ip, type: ip}
+      - {name: run, type: string}
+      - {name: operation, type: string}
+      - {name: tool, type: string}
+      - {name: call, type: string}
+      - {name: model, type: string}
+      - {name: status, type: string}
+
+parser:
+  format: json
+  fields:
+    occurred_at: /time
+    host: /resource/host.name
+    run: /resource/pasu.run.id
+    process: /resource/service.name
+    operation: /attributes/gen_ai.operation.name
+    tool: /attributes/gen_ai.tool.name
+    call: /attributes/gen_ai.tool.call.id
+    model: /attributes/gen_ai.request.model
+    status: /status
+  ignored: [/id]
+
+mapper:
+  schema: {name: event, version: 1}
+
+resp:
+  schema: {name: event, version: 1}

@@ -1,0 +1,6 @@
+# Decisions of pasu itself: start a guard with `--otlp-endpoint`.
+name: pasu-decisions
+version: "1"
+group: agent
+records: otlp
+event_id: /id

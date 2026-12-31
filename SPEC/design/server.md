@@ -24,11 +24,34 @@
 | 주소 | 메서드 | 내용 | 상태 |
 |---|---|---|---|
 | `/v1/connectors/{이름}/records` | `POST` | 커넥터가 받은 원본 추가. 커넥터의 토큰 사용 | 구현 |
+| `/v1/connectors/{이름}/otlp/v1/logs`, `/v1/connectors/{이름}/otlp/v1/traces` | `POST` | OTLP/HTTP로 보낸 로그와 스팬 추가. 커넥터의 토큰 사용 | 구현 |
 | `/v1/overview?period=hour\|day\|week` | `GET` | 현황의 집계 | 구현 |
 | `/v1/events`, `/v1/findings`, `/v1/candidates`, `/v1/quarantine` | `GET` | 이벤트, 상관분석 결과, 기다리는 결과, 격리 목록 | 구현 |
 | `/v1/status`, `/v1/version` | `GET` | 서버 상태, API 버전 | 구현 |
 | `/v1/incidents`, `/v1/incidents/{번호}` | `GET`, `PATCH` | 인시던트 조회, 상태와 판정 변경 | 제안 |
 | `/v1/incidents/{번호}/runs` | `POST` | 플레이북 실행 | 제안 |
+
+### OTLP 수신
+
+[OTLP 규격](https://opentelemetry.io/docs/specs/otlp/#otlphttp)의 OTLP/HTTP로 로그와 스팬을 받음. gRPC, 메트릭, 프로파일은 받지 않음.
+
+- 커넥터의 `connector.yaml`에 `records: otlp`로 지정함. 보내는 쪽에는 `…/v1/connectors/{이름}/otlp`를 기본 주소로, 커넥터의 토큰을 `Authorization: Bearer` 헤더로 설정함.
+- 본문은 protobuf와 JSON, 압축은 gzip을 지원함. 응답은 요청과 같은 형식임.
+- 로그 한 건과 스팬 한 건이 각각 원본 한 건임. 리소스와 스코프는 원본마다 함께 저장함.
+- 스팬은 트레이스 ID와 스팬 ID, 로그는 `log.record.uid`로 중복을 구분함. 둘 다 없으면 요청의 내용과 위치로 구분함.
+
+| 경우 | 응답 | 보내는 쪽 |
+|---|---|---|
+| 모두 저장함 | 200, 빈 응답 | |
+| 1MiB보다 긴 원본, 같은 ID로 내용이 다른 원본이 있음 | 200, `partial_success`에 저장하지 않은 수 | 다시 보내지 않음 |
+| 읽을 수 없는 본문 | 400 | 다시 보내지 않음 |
+| 본문이 압축 전이나 후에 8MiB를 넘음, 원본이 10,000건을 넘음, 리소스를 더한 크기가 64MiB를 넘음 | 413 | 다시 보내지 않음. Collector는 `send_batch_max_size`를 10,000 이하로 설정해야 함 |
+| 밀린 이벤트가 상한을 넘음, 저장 실패 | 503, `Retry-After` | 잠시 뒤 다시 보냄 |
+
+- 규격이 권장하는 본문 상한은 64MiB이고 설정할 수 있어야 함. 현재는 8MiB로 고정함.
+- 빈 로그 한 건은 전송할 때 2바이트지만 메모리에서는 수백 바이트를 차지함. 원본의 수를 먼저 세어 상한을 넘으면 해석하지 않고, 해석은 한 번에 요청 하나씩 함.
+- 토큰은 본문을 읽기 전에 확인함.
+- 기본 커넥터: `pasu-decisions`(pasu의 판정), `otel-agent`(생성형 AI 규약을 따르는 에이전트의 도구와 모델 호출). 도구의 인자와 결과는 공통 이벤트에 넣지 않지만, 보내는 쪽이 스팬에 넣으면 원본에는 저장됨.
 
 ### 현황의 집계
 

@@ -1,0 +1,7 @@
+rules:
+  - id: pasu-decisions-repeated-denials
+    events:
+      - { as: denied, kind: action_denied, count: { gte: 5 }, span: 5m }
+    relate:
+      - { same: host, of: [denied] }
+    emit: { kind: repeated_denials, entity: denied, keep: [host] }

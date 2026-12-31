@@ -1,0 +1,7 @@
+# Tool and model calls that an AI agent reports with the OpenTelemetry
+# conventions for generative AI. Arguments and results are not read.
+name: otel-agent
+version: "1"
+group: agent
+records: otlp
+event_id: /id

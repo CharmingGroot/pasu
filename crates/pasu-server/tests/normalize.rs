@@ -12,7 +12,12 @@ const RECEIVED_AT: i64 = 1_767_614_400_000;
 /// 2026-01-05T10:00:00Z
 const TEN: i64 = 1_767_607_200_000;
 
-const BUNDLES: [&str; 2] = ["generic-alert", "agent-activity"];
+const BUNDLES: [&str; 4] = [
+    "generic-alert",
+    "agent-activity",
+    "pasu-decisions",
+    "otel-agent",
+];
 
 fn shipped(name: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -110,7 +115,7 @@ fn shipped_bundles_load_without_warnings() {
 fn shipped_rules_parse_and_carry_the_name_of_the_bundle() {
     for name in BUNDLES {
         let connector = load(name);
-        assert!(!connector.rules().is_empty());
+        assert_eq!(connector.rules().is_empty(), name == "otel-agent");
         for (file, text) in connector.rules() {
             assert!(file.starts_with(&format!("{name}/rules/")), "{file}");
             chainette::RuleSet::from_yaml(text).unwrap();

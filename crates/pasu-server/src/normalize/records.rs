@@ -7,7 +7,7 @@ const MAX_RECORDS: usize = 10_000;
 const MAX_RECORD_LEN: usize = 1 << 20;
 const BYTE_ORDER_MARK: &str = "\u{feff}";
 
-#[derive(Clone, Copy, Debug, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub(super) enum Framing {
     /// The body is one record.
@@ -16,6 +16,8 @@ pub(super) enum Framing {
     Lines,
     /// Each element of a JSON array is a record.
     JsonArray,
+    /// Each log record or span of an OTLP request, at its own addresses.
+    Otlp,
 }
 
 impl Framing {
@@ -26,6 +28,7 @@ impl Framing {
             return Err("the body is empty".to_owned());
         }
         match self {
+            Self::Otlp => Err("the connector takes OTLP only".to_owned()),
             Self::One => one(text),
             Self::Lines => frame(&FramerBuilder::lines(), text),
             // The framer also accepts values that are not in an array.

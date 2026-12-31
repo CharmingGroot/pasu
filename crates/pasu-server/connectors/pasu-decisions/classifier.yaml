@@ -1,0 +1,14 @@
+# Decides kind, rule, techniques and severity from the fields of normalize.yaml.
+mapper:
+  schema: {name: event, version: 1}
+  classifiers:
+    - from: verdict
+      fields: [kind, rule, severity]
+      rules:
+        - pattern: '^deny$'
+          values: {kind: action_denied, rule: denied, severity: medium}
+        - pattern: '^ask$'
+          values: {kind: approval_requested, rule: asked, severity: low}
+        - pattern: '^allow$'
+          values: {kind: action_allowed, rule: allowed, severity: info}
+      default: {severity: info}
