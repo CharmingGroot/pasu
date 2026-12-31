@@ -108,6 +108,14 @@ async fn serve(config: &Config) -> Result<()> {
     let store = Arc::new(Mutex::new(store));
     let bus = Bus::new(Arc::clone(&store), config.max_pending);
 
+    // Before the work: a server that cannot start asks no connector to act.
+    let listener = tokio::net::TcpListener::bind(config.listen)
+        .await
+        .with_context(|| format!("listen on {}", config.listen))?;
+    log::info(
+        "listening",
+        json!({"address": listener.local_addr()?.to_string()}),
+    );
     let (stop, stopped) = watch::channel(false);
     let normalized = Arc::new(Notify::new());
     let normalizer = tokio::spawn(worker::normalize(
@@ -144,13 +152,6 @@ async fn serve(config: &Config) -> Result<()> {
         token,
         started_at: log::now(),
     });
-    let listener = tokio::net::TcpListener::bind(config.listen)
-        .await
-        .with_context(|| format!("listen on {}", config.listen))?;
-    log::info(
-        "listening",
-        json!({"address": listener.local_addr()?.to_string()}),
-    );
     axum::serve(listener, router(app))
         .with_graceful_shutdown(terminated())
         .await?;
