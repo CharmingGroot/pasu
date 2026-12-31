@@ -33,10 +33,21 @@ pub fn accept(
     received_at: Millis,
 ) -> Result<Appended, Refusal> {
     let records = connector.records(body).map_err(Refusal::Unreadable)?;
+    let records = records.into_iter().enumerate();
+    store(connector, bus, body, records, received_at).map_err(Refusal::Publish)
+}
+
+/// Stores the records that `body` was divided into, with their positions.
+pub fn store(
+    connector: &Connector,
+    bus: &Bus,
+    body: &[u8],
+    records: impl IntoIterator<Item = (usize, String)>,
+    received_at: Millis,
+) -> Result<Appended, PublishError> {
     let request = hex(&Sha256::digest(body));
     let raws: Vec<_> = records
         .into_iter()
-        .enumerate()
         .map(|(position, record)| Raw {
             id: record_id(connector, &record, &request, position),
             connector: connector.name().to_owned(),
@@ -44,7 +55,7 @@ pub fn accept(
             body: record,
         })
         .collect();
-    bus.publish(&raws).map_err(Refusal::Publish)
+    bus.publish(&raws)
 }
 
 /// Without an id of the source, the content of the request and the position
@@ -59,6 +70,6 @@ fn record_id(connector: &Connector, record: &str, request: &str, position: usize
     }
 }
 
-fn hex(bytes: &[u8]) -> String {
+pub(crate) fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }

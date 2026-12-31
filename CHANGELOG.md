@@ -80,6 +80,10 @@ All notable changes to pasu are documented here. The format follows
 
 ### Added
 
+- **`pasu-server` receives OpenTelemetry logs and spans.** A connector with
+  `records: otlp` takes OTLP over HTTP, as protobuf or JSON, with or without
+  gzip. Connectors for the decisions of pasu and for agents that follow the
+  conventions for generative AI are included.
 - **Decisions can be sent to an OpenTelemetry receiver.** `pasu-proxy`,
   `pasu run` and `pasu-daemon` take `--otlp-endpoint` and `--otlp-token-file`
   when built with the `otel` feature. A receiver that does not answer changes

@@ -16,6 +16,10 @@ axum = "0.8"
 chainette = { version = "=0.6.0", features = ["yaml"] }
 moldette = { version = "=0.28.0", features = ["framing", "time-zone"] }
 clap = { workspace = true, features = ["derive"] }
+flate2 = "1"
+# The messages of OTLP, without a client or a server.
+opentelemetry-proto = { version = "0.33.1", default-features = false, features = ["gen-tonic-messages", "logs", "trace", "with-serde"] }
+prost = "0.14"
 serde.workspace = true
 serde_json.workspace = true
 sha2 = "0.10"
@@ -24,5 +28,6 @@ tokio = { workspace = true, features = ["rt-multi-thread", "macros", "net", "sig
 yaml_serde.workspace = true
 
 [dev-dependencies]
+futures-core = "0.3"
 tempfile = "3"
 tower = { version = "0.5", features = ["util"] }

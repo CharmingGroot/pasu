@@ -1,0 +1,15 @@
+# Decides kind, rule, techniques and severity from the fields of normalize.yaml.
+mapper:
+  schema: {name: event, version: 1}
+  classifiers:
+    - from: operation
+      fields: [kind, rule, severity]
+      rules:
+        - pattern: '^execute_tool$'
+          when: {field: status, equals: error}
+          values: {kind: tool_call_failed, rule: failed-tool, severity: low}
+        - pattern: '^execute_tool$'
+          values: {kind: tool_call, rule: tool, severity: info}
+        - pattern: '^(chat|generate_content|text_completion)$'
+          values: {kind: model_call, rule: model, severity: info}
+      default: {severity: info}

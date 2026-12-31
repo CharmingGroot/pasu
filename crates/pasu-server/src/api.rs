@@ -1,13 +1,14 @@
 //! The HTTP interface: data only, no pages.
 //!
 //! A path names a resource and the method says what happens to it. Lists take
-//! `after` and `limit`. Every error is `{"error": "..."}`.
+//! `after` and `limit`. Every error is `{"error": "..."}`, except below
+//! `otlp`, where the answers are those of the protocol.
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
-use axum::body::Bytes;
-use axum::extract::{DefaultBodyLimit, FromRequestParts, Path, State};
+use axum::body::{to_bytes, Bytes};
+use axum::extract::{DefaultBodyLimit, FromRequestParts, Path, Request, State};
 use axum::http::request::Parts;
 use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
@@ -15,12 +16,14 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
+use tokio::sync::Semaphore;
 
 use crate::bus::{lock, Bus, PublishError};
 use crate::correlate::Correlation;
 use crate::event::Millis;
-use crate::ingest::{accept, Refusal, Source};
+use crate::ingest::{self, accept, Refusal, Source};
 use crate::log;
+use crate::otlp::{self, Encoding, Signal, Unusable};
 use crate::overview::{Overview, Period};
 use crate::store::{Error, Store};
 use crate::token::Token;
@@ -46,6 +49,8 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/readyz", get(ready))
         .route("/v1/version", get(version))
         .route("/v1/connectors/{name}/records", post(ingest))
+        .route("/v1/connectors/{name}/otlp/v1/logs", post(otlp_logs))
+        .route("/v1/connectors/{name}/otlp/v1/traces", post(otlp_traces))
         .route("/v1/status", get(status))
         .route("/v1/overview", get(overview))
         .route("/v1/events", get(events))
@@ -68,13 +73,17 @@ struct Failure(StatusCode, &'static str);
 impl IntoResponse for Failure {
     fn into_response(self) -> Response {
         let mut response = (self.0, Json(json!({"error": self.1}))).into_response();
-        if self.0 == StatusCode::SERVICE_UNAVAILABLE {
-            response.headers_mut().insert(
-                header::RETRY_AFTER,
-                header::HeaderValue::from_static(RETRY_AFTER_SECONDS),
-            );
-        }
+        retry_later(&mut response);
         response
+    }
+}
+
+fn retry_later(response: &mut Response) {
+    if response.status() == StatusCode::SERVICE_UNAVAILABLE {
+        response.headers_mut().insert(
+            header::RETRY_AFTER,
+            header::HeaderValue::from_static(RETRY_AFTER_SECONDS),
+        );
     }
 }
 
@@ -120,20 +129,13 @@ async fn version() -> Json<serde_json::Value> {
     Json(json!({"api": API_VERSION, "server": env!("CARGO_PKG_VERSION")}))
 }
 
-/// An unknown connector and a wrong token get the same answer.
 async fn ingest(
     State(app): State<Arc<App>>,
     Path(name): Path<String>,
     headers: HeaderMap,
     body: Bytes,
 ) -> Result<Response, Failure> {
-    let allowed = app
-        .sources
-        .get(&name)
-        .is_some_and(|source| bearer(&headers).is_some_and(|secret| source.token.matches(secret)));
-    if !allowed {
-        return Err(UNAUTHORIZED);
-    }
+    sender(&app, &name, &headers)?;
     let connector = name.clone();
     let result = blocking(move || {
         let source = app.sources.get(&name)?;
@@ -150,16 +152,116 @@ async fn ingest(
             );
             Err(Failure(StatusCode::BAD_REQUEST, "the body cannot be read"))
         }
-        Err(Refusal::Publish(PublishError::Full)) => Err(Failure(
-            StatusCode::SERVICE_UNAVAILABLE,
-            "too many records wait",
-        )),
-        Err(Refusal::Publish(PublishError::Store(error))) => {
+        Err(Refusal::Publish(error)) => Err(not_stored(&connector, &error)),
+    }
+}
+
+async fn otlp_logs(state: State<Arc<App>>, name: Path<String>, request: Request) -> Response {
+    receive_otlp(Signal::Logs, state, name, request).await
+}
+
+async fn otlp_traces(state: State<Arc<App>>, name: Path<String>, request: Request) -> Response {
+    receive_otlp(Signal::Traces, state, name, request).await
+}
+
+async fn receive_otlp(
+    signal: Signal,
+    State(app): State<Arc<App>>,
+    Path(name): Path<String>,
+    request: Request,
+) -> Response {
+    let encoding = Encoding::of(request.headers());
+    // An answer to an unknown content type is written as the default one.
+    let format = encoding.unwrap_or(Encoding::Protobuf);
+    match store_otlp(signal, encoding, app, name, request).await {
+        Ok(rejected) => format.success(signal, rejected),
+        Err(Failure(status, message)) => {
+            let mut response = format.failure(status, message);
+            retry_later(&mut response);
+            response
+        }
+    }
+}
+
+/// How many of the records are not stored, and never will be.
+async fn store_otlp(
+    signal: Signal,
+    encoding: Option<Encoding>,
+    app: Arc<App>,
+    name: String,
+    request: Request,
+) -> Result<usize, Failure> {
+    let (parts, body) = request.into_parts();
+    // Before the body is read: it can be larger than that of other requests.
+    if !sender(&app, &name, &parts.headers)?.connector.takes_otlp() {
+        return Err(Failure(
+            StatusCode::NOT_FOUND,
+            "the connector does not take OTLP",
+        ));
+    }
+    let encoding = encoding.ok_or(Failure(
+        StatusCode::UNSUPPORTED_MEDIA_TYPE,
+        "the content type must be application/x-protobuf or application/json",
+    ))?;
+    let body = to_bytes(body, otlp::MAX_BODY).await.map_err(|_| {
+        Failure(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "the body is too large or incomplete",
+        )
+    })?;
+    // Reading a request takes many times its size in memory.
+    static READING: Semaphore = Semaphore::const_new(1);
+    let permit = READING.acquire().await.map_err(|_| UNAVAILABLE)?;
+    let connector = name.clone();
+    let result = blocking(move || {
+        let _permit = permit;
+        let body = otlp::decompress(&parts.headers, body.into())?;
+        let read = otlp::records(signal, encoding, &body)?;
+        let source = &app.sources[&name];
+        let stored = ingest::store(&source.connector, &app.bus, &body, read.records, log::now());
+        Ok(stored.map(|appended| read.rejected + appended.conflicts))
+    })
+    .await?;
+    let stored = result.map_err(|unusable| {
+        let (status, reason) = match unusable {
+            Unusable::TooLarge(reason) => (StatusCode::PAYLOAD_TOO_LARGE, reason),
+            Unusable::Unreadable(reason) => (StatusCode::BAD_REQUEST, reason),
+            Unusable::Unsupported(reason) => (StatusCode::UNSUPPORTED_MEDIA_TYPE, reason),
+        };
+        log::error(
+            "request refused",
+            json!({"connector": connector, "reason": reason}),
+        );
+        Failure(status, reason)
+    })?;
+    let rejected = stored.map_err(|error| not_stored(&connector, &error))?;
+    if rejected > 0 {
+        log::error(
+            "records refused",
+            json!({"connector": connector, "records": rejected}),
+        );
+    }
+    Ok(rejected)
+}
+
+/// The connector that a request is for. An unknown one and a wrong token get
+/// the same answer.
+fn sender<'a>(app: &'a App, name: &str, headers: &HeaderMap) -> Result<&'a Source, Failure> {
+    app.sources
+        .get(name)
+        .filter(|source| bearer(headers).is_some_and(|secret| source.token.matches(secret)))
+        .ok_or(UNAUTHORIZED)
+}
+
+fn not_stored(connector: &str, error: &PublishError) -> Failure {
+    match error {
+        PublishError::Full => Failure(StatusCode::SERVICE_UNAVAILABLE, "too many records wait"),
+        PublishError::Store(error) => {
             log::error(
                 "records not stored",
                 json!({"connector": connector, "error": error.to_string()}),
             );
-            Err(UNAVAILABLE)
+            UNAVAILABLE
         }
     }
 }

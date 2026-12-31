@@ -1,0 +1,20 @@
+- name: tool call
+  record: '{"id":"span:5b8efff798038103d269b633813fc60c/00f067aa0ba902b1","signal":"span","name":"execute_tool search","time":"2026-01-05T10:00:00.250000000Z","resource":{"service.name":"research-agent","pasu.run.id":"run-7"},"attributes":{"gen_ai.operation.name":"execute_tool","gen_ai.tool.name":"search","gen_ai.tool.call.id":"call-1"},"status":"ok"}'
+  fields:
+    occurred_at: "2026-01-05T10:00:00.25Z"
+    severity: info
+    kind: tool_call
+    rule: tool
+    run: run-7
+    process: research-agent
+    tool: search
+    call: call-1
+- name: tool call that failed
+  record: '{"id":"span:5b8efff798038103d269b633813fc60c/00f067aa0ba902b2","signal":"span","name":"execute_tool search","time":"2026-01-05T10:00:00.250000000Z","resource":{"service.name":"research-agent","pasu.run.id":"run-7"},"attributes":{"gen_ai.operation.name":"execute_tool","gen_ai.tool.name":"search"},"status":"error"}'
+  fields: {severity: low, kind: tool_call_failed, rule: failed-tool}
+- name: model call
+  record: '{"id":"span:5b8efff798038103d269b633813fc60c/00f067aa0ba902b3","signal":"span","name":"chat","time":"2026-01-05T10:00:00.250000000Z","resource":{"service.name":"research-agent","pasu.run.id":"run-7"},"attributes":{"gen_ai.operation.name":"chat","gen_ai.request.model":"example-model"}}'
+  fields: {severity: info, kind: model_call, rule: model, model: example-model}
+- name: another span
+  record: '{"id":"span:5b8efff798038103d269b633813fc60c/00f067aa0ba902b4","signal":"span","name":"GET /","time":"2026-01-05T10:00:00.250000000Z","resource":{"service.name":"research-agent","pasu.run.id":"run-7"},"attributes":{"http.request.method":"GET"}}'
+  fields: {severity: info, kind: null, rule: null}

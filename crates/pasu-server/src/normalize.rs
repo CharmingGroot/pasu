@@ -149,6 +149,12 @@ impl Connector {
         self.manifest.records.divide(body)
     }
 
+    /// Whether the records arrive as OTLP, already divided.
+    #[must_use]
+    pub fn takes_otlp(&self) -> bool {
+        self.manifest.records == Framing::Otlp
+    }
+
     /// The id the source gave a record, or `None` if the bundle names none or
     /// the record has no text or whole number there.
     #[must_use]
