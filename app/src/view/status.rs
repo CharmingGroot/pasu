@@ -75,6 +75,7 @@ pub fn Status() -> impl IntoView {
         wide,
         frame,
         layout,
+        outs: super::flows::outs(layout, moment),
         moment,
         spread: Spread::new(frame, opened),
     };
