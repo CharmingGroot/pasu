@@ -32,7 +32,8 @@ pasu-app --address http://127.0.0.1:8787 --token-file ./api.token
 - **현황**: connectors, kinds of events, rules and incidents, with the number of
   events that went from one to the other. The numbers are read every 5 seconds.
   When something new arrived, it moves along the lines once and the numbers
-  count up; `src/motion.rs` has the order and the times. Nothing moves when the
+  count up. Light crosses a rule that found something and goes on to the
+  incidents. `src/motion.rs` has the order and the times. Nothing moves when the
   system asks for less motion.
 - **인시던트**: incidents by state, each with its events, a graph of who acted
   on what and what was done. Here an incident is started and resolved with a

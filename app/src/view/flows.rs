@@ -1,5 +1,7 @@
 //! The picture of the main screen: connectors, kinds, rules and incidents, and
-//! the lines between them.
+//! the lines between the first three.
+
+use std::collections::BTreeMap;
 
 use leptos::prelude::*;
 
@@ -8,12 +10,13 @@ use super::Shared;
 use crate::layout::{
     bars, Columns, Frame, Key, Layout, Region, Row, REST_KINDS, REST_RULES, RULE_GAP,
 };
-use crate::motion::{ease, Moment, Ribbon};
+use crate::motion::{ease, mix, Moment, Ribbon};
 use crate::names;
-use crate::text::{self, number, short, time};
+use crate::text::{number, short, time};
 
 const MAX_ICONS: usize = 3;
-const TAIL: usize = 7;
+/// The size of the mark of a state.
+const MARK: f64 = 6.5;
 /// Those that open within the picture.
 const REGIONS: [Region; 3] = [Region::Connectors, Region::Kinds, Region::Rules];
 
@@ -24,8 +27,32 @@ pub struct Act {
     pub wide: RwSignal<Option<Region>>,
     pub frame: RwSignal<Frame>,
     pub layout: Memo<Layout>,
+    pub outs: Memo<Outs>,
     pub moment: RwSignal<Moment>,
     pub spread: Spread,
+}
+
+type Outs = BTreeMap<(Key, usize), u64>;
+
+fn part_of(outs: &Outs, rule: Key, state: usize) -> u64 {
+    outs.get(&(rule, state)).copied().unwrap_or(0)
+}
+
+/// The incidents of the rules by state. A new one counts when its light has
+/// reached the incidents.
+pub fn outs(layout: Memo<Layout>, moment: RwSignal<Moment>) -> Memo<Outs> {
+    let outs = Memo::new(move |before: Option<&Outs>| match before {
+        Some(before) if !moment.get().risen() => before.clone(),
+        _ => layout.with(|layout| layout.outs.clone()),
+    });
+    // A memo that nobody reads would not know the numbers before a change.
+    Effect::new(move |_| outs.track());
+    outs
+}
+
+/// The height of a state of the incidents.
+fn ends(frame: Frame, state: usize) -> f64 {
+    100.0 + state as f64 * ((frame.height - 160.0) / 2.0).min(150.0)
 }
 
 /// From where to where the lines from connectors to kinds go.
@@ -74,7 +101,6 @@ pub fn Flows(act: Act) -> impl IntoView {
         }
     };
     let away = move |own: Option<Region>| move || part(own)() == 0.0;
-    let ends = move |at: usize| 100.0 + at as f64 * ((frame.get().height - 160.0) / 2.0).min(150.0);
     // A new result counts when it has reached the incidents.
     let counts = Memo::new(move |before: Option<&[i64; 3]>| match before {
         Some(before) if !moment.get().risen() => *before,
@@ -90,20 +116,12 @@ pub fn Flows(act: Act) -> impl IntoView {
             .model
             .with(|m| m.connectors.get(at).is_some_and(|one| one.silent))
     };
-    let out = move |rule: Key, state: usize| {
-        layout
-            .with(|layout| layout.rows.get(&rule).map(|row| row.y))
-            .map(|y| {
-                let end = cols.get().incidents + 24.0;
-                let to = ends(state);
-                format!(
-                    "M{:.1} {y:.1}H{:.1}C{:.1} {y:.1} {:.1} {to:.1} {end:.1} {to:.1}",
-                    end - 68.0,
-                    end - 50.0,
-                    end - 25.0,
-                    end - 25.0
-                )
-            })
+    // How many of the incidents in a state come from the rule that is looked at.
+    // One incident can come from several rules, so folded ones have no sum.
+    let share = move |state: usize| {
+        let key = act.looked()?;
+        let rule = layout.with(|layout| layout.slot(key));
+        matches!(rule, Key::Rule(_)).then(|| act.outs.with(|outs| part_of(outs, rule, state)))
     };
     view! {
         <svg class="f" viewBox=move || format!("0 0 {} {}", frame.get().width, frame.get().height)>
@@ -111,6 +129,14 @@ pub fn Flows(act: Act) -> impl IntoView {
                 <pattern id="hatch" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
                     <rect width="2" height="6" fill="var(--dim)"/>
                 </pattern>
+                <linearGradient id="sweep" gradientUnits="userSpaceOnUse"
+                    x1=move || cols.get().rules - 10.0 x2=move || cols.get().incidents>
+                    // Leptos puts an element without a value from Rust into a
+                    // `<g>`, where a gradient does not find it.
+                    {[("0", "0"), ("1", ".16")].map(|(offset, opacity)| view! {
+                        <stop offset=offset stop-color="var(--text)" stop-opacity=opacity/>
+                    }).collect_view()}
+                </linearGradient>
             </defs>
             <g opacity=part(None)>
             <rect x=move || cols.get().kinds - 14.0 width=move || cols.get().kinds_end - cols.get().kinds + 14.0 height="100%" fill="var(--rail)"/>
@@ -157,35 +183,33 @@ pub fn Flows(act: Act) -> impl IntoView {
                         _ => format!("var(--g{})", layout.with(|layout| layout.rows.get(&key).map_or(0, |row| row.group))),
                     }/>
             </For>
-            <For each=move || layout.with(|layout| layout.rules.clone()) key=|key| *key let:key>
-                // The way of a next result, and of the incidents there are.
-                <path class="out none" class:fade=move || faded(&[key]) d=move || out(key, 0)/>
-                {(0..names::STATES.len()).map(|state| {
-                    let count = Memo::new(move |_| layout.with(|layout| layout.outs.get(&(key, state)).copied().unwrap_or(0)));
-                    view! {
-                        <Show when=move || 0 < count.get()>
-                            <path class="out" class:done=state == 2 d=move || out(key, state)
-                                class:fade=move || faded(&[key, Key::State(state)]) class:lit=move || lit(&[key, Key::State(state)])
-                                stroke-width=move || (0.8 + (count.get() as f64).sqrt() * 0.9).min(8.0)/>
-                        </Show>
-                    }
-                }).collect_view()}
-            </For>
             {names::STATES.into_iter().enumerate().map(|(at, (state, name, _))| view! {
                 <g class="k" class:fade=move || faded(&[Key::State(at)]) role="button" tabindex="0" aria-label=name
-                    transform=move || format!("translate({:.1} {:.1})", cols.get().incidents + 34.0, ends(at))
+                    transform=move || format!("translate({:.1} {:.1})", cols.get().incidents + 34.0, ends(frame.get(), at))
                     on:mouseenter=move |_| hover.set(Some(Key::State(at)))
                     on:mouseleave=move |_| hover.set(None)
                     on:keydown=move |event| if event.key() == "Enter" { shared.show_incidents(state) }
                     on:click=move |event| { event.stop_propagation(); shared.show_incidents(state) }>
                     <rect class="hit" x="-16" y="-38" width=move || (frame.get().width - cols.get().incidents - 36.0).clamp(0.0, 230.0) height="76" rx="8"/>
-                    <circle r="6.5" stroke-width="2" stroke=if at == 2 { "var(--ok)" } else { "var(--text)" }
+                    <circle r=MARK stroke-width="2" stroke=if at == 2 { "var(--ok)" } else { "var(--text)" }
                         fill=["var(--text)", "none", "var(--ok)"][at]/>
                     <text class="s" x="28" y="-14">{name}</text>
                     // A new element slides in.
                     {
                         let count = Memo::new(move |_| counts.get()[at]);
-                        move || view! { <text class="big" x="26" y="24">{number(count.get())}</text> }
+                        move || {
+                            let total = number(count.get());
+                            view! {
+                                <text class="big" x="26" y="24">
+                                    {move || match share(at) {
+                                        Some(part) => view! {
+                                            {number(part as i64)}<tspan class="of" dx="7">{format!("/ {total}")}</tspan>
+                                        }.into_any(),
+                                        None => total.clone().into_any(),
+                                    }}
+                                </text>
+                            }
+                        }
                     }
                 </g>
             }).collect_view()}
@@ -220,7 +244,12 @@ pub fn Flows(act: Act) -> impl IntoView {
 /// What passes over the lines when something new arrived.
 #[component]
 fn Moves(act: Act) -> impl IntoView {
-    let Act { layout, moment, .. } = act;
+    let Act {
+        layout,
+        moment,
+        frame,
+        ..
+    } = act;
     let cols = act.spread.columns;
     // Three pieces of different length make soft ends.
     let new = move |classified: bool, part: usize| {
@@ -268,40 +297,64 @@ fn Moves(act: Act) -> impl IntoView {
         }))
         .map(|path| (path, 0.7 * visible))
     };
-    // A result leaves the rule with a short tail.
-    let rising = move |part: usize| {
-        let k = moment.get().rise()?;
-        Some(layout.with(|layout| {
-            let cols = cols.get();
-            let end = cols.incidents + 24.0;
-            let rows = layout.rules.iter().filter_map(|key| layout.rows.get(key));
-            rows.filter(|row| row.grew)
-                .map(|row| {
-                    let icons = row.icons.len().min(MAX_ICONS) as f64 * 20.0;
-                    let name = text::width(&row.name);
-                    let from = (cols.rules + 24.0 + icons + name + 14.0).min(end - 68.0);
-                    let level = Ribbon {
-                        x: (from, end - 50.0),
-                        y: (row.y, row.y),
-                        wide: (3.4, 3.4),
-                    };
-                    let down = Ribbon {
-                        x: (end - 50.0, end),
-                        y: (row.y, 100.0),
-                        ..level
-                    };
-                    let turn = (end - 50.0 - from) / (end - 50.0 - from + 90.0);
-                    let at = |behind: usize| ease(k - 0.03 * behind as f64);
-                    let (tail, head) = (at(part + 1), at(part));
-                    level.piece(tail / turn, head / turn, 0.0)
-                        + &down.piece(
-                            (tail - turn) / (1.0 - turn),
-                            (head - turn) / (1.0 - turn),
-                            0.0,
-                        )
+    // The rules that found something.
+    let results = move |layout: &Layout| {
+        let rows = layout.rules.iter().filter_map(|key| layout.rows.get(key));
+        rows.filter(|row| row.grew)
+            .map(|row| (row.key, row.y, row.h))
+            .collect::<Vec<_>>()
+    };
+    // The state that got an incident from a rule: running when a playbook
+    // starts by itself. A result can also join an incident that there was.
+    let reached = Memo::new(move |before: Option<&BTreeMap<Key, usize>>| {
+        if moment.get().risen() {
+            return before.cloned().unwrap_or_default();
+        }
+        let rules = layout.with(results).into_iter();
+        rules
+            .filter_map(|(key, ..)| {
+                let more = |state: &usize| {
+                    layout.with(|layout| part_of(&layout.outs, key, *state))
+                        > act.outs.with(|outs| part_of(outs, key, *state))
+                };
+                Some((key, [0, 1].into_iter().find(more)?))
+            })
+            .collect()
+    });
+    let sweep = move || {
+        let (from, to) = moment.get().sweep()?;
+        let (left, right) = (cols.get().rules - 10.0, cols.get().incidents);
+        let (x, end) = (mix(left, right, from), mix(left, right, to));
+        Some(
+            layout
+                .with(results)
+                .into_iter()
+                .map(|(_, y, h)| {
+                    let (y, h) = (y - h / 2.0 + 1.0, h - 2.0);
+                    format!("M{x:.1} {y:.1}H{end:.1}v{h:.1}H{x:.1}Z")
                 })
-                .collect::<String>()
-        }))
+                .collect::<String>(),
+        )
+    };
+    let run = move |half: f64| {
+        let (k, _) = moment.get().run()?;
+        let x = cols.get().incidents - 1.0;
+        Some(
+            layout
+                .with(results)
+                .into_iter()
+                .filter_map(|(key, y, _)| {
+                    let state = reached.with(|reached| reached.get(&key).copied())?;
+                    let y = mix(y, ends(frame.get(), state), k) - half;
+                    Some(format!("M{x:.1} {y:.1}h2.5v{:.1}h-2.5Z", half * 2.0))
+                })
+                .collect::<String>(),
+        )
+    };
+    Effect::new(move |_| reached.track());
+    let ring = move |state: usize| {
+        let k = moment.get().ring()?;
+        reached.with(|reached| reached.values().any(|one| *one == state).then_some(k))
     };
     view! {
         <g class="moves" class:dim=move || act.looked().is_some()>
@@ -311,8 +364,16 @@ fn Moves(act: Act) -> impl IntoView {
             }).collect_view()}
             <path d=move || flash().map(|one| one.0) opacity=move || flash().map(|one| format!("{:.3}", one.1)) fill="var(--text)"/>
             <path d=move || found().map(|one| one.0) opacity=move || found().map(|one| format!("{:.2}", one.1)) fill="var(--text)"/>
-            {(0..TAIL).map(|part| view! {
-                <path d=move || rising(part) fill="var(--text)" opacity=format!("{:.2}", 0.95 - part as f64 / TAIL as f64)/>
+            <path d=sweep fill="url(#sweep)"/>
+            <g opacity=move || moment.get().run().map(|one| format!("{:.2}", one.1))>
+                {[22.0, 14.0, 7.0].map(|half| view! { <path d=move || run(half) fill="var(--text)" opacity=".45"/> }).collect_view()}
+            </g>
+            {[0, 1].map(|state| view! {
+            <Show when=move || ring(state).is_some()>
+                <circle fill="none" stroke="var(--text)" stroke-width="2" cx=move || cols.get().incidents + 34.0 cy=move || ends(frame.get(), state)
+                    r=move || ring(state).map(|k| format!("{:.1}", mix(MARK, 24.0, k)))
+                    opacity=move || ring(state).map(|k| format!("{:.2}", 0.9 * (1.0 - k)))/>
+            </Show>
             }).collect_view()}
         </g>
     }
@@ -555,6 +616,14 @@ fn Item(
             .collect_view()
     };
     let count = move || row.with(|row| row.as_ref().map(|row| number(row.count as i64)));
+    // While a state is looked at, a rule has the number of its incidents there.
+    let below = move || match (act.looked(), key) {
+        (Some(Key::State(state)), Key::Rule(_)) => Some(number(
+            act.outs.with(|outs| part_of(outs, key, state)) as i64,
+        )),
+        (Some(Key::State(_)), Key::Rest(REST_RULES)) => None,
+        _ => count(),
+    };
     let closed = move || 1.0 - wide.get();
     view! {
         <g class="k" class:fade=faded class:on=move || act.open.get() == Some(key) tabindex="0" role="button"
@@ -579,7 +648,7 @@ fn Item(
             </text>
             <text class="s" opacity=closed text-anchor=move || if one_line() { "end" } else { "start" }
                 x=move || if one_line() { width.get() - 12.0 - if small() { 66.0 } else { 0.0 } } else { text.get() }
-                y=move || if one_line() { 5.0 } else { 15.0 }>{count}</text>
+                y=move || if one_line() { 5.0 } else { 15.0 }>{below}</text>
             <Show when=move || small() && wide.get() < 1.0 && more.with(|more| !more.bars.is_empty())>
                 <path class="bar" opacity=closed d=move || more.with(|more| bars(&more.bars, (width.get() - 62.0, 62.0), 11.0, 22.0))/>
             </Show>

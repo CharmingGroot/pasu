@@ -8,17 +8,22 @@ use std::fmt::Write;
 use crate::layout::Layout;
 
 /// Milliseconds. New events go along the lines, then the numbers count up and
-/// lines reach the rules, then the results go to the incidents.
+/// lines reach the rules, then light crosses the rules that found something and
+/// goes along the edge of the incidents.
 pub const TRAVEL: f64 = 1100.0;
 pub const COUNT: f64 = 600.0;
 pub const LINK: f64 = 450.0;
-pub const RISE: f64 = 900.0;
+pub const SWEEP: f64 = 380.0;
+pub const RUN: f64 = 380.0;
+pub const RING: f64 = 620.0;
+/// How long light takes to go out.
+const OUT: f64 = 300.0;
 pub const FLASH: f64 = 1100.0;
 /// The columns move to the region that opens.
 pub const SPREAD: f64 = 480.0;
 /// When a result reaches the incidents.
-pub const RISEN: f64 = TRAVEL + LINK + RISE;
-const END: f64 = RISEN + 100.0;
+pub const RISEN: f64 = TRAVEL + LINK + SWEEP + RUN;
+const END: f64 = RISEN + RING;
 
 /// Slow at both ends.
 pub fn ease(k: f64) -> f64 {
@@ -162,8 +167,27 @@ impl Moment {
         Some((ease(k * 2.0), ((1.0 - k) * 3.0).min(1.0)))
     }
 
-    pub fn rise(self) -> Option<f64> {
-        self.step(TRAVEL + LINK, RISE)
+    /// Light over a rule: from where to where, as parts of its width. Its end
+    /// follows when it has reached the incidents.
+    pub fn sweep(self) -> Option<(f64, f64)> {
+        let from = TRAVEL + LINK;
+        self.step(from, SWEEP + OUT)?;
+        let at = self.at? - from;
+        Some((ease((at - SWEEP) / OUT), ease(at / SWEEP)))
+    }
+
+    /// Light on the edge of the incidents: how far it is, and how visible.
+    pub fn run(self) -> Option<(f64, f64)> {
+        let from = TRAVEL + LINK + SWEEP;
+        self.step(from, RUN + OUT)?;
+        let at = self.at? - from;
+        let visible = (at / 100.0).min(1.0 - (at - RUN) / OUT).clamp(0.0, 1.0);
+        Some((ease(at / RUN), visible))
+    }
+
+    /// A ring around the state that a result reached.
+    pub fn ring(self) -> Option<f64> {
+        self.step(RISEN, RING).map(|k| 1.0 - (1.0 - k).powi(2))
     }
 
     pub fn risen(self) -> bool {
@@ -271,11 +295,19 @@ mod tests {
         assert!(at(0.0).travel().is_some() && at(0.0).counted() == 0.0);
         assert!(at(TRAVEL).travel().is_none() && at(TRAVEL).link().is_some());
         assert!(!at(RISEN - 1.0).risen() && at(RISEN).risen());
+        // Light crosses the rule, goes along the edge and ends in a ring.
+        let crossed = TRAVEL + LINK + SWEEP;
+        assert_eq!(at(TRAVEL + LINK).sweep(), Some((0.0, 0.0)));
+        assert_eq!(at(crossed).sweep(), Some((0.0, 1.0)));
+        assert!(at(crossed - 1.0).run().is_none());
+        assert_eq!(at(RISEN).run(), Some((1.0, 1.0)));
+        assert!(at(RISEN - 1.0).ring().is_none() && at(RISEN).ring() == Some(0.0));
         assert_eq!(at(END).at, None);
         assert_eq!(at(END).counted(), 1.0);
         // Another period: the numbers move at once and nothing travels.
         let other = Moment::new(COUNT / 2.0, false);
         assert_eq!(other.counted(), 0.5);
         assert!(other.travel().is_none() && other.risen());
+        assert!(Moment::new(COUNT - 1.0, false).ring().is_none());
     }
 }

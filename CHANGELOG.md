@@ -145,9 +145,10 @@ All notable changes to pasu are documented here. The format follows
   `GET /v1/assets` and `GET /v1/assets/{number}` answer the same. The database
   moves to schema 7.
 - **The main screen of the desktop app is one graph.** Lines join kinds to
-  the rules that read them and rules to the states of their incidents. A
-  region that opens grows to the whole width with its trends, and the others
-  leave. What is selected looks the same on every screen. `GET /v1/overview`
+  the rules that read them. A rule under the pointer shows how many of the
+  incidents in each state come from it, and a state shows the same for each
+  rule. A region that opens grows to the whole width with its trends, and the
+  others leave. What is selected looks the same on every screen. `GET /v1/overview`
   returns `incidents` by state for each rule.
 - **The desktop app has a menu bar and shortcuts on macOS.** Pages, periods,
   back and refresh have keys, and the arrow keys choose a row of a list.

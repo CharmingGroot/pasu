@@ -440,7 +440,7 @@ impl Columns {
 }
 
 /// Between the rows of the rules and the incidents.
-pub const RULE_GAP: f64 = 56.0;
+pub const RULE_GAP: f64 = 18.0;
 
 /// The columns when `open` has the most room. The order stays, so that the
 /// lines between them stay lines.
