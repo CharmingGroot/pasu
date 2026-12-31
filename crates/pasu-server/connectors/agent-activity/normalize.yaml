@@ -34,23 +34,6 @@ parser:
 
 mapper:
   schema: {name: event, version: 1}
-  classifiers:
-    - from: path
-      fields: [kind, rule, technique_ids, severity]
-      rules:
-        - pattern: '(^|/)(\.env|\.netrc|credentials|id_[a-z0-9]+)$|(^|/)\.ssh/'
-          when: {field: action, in: [file_open, file_read]}
-          values: {kind: credential_access, rule: credential-file, technique_ids: T1552.001, severity: high}
-        - when: {field: action, in: [file_open, file_read, file_write]}
-          values: {kind: file_access, rule: file, severity: info}
-        - when: {field: action, equals: connect}
-          values: {kind: network_connection, rule: connection, severity: info}
-      default: {severity: info}
-  rules:
-    - target: techniques
-      from: technique_ids
-      via:
-        - split: {separator: ","}
 
 resp:
   schema: {name: event, version: 1}
