@@ -24,6 +24,7 @@ pub enum Problem {
     Token,
     OldServer,
     OldApp,
+    Changed,
     Keychain,
     Failed,
 }
@@ -37,6 +38,7 @@ impl Problem {
             Self::Token => "토큰 확인 필요",
             Self::OldServer => "서버 업데이트 필요",
             Self::OldApp => "앱 업데이트 필요",
+            Self::Changed => "이미 변경된 상태",
             Self::Keychain => "키체인에 저장하지 못함",
             Self::Failed => "서버 오류",
         }
@@ -49,6 +51,22 @@ pub enum Period {
     Hour,
     Day,
     Week,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum State {
+    Waiting,
+    Running,
+    Resolved,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Verdict {
+    TruePositive,
+    FalsePositive,
+    Undecided,
 }
 
 #[derive(Clone, PartialEq, Serialize)]
@@ -64,11 +82,12 @@ pub enum Resource {
         before: Option<i64>,
         limit: u32,
     },
-    Findings {
+    Incidents {
+        state: Option<State>,
         before: Option<i64>,
         limit: u32,
     },
-    Finding {
+    Incident {
         number: i64,
     },
 }
@@ -81,9 +100,20 @@ pub struct Overview {
     pub connectors: Vec<Connector>,
     pub flows: Vec<Flow>,
     pub rules: Vec<Rule>,
+    pub incidents: IncidentTotal,
     /// A server without them is shown with ids.
     #[serde(default)]
     pub names: Labels,
+}
+
+/// What waits and runs, however old, and what was resolved in the period.
+#[derive(Clone, Default, PartialEq, Deserialize)]
+pub struct IncidentTotal {
+    pub waiting: i64,
+    pub running: i64,
+    pub resolved: i64,
+    /// Those opened in the period.
+    pub bars: Vec<i64>,
 }
 
 #[derive(Clone, Default, PartialEq, Deserialize)]
@@ -164,20 +194,40 @@ pub struct Class {
 }
 
 #[derive(Clone, PartialEq, Deserialize)]
-pub struct Finding {
+pub struct Incident {
     pub number: i64,
-    pub rule: String,
     pub entity: String,
+    pub severity: String,
+    pub state: State,
+    pub state_since: i64,
+    pub verdict: Option<Verdict>,
     pub first_at: i64,
     pub last_at: i64,
-    pub merged_into: Option<i64>,
+    pub previous: Option<i64>,
+    pub rules: Vec<String>,
     pub event_count: i64,
 }
 
+impl Incident {
+    /// The rule that found it last, which stands for the incident.
+    pub fn rule(&self) -> &str {
+        self.rules.last().map_or("", String::as_str)
+    }
+}
+
 #[derive(Clone, PartialEq, Deserialize)]
-pub struct FindingEvents {
-    pub finding: Finding,
+pub struct Change {
+    pub at: i64,
+    pub actor: String,
+    pub state: State,
+    pub verdict: Option<Verdict>,
+}
+
+#[derive(Clone, PartialEq, Deserialize)]
+pub struct IncidentStory {
+    pub incident: Incident,
     pub events: Vec<Numbered>,
+    pub changes: Vec<Change>,
 }
 
 #[derive(Clone, Deserialize)]
@@ -224,6 +274,32 @@ pub async fn connect(address: String, token: String) -> Result<(), Problem> {
 
 pub async fn disconnect() -> Result<(), Problem> {
     call("disconnect", &()).await.map(|_| ())
+}
+
+/// Changes the state of an incident that is in the state `from`.
+pub async fn change(
+    number: i64,
+    from: State,
+    state: State,
+    verdict: Option<Verdict>,
+) -> Result<(), Problem> {
+    #[derive(Serialize)]
+    struct Step {
+        from: State,
+        state: State,
+        verdict: Option<Verdict>,
+    }
+    #[derive(Serialize)]
+    struct Change {
+        number: i64,
+        step: Step,
+    }
+    let step = Step {
+        from,
+        state,
+        verdict,
+    };
+    call("change", &Change { number, step }).await.map(|_| ())
 }
 
 /// Asks when the question changes and with every tick. An answer to an earlier

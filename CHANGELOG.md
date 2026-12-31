@@ -80,6 +80,11 @@ All notable changes to pasu are documented here. The format follows
 
 ### Added
 
+- **`pasu-server` keeps incidents.** Results of the rules about one entity
+  within an hour, or with an event in common, are one incident, which waits,
+  runs or is resolved with a verdict. `GET /v1/incidents` lists them and
+  `PATCH /v1/incidents/{number}` changes the state, which every incident keeps
+  a record of. The API token can change incidents as well as read.
 - **Connector bundles name what they contain.** An optional `names.yaml` has the
   names and icons that a screen shows for the connector, its kinds and its
   rules. `GET /v1/overview` returns them as `names`.

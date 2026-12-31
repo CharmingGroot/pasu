@@ -10,7 +10,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use serde::Serialize;
-use server::{Problem, Resource, Server};
+use server::{Problem, Resource, Server, Step};
 use tauri::{Manager, State};
 
 /// The server in use. A server given on the command line is not saved.
@@ -83,6 +83,12 @@ async fn read(connection: State<'_, Connection>, resource: Resource) -> Result<S
     blocking(move || server.read(resource)).await
 }
 
+#[tauri::command]
+async fn change(connection: State<'_, Connection>, number: i64, step: Step) -> Result<(), Problem> {
+    let server = connection.get().ok_or(Problem::NotConnected)?;
+    blocking(move || server.change(number, &step)).await
+}
+
 async fn blocking<T, F>(work: F) -> Result<T, Problem>
 where
     T: Send + 'static,
@@ -130,7 +136,9 @@ fn main() {
         }
     };
     tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![known, connect, disconnect, read])
+        .invoke_handler(tauri::generate_handler![
+            known, connect, disconnect, read, change
+        ])
         .setup(move |app| {
             let directory = app.path().app_config_dir()?;
             // Without the keychain, the app asks for the token.

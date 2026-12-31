@@ -13,7 +13,7 @@ use leptos::ev;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 
-use crate::api::{self, Labels, Overview, Period, Problem, Resource};
+use crate::api::{self, Labels, Overview, Period, Problem, Resource, State};
 use crate::data::Model;
 use crate::names;
 use parts::Icon;
@@ -45,8 +45,10 @@ pub struct Shared {
     /// The filters of the event list. An empty kind is an event without one.
     pub connector: RwSignal<Option<String>>,
     pub kind: RwSignal<Option<String>>,
-    /// The finding that is open.
-    pub finding: RwSignal<Option<i64>>,
+    /// The state that the list of incidents shows.
+    pub state: RwSignal<State>,
+    /// The incident that is open.
+    pub incident: RwSignal<Option<i64>>,
 }
 
 impl Shared {
@@ -70,7 +72,8 @@ impl Shared {
             tip: RwSignal::new(None),
             connector: RwSignal::new(None),
             kind: RwSignal::new(None),
-            finding: RwSignal::new(None),
+            state: RwSignal::new(State::Waiting),
+            incident: RwSignal::new(None),
         }
     }
 
@@ -92,8 +95,14 @@ impl Shared {
         self.page.set(Page::Events);
     }
 
-    pub fn show_finding(self, number: i64) {
-        self.finding.set(Some(number));
+    pub fn show_incidents(self, state: State) {
+        self.state.set(state);
+        self.incident.set(None);
+        self.page.set(Page::Incidents);
+    }
+
+    pub fn show_incident(self, number: i64) {
+        self.incident.set(Some(number));
         self.page.set(Page::Incidents);
     }
 }
@@ -218,7 +227,7 @@ fn Screens(address: RwSignal<String>, connected: RwSignal<Option<bool>>) -> impl
             let answer = api::disconnect().await;
             if answer.is_ok() {
                 shared.overview.set(None);
-                shared.finding.set(None);
+                shared.incident.set(None);
                 connected.set(Some(false));
             }
             shared.problem.set(answer.err());
@@ -228,7 +237,7 @@ fn Screens(address: RwSignal<String>, connected: RwSignal<Option<bool>>) -> impl
         view! {
             <button aria-current=move || (shared.page.get() == page).then_some("page")
                 on:click=move |_| {
-                    shared.finding.set(None);
+                    shared.incident.set(None);
                     shared.page.set(page);
                 }>
                 <Icon path=icon/>{name}

@@ -244,6 +244,7 @@ pub mod tests {
                 "rules":[
                     {{"name":"first","reads":["login_failed"],"creates":"repeated","findings":3,"bars":[3],"waiting":0,"skipped":null}},
                     {{"name":"second","reads":["repeated"],"creates":"x","findings":0,"bars":[0],"waiting":0,"skipped":null}}],
+                "incidents":{{"waiting":0,"running":0,"resolved":0,"bars":[0]}},
                 "names":{{"connectors":{{"generic-alert":{{"name":"Alerts"}}}},"kinds":{{}},"rules":{{}}}}}}"#
             ))
         };

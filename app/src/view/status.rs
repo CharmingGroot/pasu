@@ -8,8 +8,8 @@ use leptos::prelude::*;
 use super::moving::{calm, on_leave, rolling, Moving};
 use super::parts::{Bars, Icon, Live, Periods, Recent};
 use super::wide::{Region, Wide};
-use super::{Page, Shared};
-use crate::api::{self, Finding, Overview, Resource};
+use super::Shared;
+use crate::api::{self, Incident, Overview, Resource};
 use crate::data::{sum, Model};
 use crate::layout::{columns, Frame, Key, Layout, Row, REST_KINDS, REST_RULES};
 use crate::motion::{ease, Moment, Ribbon};
@@ -25,7 +25,6 @@ const TAIL: usize = 7;
 const RAIL: f64 = 64.0;
 /// How long a region takes to open. The same as in the styles.
 const TURN: Duration = Duration::from_millis(480);
-const STATES: [&str; 3] = ["대기", "실행 중", "해결"];
 
 #[derive(Clone, Copy)]
 struct Act {
@@ -193,15 +192,15 @@ fn Flows(act: Act, wide: RwSignal<Option<Region>>) -> impl IntoView {
     };
     let cols = move || columns(frame.get().width);
     let ends = move |at: usize| 100.0 + at as f64 * ((frame.get().height - 160.0) / 2.0).min(150.0);
-    // Until the server keeps incidents, every result waits.
-    let findings = move || {
-        let model = shared.model;
-        model.with(|model| model.rules.iter().map(|rule| rule.findings).sum::<u64>() as i64)
-    };
     // A new result counts when it has reached the incidents.
-    let waiting = Memo::new(move |before: Option<&i64>| match before {
+    let counts = Memo::new(move |before: Option<&[i64; 3]>| match before {
         Some(before) if !moment.get().risen() => *before,
-        _ => findings(),
+        _ => shared.overview.with(|overview| {
+            overview.as_ref().map_or([0; 3], |overview| {
+                let total = &overview.incidents;
+                [total.waiting, total.running, total.resolved]
+            })
+        }),
     });
     let widen = move |region: Region, x: Signal<f64>| {
         view! {
@@ -274,20 +273,20 @@ fn Flows(act: Act, wide: RwSignal<Option<Region>>) -> impl IntoView {
                 <Item key act faded=Signal::derive(move || faded(&[key])) x=Signal::derive(move || cols().rules)
                     width=Signal::derive(move || cols().incidents - cols().rules - 56.0)/>
             </For>
-            {STATES.into_iter().enumerate().map(|(at, name)| view! {
+            {names::STATES.into_iter().enumerate().map(|(at, (state, name, _))| view! {
                 <g class="k" role="button" tabindex="0" aria-label=name
                     transform=move || format!("translate({:.1} {:.1})", cols().incidents + 34.0, ends(at))
-                    on:keydown=move |event| if event.key() == "Enter" { shared.page.set(Page::Incidents) }
-                    on:click=move |event| { event.stop_propagation(); shared.page.set(Page::Incidents) }>
+                    on:keydown=move |event| if event.key() == "Enter" { shared.show_incidents(state) }
+                    on:click=move |event| { event.stop_propagation(); shared.show_incidents(state) }>
                     <rect class="hit" x="-16" y="-38" width=move || (frame.get().width - cols().incidents - 36.0).min(230.0) height="76" rx="8"/>
                     <circle r="6.5" stroke-width="2" stroke=if at == 2 { "var(--ok)" } else { "var(--text)" }
                         fill=["var(--text)", "none", "var(--ok)"][at]/>
                     <text class="s" x="28" y="-14">{name}</text>
                     // A new element slides in.
-                    {move || {
-                        let count = if at == 0 { waiting.get() } else { 0 };
-                        view! { <text class="big" x="26" y="24">{number(count)}</text> }
-                    }}
+                    {
+                        let count = Memo::new(move |_| counts.get()[at]);
+                        move || view! { <text class="big" x="26" y="24">{number(count.get())}</text> }
+                    }
                 </g>
             }).collect_view()}
         </svg>
@@ -559,7 +558,7 @@ fn Sums() -> impl IntoView {
             .filter(|flow| flow.kind.is_some())
             .map(|flow| &flow.bars))
     });
-    let found = bars(|one| sum(one.rules.iter().map(|rule| &rule.bars)));
+    let found = bars(|one| one.incidents.bars.clone());
     let one = move |name: &'static str, values: Memo<Vec<i64>>, color: &'static str| {
         let total = rolling(Signal::derive(move || {
             values.with(|values| values.iter().sum())
@@ -611,18 +610,16 @@ fn RuleDetail(id: String, open: RwSignal<Option<Key>>) -> impl IntoView {
                 .unwrap_or_default()
         })
     });
-    let findings = RwSignal::new(Vec::<Finding>::new());
+    let incidents = RwSignal::new(Vec::<Incident>::new());
     api::poll(
         || {
-            Some(Resource::Findings {
+            Some(Resource::Incidents {
+                state: None,
                 before: None,
                 limit: 200,
             })
         },
-        move |mut answer: Vec<Finding>| {
-            answer.sort_by_key(|one| -one.last_at);
-            findings.set(answer);
-        },
+        move |answer| incidents.set(answer),
     );
     let title = shared.rule(&id);
     view! {
@@ -630,7 +627,7 @@ fn RuleDetail(id: String, open: RwSignal<Option<Key>>) -> impl IntoView {
         <div class="d1">
             <h2>{title}</h2>
             <div class="mt">
-                <p><span>"인시던트"</span><b>{move || rule.with(|rule| rule.as_ref().map(|rule| number(rule.findings)))}</b></p>
+                <p><span>"결과"</span><b>{move || rule.with(|rule| rule.as_ref().map(|rule| number(rule.findings)))}</b></p>
                 <p><span>"상관분석 중"</span><b>{move || rule.with(|rule| rule.as_ref().map(|rule| number(rule.waiting)))}</b></p>
             </div>
             {move || rule.with(|rule| rule.as_ref().and_then(|rule| rule.skipped.clone()))
@@ -653,12 +650,12 @@ fn RuleDetail(id: String, open: RwSignal<Option<Key>>) -> impl IntoView {
         <div class="d3">
             <h3>"최근 인시던트"</h3>
             <ul class="re">
-                {move || findings.with(|findings| {
-                    let rows: Vec<_> = findings.iter().filter(|one| one.rule == id && one.merged_into.is_none()).take(5)
+                {move || incidents.with(|incidents| {
+                    let rows: Vec<_> = incidents.iter().filter(|one| one.rules.contains(&id)).take(5)
                         .map(|one| {
                             let number = one.number;
                             view! {
-                                <li><button on:click=move |_| shared.show_finding(number)>
+                                <li><button on:click=move |_| shared.show_incident(number)>
                                     <time>{time(one.last_at)}</time><span>{entity(&one.entity).to_owned()}</span>
                                 </button></li>
                             }

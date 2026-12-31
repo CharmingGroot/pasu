@@ -158,7 +158,7 @@ impl Correlation {
             let times = events.filter_map(|id| times.get(id.as_str()).copied());
             change.last_at = times.max().unwrap_or(as_of);
         }
-        store.save_findings(&changes, as_of, input.seq)?;
+        store.save_findings(&changes, as_of, input.seq, now)?;
         drop(store);
         let matches = [matches, evaluation.matches].concat();
         let waiting = self.detector.waiting(&input.events, &matches, as_of);
