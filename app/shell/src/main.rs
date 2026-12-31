@@ -3,6 +3,8 @@
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+#[cfg(target_os = "macos")]
+mod menu;
 mod saved;
 mod server;
 
@@ -135,22 +137,26 @@ fn main() {
             std::process::exit(2);
         }
     };
-    tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![
-            known, connect, disconnect, read, change
-        ])
-        .setup(move |app| {
-            let directory = app.path().app_config_dir()?;
-            // Without the keychain, the app asks for the token.
-            let server = given.or_else(|| saved::load(&directory).ok().flatten());
-            app.manage(Connection {
-                server: Mutex::new(server.map(Arc::new)),
-                directory,
-            });
-            Ok(())
-        })
-        .run(tauri::generate_context!())
-        .expect("the window could not be opened");
+    let app = tauri::Builder::default();
+    #[cfg(target_os = "macos")]
+    let app = app
+        .menu(menu::new)
+        .on_menu_event(|app, event| menu::chosen(app, event.id().as_ref()));
+    app.invoke_handler(tauri::generate_handler![
+        known, connect, disconnect, read, change
+    ])
+    .setup(move |app| {
+        let directory = app.path().app_config_dir()?;
+        // Without the keychain, the app asks for the token.
+        let server = given.or_else(|| saved::load(&directory).ok().flatten());
+        app.manage(Connection {
+            server: Mutex::new(server.map(Arc::new)),
+            directory,
+        });
+        Ok(())
+    })
+    .run(tauri::generate_context!())
+    .expect("the window could not be opened");
 }
 
 #[cfg(test)]

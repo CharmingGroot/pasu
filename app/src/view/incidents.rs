@@ -91,15 +91,10 @@ pub fn List(state: Signal<Option<State>>) -> impl IntoView {
             .overview
             .with(|overview| overview.as_ref().map_or(0, |overview| overview.since))
     });
-    let icons = move |rule: &str| {
-        shared.model.with(|model| {
-            model
-                .rules
-                .iter()
-                .find(|one| one.id == rule)
-                .map(|one| one.icons.clone())
-                .unwrap_or_default()
-        })
+    let shown = move || {
+        let mut incidents = incidents.get()?;
+        incidents.retain(|one| one.state != State::Resolved || one.state_since >= since.get());
+        Some(incidents)
     };
     view! {
         <div class="tw cases" class:all=move || state.get().is_none()>
@@ -108,36 +103,53 @@ pub fn List(state: Signal<Option<State>>) -> impl IntoView {
                 {move || state.get().is_none().then(|| view! { <span>"상태"</span> })}
                 <span>"이벤트"</span><span>"마지막 이벤트"</span>
             </div>
-            {move || incidents.with(|incidents| {
-                let Some(incidents) = incidents else { return ().into_any() };
-                let any = state.get().is_none();
-                let rows: Vec<_> = incidents
-                    .iter()
-                    .filter(|one| one.state != State::Resolved || one.state_since >= since.get())
-                    .map(|one| {
-                        let at = one.number;
-                        view! {
-                            <button class="tr" on:click=move |_| shared.show_incident(at)>
-                                <span class="ics">
-                                    <em class="bundle">{icons(one.rule()).into_iter().take(3).map(|icon| view! { <i><Icon path=icon/></i> }).collect_view()}</em>
-                                    <b>{shared.rule(one.rule())}</b>
-                                </span>
-                                <span>{entity(&one.entity).to_owned()}</span>
-                                <Severity id=one.severity.clone()/>
-                                {any.then(|| view! { <Mark state=one.state/> })}
-                                <span>{number(one.event_count)}</span>
-                                <span class="u">{time(one.last_at)}</span>
-                            </button>
-                        }
-                    })
-                    .collect();
-                if rows.is_empty() {
-                    view! { <p class="no">"없음"</p> }.into_any()
-                } else {
-                    rows.into_any()
-                }
-            })}
+            // A row that did not change stays, with the focus on it.
+            <For each=move || shown().unwrap_or_default() key=Incident::clone let:one>
+                <Row one any=state.get_untracked().is_none()/>
+            </For>
+            {move || shown().is_some_and(|shown| shown.is_empty()).then(|| view! { <p class="no">"없음"</p> })}
         </div>
+    }
+}
+
+#[component]
+fn Row(one: Incident, any: bool) -> impl IntoView {
+    let shared = expect_context::<Shared>();
+    let at = one.number;
+    let node = NodeRef::<leptos::html::Button>::new();
+    if shared.left.get_untracked() == Some(at) {
+        shared.left.set(None);
+        request_animation_frame(move || {
+            if let Some(node) = node.try_get_untracked().flatten() {
+                let _ = node.focus();
+            }
+        });
+    }
+    let rule = one.rule().to_owned();
+    let name = {
+        let rule = rule.clone();
+        move || shared.rule(&rule)
+    };
+    let icons = move || {
+        shared.model.with(|model| {
+            let known = model.rules.iter().find(|one| one.id == rule);
+            let icons = known.map(|one| one.icons.clone()).unwrap_or_default();
+            icons
+                .into_iter()
+                .take(3)
+                .map(|icon| view! { <i><Icon path=icon/></i> })
+                .collect_view()
+        })
+    };
+    view! {
+        <button class="tr" node_ref=node on:click=move |_| shared.show_incident(at)>
+            <span class="ics"><em class="bundle">{icons}</em><b>{name}</b></span>
+            <span>{entity(&one.entity).to_owned()}</span>
+            <Severity id=one.severity.clone()/>
+            {any.then(|| view! { <Mark state=one.state/> })}
+            <span>{number(one.event_count)}</span>
+            <span class="u">{time(one.last_at)}</span>
+        </button>
     }
 }
 
@@ -153,7 +165,10 @@ fn Detail(number: i64) -> impl IntoView {
             }
         },
     );
-    let back = move || shared.incident.set(None);
+    let back = move || {
+        shared.left.set(Some(number));
+        shared.incident.set(None);
+    };
     let choosing = RwSignal::new(false);
     let refused = RwSignal::new(None::<&'static str>);
     let escaped = window_event_listener(ev::keydown, move |event| {
@@ -206,7 +221,7 @@ fn Steps(
             // The page can be closed, or show another state by now.
             let _ = busy.try_set(false);
             let _ = refused.try_set(answer.err().map(api::Problem::text));
-            shared.tick.update(|tick| *tick = tick.wrapping_add(1));
+            shared.refresh();
         });
     };
     let other = match state {
