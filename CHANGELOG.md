@@ -110,6 +110,15 @@ All notable changes to pasu are documented here. The format follows
   names that the screen shows. `GET /v1/flows` counts what was found by
   connector and kind. Events can also be narrowed by `period`. Whole numbers
   in an event no longer end in `.0`.
+- **`pasu-server` keeps assets, and the desktop app shows them as a graph.** A
+  connector with `assets` in its `connector.yaml` describes devices, accounts
+  and agents instead of events, and `asset-list` reads them from a CSV file.
+  Records of several sources with the same MAC address or name become one
+  asset. A device that a source should know and does not have, one with
+  different names and two with the same name are pointed out. The page of an
+  asset has what fails with it, the values of each source and its incidents.
+  `GET /v1/assets` and `GET /v1/assets/{number}` answer the same. The database
+  moves to schema 7.
 - **The main screen of the desktop app is one graph.** Lines join kinds to
   the rules that read them and rules to the states of their incidents. A
   region that opens grows to the whole width with its trends, and the others
