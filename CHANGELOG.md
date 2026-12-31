@@ -80,6 +80,11 @@ All notable changes to pasu are documented here. The format follows
 
 ### Added
 
+- **The main screen of the desktop app is one graph.** Lines join kinds to
+  the rules that read them and rules to the states of their incidents. A
+  region that opens grows to the whole width with its trends, and the others
+  leave. What is selected looks the same on every screen. `GET /v1/overview`
+  returns `incidents` by state for each rule.
 - **The desktop app has a menu bar and shortcuts on macOS.** Pages, periods,
   back and refresh have keys, and the arrow keys choose a row of a list.
 - **`pasu-server` keeps incidents.** Results of the rules about one entity

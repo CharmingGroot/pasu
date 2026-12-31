@@ -14,6 +14,8 @@ pub const COUNT: f64 = 600.0;
 pub const LINK: f64 = 450.0;
 pub const RISE: f64 = 900.0;
 pub const FLASH: f64 = 1100.0;
+/// The columns move to the region that opens.
+pub const SPREAD: f64 = 480.0;
 /// When a result reaches the incidents.
 pub const RISEN: f64 = TRAVEL + LINK + RISE;
 const END: f64 = RISEN + 100.0;
@@ -63,6 +65,11 @@ impl Ribbon {
         let ((x0, x1), (y0, y1)) = (self.x, self.y);
         let mid = (x0 + x1) / 2.0;
         format!("M{x0:.1} {y0:.1}C{mid:.1} {y0:.1} {mid:.1} {y1:.1} {x1:.1} {y1:.1}")
+    }
+
+    /// The same line between other columns.
+    pub fn between(self, x: (f64, f64)) -> Self {
+        Self { x, ..self }
     }
 
     fn at(&self, k: f64) -> (f64, f64, f64) {

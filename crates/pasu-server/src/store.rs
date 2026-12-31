@@ -10,7 +10,7 @@ use sqlite::{Connection, OpenFlags, State, Statement};
 
 use crate::detect::Match;
 use crate::event::{Event, Millis, Outcome, Raw};
-pub use incidents::{IncidentTotal, Stepped};
+pub use incidents::{IncidentTotal, StateCount, Stepped};
 
 const APPLICATION: i64 = 0x5053_5256;
 const BUSY_TIMEOUT_MS: usize = 5_000;
@@ -279,6 +279,7 @@ pub struct Totals {
     /// The last receipt of each connector, however long ago.
     pub last_received: BTreeMap<String, Millis>,
     pub incidents: IncidentTotal,
+    pub incidents_by_rule: BTreeMap<String, StateCount>,
 }
 
 pub struct Store {
@@ -865,6 +866,7 @@ impl Store {
             totals.last_received.insert(rows.read(0)?, rows.read(1)?);
         }
         totals.incidents = self.incident_total(bars)?;
+        totals.incidents_by_rule = self.incidents_by_rule(bars.since)?;
         Ok(totals)
     }
 

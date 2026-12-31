@@ -208,6 +208,7 @@ async fn the_overview_joins_what_arrived_with_what_is_configured() {
             "reads": ["login_failed"],
             "creates": "repeated_login_failures",
             "findings": 0,
+            "incidents": {"waiting": 0, "running": 0, "resolved": 0},
             "bars": vec![0; 13],
             "waiting": 1,
             "candidates": 0,
@@ -310,6 +311,21 @@ async fn an_incident_is_read_and_changed() {
             &incidents["resolved"]
         ),
         (&json!(0), &json!(0), &json!(1))
+    );
+    let counts: Vec<_> = overview["rules"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|rule| (rule["name"].as_str().unwrap(), &rule["incidents"]))
+        .collect();
+    let none = json!({"waiting": 0, "running": 0, "resolved": 0});
+    let one = json!({"waiting": 0, "running": 0, "resolved": 1});
+    assert_eq!(
+        counts,
+        [
+            ("generic-alert-login-after-failures", &none),
+            ("generic-alert-repeated-login-failures", &one)
+        ]
     );
 }
 
