@@ -2,6 +2,7 @@
 
 mod events;
 mod flows;
+mod handling;
 mod incidents;
 mod keys;
 mod moving;
@@ -96,6 +97,14 @@ impl Shared {
 
     pub fn rule(self, id: &str) -> String {
         self.names.with(|names| names.rule(id))
+    }
+
+    pub fn playbook(self, id: &str) -> String {
+        self.names.with(|names| names.playbook(id))
+    }
+
+    pub fn action(self, id: &str) -> (String, &'static str) {
+        self.names.with(|names| names.action(id))
     }
 
     pub fn refresh(self) {

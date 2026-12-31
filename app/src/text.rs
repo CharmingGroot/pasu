@@ -68,10 +68,15 @@ pub fn time(at: i64) -> String {
 
 /// How long something took.
 pub fn length(milliseconds: i64) -> String {
-    match milliseconds / 1000 {
-        seconds @ ..60 => format!("{seconds}초"),
-        seconds @ 60..3600 => format!("{}분 {}초", seconds / 60, seconds % 60),
-        seconds => format!("{}시간 {}분", seconds / 3600, seconds % 3600 / 60),
+    let seconds = milliseconds / 1000;
+    let (large, small, units) = match seconds {
+        ..60 => return format!("{seconds}초"),
+        60..3600 => (seconds / 60, seconds % 60, ("분", "초")),
+        3600.. => (seconds / 3600, seconds % 3600 / 60, ("시간", "분")),
+    };
+    match small {
+        0 => format!("{large}{}", units.0),
+        _ => format!("{large}{} {small}{}", units.0, units.1),
     }
 }
 
@@ -132,6 +137,7 @@ mod tests {
         assert_eq!(length(59_999), "59초");
         assert_eq!(length(61_000), "1분 1초");
         assert_eq!(length(7_260_000), "2시간 1분");
+        assert_eq!(length(1_800_000), "30분");
     }
 
     #[test]

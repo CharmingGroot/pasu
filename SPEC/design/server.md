@@ -32,8 +32,9 @@
 | `/v1/findings/{번호}` | `GET` | 상관분석 결과 하나와 근거 이벤트(최대 200건) | 구현 |
 | `/v1/status`, `/v1/version` | `GET` | 서버 상태, API 버전 | 구현 |
 | `/v1/incidents` | `GET` | 인시던트 목록. `state`와 `q`로 좁힐 수 있음([검색](#검색)) | 구현 |
-| `/v1/incidents/{번호}` | `GET`, `PATCH` | 인시던트 하나와 근거 이벤트(최대 200건), 처리 기록. 상태와 판정 변경([인시던트 저장](#인시던트-저장)) | 구현 |
-| `/v1/incidents/{번호}/runs` | `POST` | 플레이북 실행 | 제안 |
+| `/v1/incidents/{번호}` | `GET`, `PATCH` | 인시던트 하나와 근거 이벤트(최대 200건), 처리 기록, 조건이 맞는 플레이북(`plans`)과 실행한 플레이북(`runs`). 상태와 판정 변경([인시던트 저장](#인시던트-저장)) | 구현 |
+| `/v1/incidents/{번호}/runs` | `POST` | 플레이북 승인과 실행. `{"playbook": …, "plan": …}` | 구현 |
+| `/v1/incidents/{번호}/runs/{번호}/steps/{번호}` | `PATCH` | 사람이 정하는 단계의 상태. `{"from": "pending", "state": "done"}` | 구현 |
 
 ### 검색
 
@@ -64,6 +65,38 @@
 - 빈 로그 한 건은 전송할 때 2바이트지만 메모리에서는 수백 바이트를 차지함. 원본의 수를 먼저 세어 상한을 넘으면 해석하지 않고, 해석은 한 번에 요청 하나씩 함.
 - 토큰은 본문을 읽기 전에 확인함.
 - 기본 커넥터: `pasu-decisions`(pasu의 판정), `otel-agent`(생성형 AI 규약을 따르는 에이전트의 도구와 모델 호출). 도구의 인자와 결과는 공통 이벤트에 넣지 않지만, 보내는 쪽이 스팬에 넣으면 원본에는 저장됨.
+
+### 플레이북의 요청
+
+커넥터에 동작을 요청하는 방식은 [Standard Webhooks](https://www.standardwebhooks.com/) 규격의 서명한 HTTP `POST` 하나임. 제품마다 다른 API는 받는 쪽의 중계 프로그램이 맡고, pasu에는 제품별 코드를 두지 않음.
+
+```yaml
+connectors:
+  - bundle: connectors/identity
+    token_file: secrets/identity-token
+    actions:
+      url: https://identity.example/pasu
+      secret_file: secrets/identity-actions   # whsec_로 시작하는 base64, 24바이트 이상
+```
+
+```json
+{"type": "identity.lock-user",
+ "data": {"incident": 7, "run": 3, "step": 1, "target": "user", "values": ["deploy"]}}
+```
+
+- 헤더 `webhook-id`는 단계마다 하나이고 다시 보낼 때도 같음. 받는 쪽은 이 번호로 중복 실행을 막아야 함. `webhook-timestamp`와 `webhook-signature`로 위조와 재전송을 확인함.
+- 받는 쪽은 동작을 마친 뒤 2xx로 응답함.
+
+| 응답 | 처리 |
+|---|---|
+| 2xx | 완료 |
+| 연결하지 못함, 429, 503 | 실행하지 않은 것이 분명하므로 간격을 두고 네 번까지 다시 보냄 |
+| 20초 안에 응답이 없음, 502, 504 | 실행했는지 알 수 없음. 다시 보내지 않고 사람에게 맡김 |
+| 그 밖의 응답 | 실패 |
+
+- 단계를 "보냄"으로 저장한 뒤에 보냄. 응답을 받기 전에 서버가 멈추면 다시 시작할 때 "확인 필요"가 됨. 같은 차단을 두 번 실행하지 않기 위함임.
+- 이 컴퓨터가 아닌 주소는 https여야 함. 리다이렉트를 따르지 않고 프록시를 사용하지 않음. 주소는 설정 파일에만 있고 이벤트나 API로 바꿀 수 없음.
+- 동시에 최대 8건을 보냄. 응답이 느린 커넥터가 다른 커넥터를 막지 않음.
 
 ### 현황의 집계
 

@@ -1,0 +1,419 @@
+//! A playbook from the approval of a person to the end, with a connector that
+//! answers as a test wants it.
+
+use std::collections::VecDeque;
+use std::path::Path;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use axum::body::Body;
+use axum::extract::State;
+use axum::http::{header, HeaderMap, Request, StatusCode};
+use axum::routing::post;
+use axum::Router;
+use pasu_server::api::{router, App};
+use pasu_server::bus::Bus;
+use pasu_server::config::Config;
+use pasu_server::correlate::Correlation;
+use pasu_server::ingest::Source;
+use pasu_server::names::Names;
+use pasu_server::normalize::Connector;
+use pasu_server::respond::{self, Responder};
+use pasu_server::store::Store;
+use pasu_server::token::Token;
+use pasu_server::webhook::{self, Endpoint};
+use pasu_server::worker::step;
+use pasu_server::{ingest, log};
+use serde_json::{json, Value};
+use tokio::sync::watch;
+use tower::ServiceExt;
+
+const API: &str = "api-token-api-token-api-token-api-token";
+const SECRET: &str = "whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw";
+const MINUTE: i64 = 60_000;
+const PLAYBOOK: &str = "
+name: box-stop
+when: {rules: {any: [box-burst]}}
+steps:
+  - {run: box.block, on_failure: continue}
+  - {run: box.lock}
+  - {manual: 확인}
+verify: {quiet_for: 30m}
+";
+
+/// The requests that came, and the answers that are left to give.
+#[derive(Default)]
+struct Receiver {
+    requests: Vec<(HeaderMap, Value)>,
+    answers: VecDeque<u16>,
+}
+
+type Shared = Arc<Mutex<Receiver>>;
+
+async fn receive(State(all): State<Shared>, headers: HeaderMap, body: String) -> StatusCode {
+    let mut all = all.lock().unwrap();
+    let body = serde_json::from_str(&body).unwrap();
+    all.requests.push((headers, body));
+    let code = all.answers.pop_front().unwrap_or(204);
+    StatusCode::from_u16(code).unwrap()
+}
+
+struct Server {
+    app: Arc<App>,
+    receiver: Shared,
+    responder: Arc<Responder>,
+    dir: tempfile::TempDir,
+}
+
+fn bundle(dir: &Path, playbook: &str) -> Connector {
+    let shipped = Path::new(env!("CARGO_MANIFEST_DIR")).join("connectors/generic-alert");
+    let bundle = dir.join("box");
+    std::fs::create_dir_all(bundle.join("rules")).unwrap();
+    std::fs::create_dir_all(bundle.join("playbooks")).unwrap();
+    for file in ["normalize.yaml", "classifier.yaml", "examples.yaml"] {
+        std::fs::copy(shipped.join(file), bundle.join(file)).unwrap();
+    }
+    let write = |file: &str, text: &str| std::fs::write(bundle.join(file), text).unwrap();
+    write(
+        "connector.yaml",
+        "name: box\nversion: '1'\ngroup: external\nrecords: one\nevent_id: /id
+actions: {block: {target: src_ip}, lock: {target: user}}\n",
+    );
+    write(
+        "rules/burst.yaml",
+        "rules:
+  - id: box-burst
+    events: [{as: one, kind: login_failed, count: {gte: 3}, span: 5m}]
+    relate: [{same: host, of: [one]}]
+    emit: {kind: burst, entity: one, keep: [host]}\n",
+    );
+    write("playbooks/stop.yaml", playbook);
+    Connector::load(&bundle).unwrap()
+}
+
+impl Server {
+    async fn new(answers: &[u16]) -> Self {
+        let receiver = Shared::default();
+        receiver.lock().unwrap().answers = answers.iter().copied().collect();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/actions", listener.local_addr().unwrap());
+        let routes = Router::new()
+            .route("/actions", post(receive))
+            .with_state(Arc::clone(&receiver));
+        tokio::spawn(async move { axum::serve(listener, routes).await });
+
+        let dir = tempfile::tempdir().unwrap();
+        let store = Arc::new(Mutex::new(Store::open(&dir.path().join("db")).unwrap()));
+        let source = Source {
+            connector: bundle(dir.path(), PLAYBOOK),
+            token: Token::new("sender-token-sender-token-sender-token").unwrap(),
+            silent_after: None,
+            actions: Some(Endpoint::new(&url, SECRET).unwrap()),
+        };
+        let sources = Arc::new([("box".to_owned(), source)].into());
+        let detector = Config::detector(&sources).unwrap();
+        let (playbooks, warnings) = Config::playbooks(&sources, &detector).unwrap();
+        assert_eq!(warnings, [""; 0]);
+        let responder = Arc::new(Responder {
+            store: Arc::clone(&store),
+            sources: Arc::clone(&sources),
+            client: webhook::client().unwrap(),
+        });
+        let app = Arc::new(App {
+            bus: Bus::new(Arc::clone(&store), 100),
+            store,
+            sources,
+            correlation: Arc::new(Correlation::new(detector, 60)),
+            names: Names::default(),
+            playbooks: Arc::new(playbooks),
+            respond: Arc::default(),
+            token: Token::new(API).unwrap(),
+            started_at: log::now(),
+        });
+        Self {
+            app,
+            receiver,
+            responder,
+            dir,
+        }
+    }
+
+    /// Receives alerts about failed logins, each with an address, and
+    /// evaluates them.
+    fn failures(&self, ids: &[&str], minute: i64) {
+        let source = &self.app.sources["box"];
+        for id in ids {
+            let body = json!({"id": id, "message": "Failed login", "host": "web-01",
+                "source_ip": format!("192.0.2.{id}"), "user": "deploy"});
+            let at = START + minute * MINUTE;
+            let body = body.to_string();
+            ingest::accept(&source.connector, &self.app.bus, body.as_bytes(), at)
+                .ok()
+                .unwrap();
+        }
+        while step(&self.app.bus, &self.app.sources).unwrap() > 0 {}
+        self.evaluate(minute + 2);
+    }
+
+    fn evaluate(&self, minute: i64) {
+        let now = START + minute * MINUTE;
+        self.app.correlation.step(&self.app.store, now).unwrap();
+    }
+
+    async fn call(&self, method: &str, path: &str, body: Value) -> (StatusCode, Value) {
+        let request = Request::builder()
+            .method(method)
+            .uri(format!("/v1/incidents/{path}"))
+            .header(header::AUTHORIZATION, format!("Bearer {API}"))
+            .body(Body::from(body.to_string()))
+            .unwrap();
+        let response = router(Arc::clone(&self.app))
+            .oneshot(request)
+            .await
+            .unwrap();
+        let status = response.status();
+        let bytes = axum::body::to_bytes(response.into_body(), usize::MAX);
+        let body = serde_json::from_slice(&bytes.await.unwrap());
+        (status, body.unwrap_or(Value::Null))
+    }
+
+    async fn incident(&self) -> Value {
+        self.call("GET", "1", Value::Null).await.1
+    }
+
+    async fn approve(&self) -> (StatusCode, Value) {
+        let plan = self.incident().await["plans"][0]["id"].clone();
+        let body = json!({"playbook": "box-stop", "plan": plan});
+        self.call("POST", "1/runs", body).await
+    }
+
+    async fn decide(&self, step: i64, from: &str, state: &str) -> StatusCode {
+        let path = format!("1/runs/1/steps/{step}");
+        let body = json!({"from": from, "state": state});
+        self.call("PATCH", &path, body).await.0
+    }
+
+    /// Lets the server work until the step is in the state.
+    async fn work(&self, step: usize, state: &str) -> Value {
+        let (stop, stopped) = watch::channel(false);
+        let wake = Arc::clone(&self.app.respond);
+        let working = tokio::spawn(respond::run(Arc::clone(&self.responder), wake, stopped));
+        let mut run = Value::Null;
+        for _ in 0..200 {
+            run = self.incident().await["runs"][0].clone();
+            if run["steps"][step - 1]["state"] == state {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        stop.send(true).unwrap();
+        working.await.unwrap();
+        assert_eq!(run["steps"][step - 1]["state"], state, "{run}");
+        self.incident().await
+    }
+
+    fn requests(&self) -> Vec<(HeaderMap, Value)> {
+        self.receiver.lock().unwrap().requests.clone()
+    }
+}
+
+const START: i64 = 1_800_000_000_000;
+
+#[tokio::test]
+async fn an_approved_playbook_runs_to_the_end() {
+    let server = Server::new(&[503, 204, 200]).await;
+    server.failures(&["1", "2", "3"], 0);
+    let incident = server.incident().await;
+    let plan = &incident["plans"][0];
+    assert_eq!(plan["playbook"], "box-stop");
+    assert_eq!(plan["steps"][0]["action"], "box.block");
+    assert_eq!(
+        plan["steps"][0]["values"],
+        json!(["192.0.2.1", "192.0.2.2", "192.0.2.3"])
+    );
+    assert_eq!(plan["steps"][1]["values"], json!(["deploy"]));
+    assert_eq!(plan["steps"][2]["text"], "확인");
+
+    // Another address: what the person saw is no longer what would happen.
+    let seen = json!({"playbook": "box-stop", "plan": plan["id"]});
+    server.failures(&["4"], 1);
+    let (status, _) = server.call("POST", "1/runs", seen).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    let plan = server.incident().await["plans"][0]["id"].clone();
+    let body = json!({"playbook": "box-stop", "plan": plan});
+    let (status, run) = server.call("POST", "1/runs", body.clone()).await;
+    assert_eq!(
+        (status, &run["state"]),
+        (StatusCode::CREATED, &json!("running"))
+    );
+
+    // Approved twice.
+    let (status, _) = server.call("POST", "1/runs", body).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+
+    let incident = server.work(2, "done").await;
+    assert_eq!(incident["incident"]["state"], "running");
+    assert_eq!(incident["incident"]["run"]["done"], 2);
+    assert_eq!(incident["plans"], json!([]));
+    let requests = server.requests();
+    assert_eq!(requests.len(), 3);
+    // Sent again with the same id.
+    assert_eq!(requests[0].0["webhook-id"], requests[1].0["webhook-id"]);
+    assert_ne!(requests[1].0["webhook-id"], requests[2].0["webhook-id"]);
+    assert_eq!(
+        requests[2].1,
+        json!({"type": "box.lock", "data": {"incident": 1, "run": 1, "step": 2,
+            "target": "user", "values": ["deploy"]}})
+    );
+
+    assert_eq!(
+        server.decide(3, "done", "pending").await,
+        StatusCode::BAD_REQUEST
+    );
+    assert_eq!(
+        server.decide(2, "pending", "done").await,
+        StatusCode::CONFLICT
+    );
+    assert_eq!(
+        server.decide(4, "pending", "done").await,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(server.decide(3, "pending", "done").await, StatusCode::OK);
+    let run = &server.incident().await["runs"][0];
+    assert_eq!(run["state"], "watching");
+    let who: Vec<_> = run["changes"].as_array().unwrap().iter().collect();
+    assert_eq!(who.len(), 3);
+    assert_eq!(who[2]["actor"], "person");
+}
+
+#[tokio::test]
+async fn a_step_that_fails_stops_the_run_unless_it_may() {
+    // The first step may fail, the second not.
+    let server = Server::new(&[404, 500, 204]).await;
+    server.failures(&["1", "2", "3"], 0);
+    server.approve().await;
+    let incident = server.work(2, "failed").await;
+    let run = &incident["runs"][0];
+    assert_eq!(run["steps"][0]["state"], "failed");
+    assert_eq!(run["steps"][0]["reason"], "status_404");
+    assert_eq!(run["state"], "stopped");
+    assert_eq!(incident["incident"]["state"], "waiting");
+    let changes = incident["changes"].as_array().unwrap();
+    assert_eq!(changes.last().unwrap()["actor"], "playbook");
+
+    // A person sends it again, and the run goes on from there.
+    assert_eq!(server.decide(2, "failed", "pending").await, StatusCode::OK);
+    let incident = server.work(2, "done").await;
+    assert_eq!(incident["incident"]["state"], "running");
+    assert_eq!(server.requests().len(), 3);
+}
+
+#[tokio::test]
+async fn a_step_without_an_answer_is_not_sent_again() {
+    let server = Server::new(&[204]).await;
+    server.failures(&["1", "2", "3"], 0);
+    server.approve().await;
+    // The server stops after the step was marked and before the answer.
+    let taken = server.app.store.lock().unwrap().take_steps(8, START);
+    assert_eq!(taken.unwrap().len(), 1);
+    let incident = server.work(1, "unknown").await;
+    assert_eq!(incident["runs"][0]["steps"][0]["reason"], "interrupted");
+    assert_eq!(incident["runs"][0]["state"], "stopped");
+    assert_eq!(incident["incident"]["state"], "waiting");
+    assert!(server.requests().is_empty());
+
+    // A person found that it was carried out.
+    assert_eq!(server.decide(1, "unknown", "done").await, StatusCode::OK);
+    server.work(2, "done").await;
+    assert_eq!(server.requests().len(), 1);
+}
+
+#[tokio::test]
+async fn a_person_takes_an_incident_back() {
+    let server = Server::new(&[]).await;
+    server.failures(&["1", "2", "3"], 0);
+    server.approve().await;
+    let back = json!({"from": "running", "state": "waiting"});
+    assert_eq!(server.call("PATCH", "1", back).await.0, StatusCode::OK);
+    let incident = server.incident().await;
+    assert_eq!(incident["runs"][0]["state"], "stopped");
+    assert_eq!(incident["plans"][0]["playbook"], "box-stop");
+    assert!(server
+        .app
+        .store
+        .lock()
+        .unwrap()
+        .take_steps(8, START)
+        .unwrap()
+        .is_empty());
+    // Goes on where it was.
+    assert_eq!(server.decide(1, "pending", "pending").await, StatusCode::OK);
+    server.work(2, "done").await;
+}
+
+/// A run whose steps are over at a minute.
+async fn watched(minute: i64) -> Server {
+    let server = Server::new(&[]).await;
+    server.failures(&["1", "2", "3"], 0);
+    server.approve().await;
+    server.work(2, "done").await;
+    let done = serde_json::from_value(json!({"from": "pending", "state": "done"})).unwrap();
+    let now = START + minute * MINUTE;
+    let mut store = server.app.store.lock().unwrap();
+    store.decide_step(1, 1, 3, done, now).unwrap();
+    drop(store);
+    server
+}
+
+#[tokio::test]
+async fn an_incident_that_stays_quiet_is_resolved() {
+    let server = watched(10).await;
+    for (minute, state) in [(39, "running"), (45, "resolved")] {
+        server.evaluate(minute);
+        server
+            .app
+            .store
+            .lock()
+            .unwrap()
+            .settle_runs(START + minute * MINUTE)
+            .unwrap();
+        let incident = server.incident().await["incident"].clone();
+        assert_eq!(incident["state"], state, "{minute}");
+        assert_eq!(incident["verdict"] == "undecided", state == "resolved");
+    }
+    assert_eq!(server.incident().await["runs"][0]["state"], "finished");
+}
+
+#[tokio::test]
+async fn an_incident_that_happens_again_waits_for_a_person() {
+    // Longer after the last event than results are joined otherwise.
+    let server = watched(100).await;
+    server.failures(&["7", "8", "9"], 110);
+    server
+        .app
+        .store
+        .lock()
+        .unwrap()
+        .settle_runs(START + 112 * MINUTE)
+        .unwrap();
+    let incident = server.incident().await;
+    assert_eq!(incident["incident"]["state"], "waiting");
+    assert_eq!(incident["incident"]["event_count"], 6);
+    assert_eq!(incident["runs"][0]["state"], "recurred");
+    assert_eq!(server.requests().len(), 2);
+    assert!(server.dir.path().exists());
+}
+
+#[test]
+fn a_playbook_can_only_use_what_there_is() {
+    let check = |text: &str, usable: bool| {
+        let dir = tempfile::tempdir().unwrap();
+        let connector = bundle(dir.path(), text);
+        pasu_server::playbook::Playbooks::new(&[(&connector, usable)], &[])
+            .map(|(_, warnings)| warnings.join("\n"))
+    };
+    let refused = check(&PLAYBOOK.replace("box.lock", "box.open"), true).unwrap_err();
+    assert!(refused.contains("playbooks/stop.yaml: no connector has the action `box.open`"));
+    let odd = check(PLAYBOOK, false).unwrap();
+    assert!(odd.contains("no rule `box-burst`") && odd.contains("`box.lock` has no address"));
+}

@@ -39,11 +39,13 @@ impl Server {
             connector: Connector::load(&bundle).unwrap(),
             token: Token::new(SENDER).unwrap(),
             silent_after: Some(60_000),
+            actions: None,
         };
         let sources = [("generic-alert".to_owned(), source)].into();
         let detector = Config::detector(&sources).unwrap();
         let connectors = sources.values().map(|source: &Source| &source.connector);
-        let (names, _) = Names::new(connectors, &detector.rules());
+        let (playbooks, _) = Config::playbooks(&sources, &detector).unwrap();
+        let (names, _) = Names::new(connectors, &detector.rules(), &playbooks);
         Self {
             app: Arc::new(App {
                 bus: Bus::new(Arc::clone(&store), max_pending),
@@ -51,6 +53,8 @@ impl Server {
                 sources: Arc::new(sources),
                 correlation: Arc::new(Correlation::new(detector, 60)),
                 names,
+                playbooks: Arc::new(playbooks),
+                respond: Arc::default(),
                 token: Token::new(API).unwrap(),
                 started_at: log::now(),
             }),

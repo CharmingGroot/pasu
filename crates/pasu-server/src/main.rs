@@ -8,9 +8,10 @@ use pasu_server::bus::Bus;
 use pasu_server::config::Config;
 use pasu_server::correlate::{self, Correlation};
 use pasu_server::names::Names;
+use pasu_server::respond::{self, Responder};
 use pasu_server::store::{restore, verify, Store};
 use pasu_server::token::Token;
-use pasu_server::{log, worker};
+use pasu_server::{log, webhook, worker};
 use serde_json::json;
 use tokio::sync::{watch, Notify};
 
@@ -67,8 +68,11 @@ fn main() -> Result<()> {
                     println!("warning: {}: {warning}", source.connector.name());
                 }
             }
+            let (playbooks, warnings) =
+                Config::playbooks(&sources, &detector).map_err(|error| anyhow!(error))?;
             let connectors = sources.values().map(|source| &source.connector);
-            for warning in Names::new(connectors, &detector.rules()).1 {
+            let (_, more) = Names::new(connectors, &detector.rules(), &playbooks);
+            for warning in warnings.into_iter().chain(more) {
                 println!("warning: {warning}");
             }
             Ok(())
@@ -97,12 +101,21 @@ async fn serve(config: &Config) -> Result<()> {
     let sources = Arc::new(config.sources(&token).map_err(|error| anyhow!(error))?);
     let detector = Config::detector(&sources).map_err(|error| anyhow!(error))?;
     let connectors = sources.values().map(|source| &source.connector);
-    let (names, _) = Names::new(connectors, &detector.rules());
+    let (playbooks, _) = Config::playbooks(&sources, &detector).map_err(|error| anyhow!(error))?;
+    let (names, _) = Names::new(connectors, &detector.rules(), &playbooks);
     let correlation = Arc::new(Correlation::new(detector, config.lateness_seconds));
     let store = Store::open(&config.database).context("the database")?;
     let store = Arc::new(Mutex::new(store));
     let bus = Bus::new(Arc::clone(&store), config.max_pending);
 
+    // Before the work: a server that cannot start asks no connector to act.
+    let listener = tokio::net::TcpListener::bind(config.listen)
+        .await
+        .with_context(|| format!("listen on {}", config.listen))?;
+    log::info(
+        "listening",
+        json!({"address": listener.local_addr()?.to_string()}),
+    );
     let (stop, stopped) = watch::channel(false);
     let normalized = Arc::new(Notify::new());
     let normalizer = tokio::spawn(worker::normalize(
@@ -115,6 +128,16 @@ async fn serve(config: &Config) -> Result<()> {
         Arc::clone(&correlation),
         Arc::clone(&store),
         normalized,
+        stopped.clone(),
+    ));
+    let wake = Arc::new(Notify::new());
+    let responder = tokio::spawn(respond::run(
+        Arc::new(Responder {
+            store: Arc::clone(&store),
+            sources: Arc::clone(&sources),
+            client: webhook::client().context("the client for actions")?,
+        }),
+        Arc::clone(&wake),
         stopped,
     ));
 
@@ -124,16 +147,11 @@ async fn serve(config: &Config) -> Result<()> {
         sources,
         correlation,
         names,
+        playbooks: Arc::new(playbooks),
+        respond: wake,
         token,
         started_at: log::now(),
     });
-    let listener = tokio::net::TcpListener::bind(config.listen)
-        .await
-        .with_context(|| format!("listen on {}", config.listen))?;
-    log::info(
-        "listening",
-        json!({"address": listener.local_addr()?.to_string()}),
-    );
     axum::serve(listener, router(app))
         .with_graceful_shutdown(terminated())
         .await?;
@@ -142,6 +160,7 @@ async fn serve(config: &Config) -> Result<()> {
     let _ = stop.send(true);
     normalizer.await.context("normalization")?;
     correlator.await.context("correlation")?;
+    responder.await.context("playbooks")?;
     log::info("stopped", json!({}));
     Ok(())
 }

@@ -1,5 +1,5 @@
-//! What a screen calls connectors, kinds of events and rules. Everything else
-//! uses their ids. A thing without a name is shown by its id.
+//! What a screen calls connectors, kinds of events, rules, playbooks and
+//! actions. Everything else uses their ids. A thing without a name is shown by its id.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::detect::RuleInfo;
 use crate::normalize::Connector;
+use crate::playbook::Playbooks;
 
 const MAX_NAME: usize = 60;
 const MAX_ICON: usize = 32;
@@ -29,6 +30,11 @@ pub struct Bundle {
     kinds: BTreeMap<String, Label>,
     #[serde(default)]
     rules: BTreeMap<String, Label>,
+    #[serde(default)]
+    playbooks: BTreeMap<String, Label>,
+    /// By the name in `connector.yaml`.
+    #[serde(default)]
+    actions: BTreeMap<String, Label>,
 }
 
 impl Bundle {
@@ -36,6 +42,7 @@ impl Bundle {
         let bundle: Self = yaml_serde::from_str(text).map_err(|error| error.to_string())?;
         let one = bundle.connector.iter().map(|label| ("connector", label));
         let many = bundle.kinds.iter().chain(&bundle.rules);
+        let many = many.chain(&bundle.playbooks).chain(&bundle.actions);
         for (id, label) in one.chain(many.map(|(id, label)| (id.as_str(), label))) {
             label.check().map_err(|reason| format!("{id}: {reason}"))?;
         }
@@ -73,6 +80,9 @@ pub struct Names {
     pub connectors: BTreeMap<String, Label>,
     pub kinds: BTreeMap<String, Label>,
     pub rules: BTreeMap<String, Label>,
+    pub playbooks: BTreeMap<String, Label>,
+    /// By `connector.action`.
+    pub actions: BTreeMap<String, Label>,
 }
 
 impl Names {
@@ -82,6 +92,7 @@ impl Names {
     pub fn new<'a>(
         connectors: impl IntoIterator<Item = &'a Connector>,
         rules: &[RuleInfo],
+        playbooks: &Playbooks,
     ) -> (Self, Vec<String>) {
         let connectors: Vec<_> = connectors.into_iter().collect();
         let kinds: BTreeSet<&String> = connectors
@@ -113,6 +124,19 @@ impl Names {
                     warnings.push(format!("{from}: names.yaml: there is no rule `{id}`"));
                 }
                 out.rules.entry(id.clone()).or_insert_with(|| label.clone());
+            }
+            for (id, label) in &names.playbooks {
+                if !playbooks.names().contains(&id.as_str()) {
+                    warnings.push(format!("{from}: names.yaml: there is no playbook `{id}`"));
+                }
+                let known = out.playbooks.entry(id.clone());
+                known.or_insert_with(|| label.clone());
+            }
+            for (id, label) in &names.actions {
+                if !connector.actions().contains_key(id) {
+                    warnings.push(format!("{from}: names.yaml: there is no action `{id}`"));
+                }
+                out.actions.insert(format!("{from}.{id}"), label.clone());
             }
         }
         (out, warnings)

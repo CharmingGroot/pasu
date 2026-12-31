@@ -8,3 +8,5 @@ kinds:
 rules:
   generic-alert-login-after-failures: { name: 연속 실패 뒤 로그인 }
   generic-alert-repeated-login-failures: { name: 반복된 로그인 실패 }
+playbooks:
+  generic-alert-check-login: { name: 로그인 확인 }

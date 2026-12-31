@@ -8,7 +8,7 @@ use serde::Serialize;
 use super::search::{bind, incident_condition};
 use super::{count, numbered, Bars, Error, Page, Store, Transaction};
 use crate::event::{Event, Millis, Severity};
-use crate::incident::{Actor, Change, Incident, State, Step, JOIN_WITHIN};
+use crate::incident::{Actor, Change, Incident, State, Step, Verdict, JOIN_WITHIN};
 use crate::search::Search;
 
 pub(super) const TABLES: &str = "
@@ -181,6 +181,7 @@ impl Store {
         Ok(found.into_iter().collect())
     }
 
+    /// One that is watched takes everything new about its entity, however late.
     fn open_incident(
         &self,
         finding: i64,
@@ -190,7 +191,9 @@ impl Store {
         let mut row = self.db.prepare(
             "SELECT number FROM incident
              WHERE entity=(SELECT entity FROM finding WHERE number=?) AND state<>'resolved'
-             AND last_at>=? AND first_at<=? ORDER BY number LIMIT 1",
+             AND (last_at>=? OR EXISTS(
+                 SELECT 1 FROM run WHERE incident=incident.number AND run.state='watching'))
+             AND first_at<=? ORDER BY number LIMIT 1",
         )?;
         row.bind((1, finding))?;
         row.bind((2, first.saturating_sub(JOIN_WITHIN)))?;
@@ -311,32 +314,46 @@ impl Store {
         if incident.state != step.from {
             return Ok(Stepped::Elsewhere);
         }
+        self.put(number, step.to, step.verdict, actor, now)?;
+        self.halt_run(number, step.to, now)?;
+        let incident = self.incident(number)?;
+        tx.commit()?;
+        Ok(incident.map_or(Stepped::Unknown, |one| Stepped::Done(Box::new(one))))
+    }
+
+    /// Puts an incident into a state and records it, if it is a change. The
+    /// caller has a transaction.
+    pub(super) fn put(
+        &self,
+        number: i64,
+        state: State,
+        verdict: Option<Verdict>,
+        actor: Actor,
+        now: Millis,
+    ) -> Result<(), Error> {
         let mut update = self.db.prepare(
             "UPDATE incident SET state=?1,verdict=?2,
                  state_since=CASE state WHEN ?1 THEN state_since ELSE ?3 END
-             WHERE number=?4",
+             WHERE number=?4 AND (state<>?1 OR verdict IS NOT ?2)",
         )?;
-        let verdict = step.verdict.map(|one| text(&one)).transpose()?;
-        update.bind((1, text(&step.to)?.as_str()))?;
-        update.bind((2, verdict.as_deref()))?;
+        update.bind((1, text(&state)?.as_str()))?;
+        update.bind((2, verdict.map(|one| text(&one)).transpose()?.as_deref()))?;
         update.bind((3, now))?;
         update.bind((4, number))?;
         update.next()?;
         drop(update);
-        if (incident.state, incident.verdict) != (step.to, step.verdict) {
-            self.record(
-                number,
-                &Change {
-                    at: now,
-                    actor,
-                    state: step.to,
-                    verdict: step.verdict,
-                },
-            )?;
+        if self.db.change_count() == 0 {
+            return Ok(());
         }
-        let incident = self.incident(number)?;
-        tx.commit()?;
-        Ok(incident.map_or(Stepped::Unknown, |one| Stepped::Done(Box::new(one))))
+        self.record(
+            number,
+            &Change {
+                at: now,
+                actor,
+                state,
+                verdict,
+            },
+        )
     }
 
     pub fn incident(&self, number: i64) -> Result<Option<Incident>, Error> {
@@ -394,6 +411,7 @@ impl Store {
                 previous: rows.read(9)?,
                 rules: names,
                 event_count: rows.read(10)?,
+                run: self.progress_of(number)?,
             });
         }
         Ok(incidents)
@@ -482,14 +500,14 @@ impl Store {
 }
 
 /// The word that a value is stored as, the same as in an answer.
-fn text(value: &impl Serialize) -> Result<String, Error> {
+pub(super) fn text(value: &impl Serialize) -> Result<String, Error> {
     match serde_json::to_value(value)? {
         serde_json::Value::String(text) => Ok(text),
         other => Err(Error::Encoding(format!("{other} is no word"))),
     }
 }
 
-fn value<T: DeserializeOwned>(text: &str) -> Result<T, Error> {
+pub(super) fn value<T: DeserializeOwned>(text: &str) -> Result<T, Error> {
     Ok(serde_json::from_value(text.into())?)
 }
 

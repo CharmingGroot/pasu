@@ -6,6 +6,11 @@ api_token_file: secrets/api-token
 connectors:
   - bundle: /usr/share/pasu-server/connectors/generic-alert
     token_file: secrets/generic-alert-token
+    # Where playbooks ask this connector to act, for a bundle with `actions`.
+    # The secret is `whsec_` and the base64 of at least 24 random bytes.
+    # actions:
+    #   url: https://alerts.example/pasu
+    #   secret_file: secrets/generic-alert-actions
 
 # To listen on other addresses, put a proxy that ends TLS in front and state it.
 # listen: 0.0.0.0:8787

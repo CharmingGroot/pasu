@@ -6,7 +6,8 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 use tauri::Url;
 use ureq::http::Response;
-use ureq::{Agent, Body};
+use ureq::typestate::WithBody;
+use ureq::{Agent, Body, RequestBuilder};
 
 /// The version of the answers that this app reads.
 const API_VERSION: u64 = 1;
@@ -64,13 +65,39 @@ pub enum Verdict {
     Undecided,
 }
 
-/// The only thing that the page can change: the state of an incident.
+/// Changes the state of an incident.
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Step {
     pub from: State,
     pub state: State,
     pub verdict: Option<Verdict>,
+}
+
+/// Starts a playbook, if it is still the one that the page showed.
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Approval {
+    pub playbook: String,
+    pub plan: String,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StepState {
+    Pending,
+    Sending,
+    Done,
+    Failed,
+    Unknown,
+}
+
+/// Says what becomes of a step of a playbook.
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Decision {
+    pub from: StepState,
+    pub state: StepState,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize)]
@@ -227,10 +254,37 @@ impl Server {
     }
 
     pub fn change(&self, number: i64, step: &Step) -> Result<(), Problem> {
-        let url = self.base.join(&format!("v1/incidents/{number}"));
-        let body = serde_json::to_string(step).map_err(|_| Problem::Failed)?;
-        self.agent
-            .patch(url.map_err(|_| Problem::Failed)?.as_str())
+        let url = self.url(&format!("v1/incidents/{number}"))?;
+        self.send(self.agent.patch(url.as_str()), step)
+    }
+
+    pub fn start(&self, number: i64, approval: &Approval) -> Result<(), Problem> {
+        let url = self.url(&format!("v1/incidents/{number}/runs"))?;
+        self.send(self.agent.post(url.as_str()), approval)
+    }
+
+    pub fn decide(
+        &self,
+        number: i64,
+        run: i64,
+        step: i64,
+        decision: &Decision,
+    ) -> Result<(), Problem> {
+        let url = self.url(&format!("v1/incidents/{number}/runs/{run}/steps/{step}"))?;
+        self.send(self.agent.patch(url.as_str()), decision)
+    }
+
+    fn url(&self, path: &str) -> Result<Url, Problem> {
+        self.base.join(path).map_err(|_| Problem::Failed)
+    }
+
+    fn send(
+        &self,
+        request: RequestBuilder<WithBody>,
+        body: &impl Serialize,
+    ) -> Result<(), Problem> {
+        let body = serde_json::to_string(body).map_err(|_| Problem::Failed)?;
+        request
             .header("Authorization", format!("Bearer {}", self.token))
             .header("Content-Type", "application/json")
             .send(body)
@@ -240,7 +294,7 @@ impl Server {
     }
 
     fn get(&self, path: &str, query: &[(&str, String)]) -> Result<String, Problem> {
-        let mut url = self.base.join(path).map_err(|_| Problem::Failed)?;
+        let mut url = self.url(path)?;
         if !query.is_empty() {
             url.query_pairs_mut().extend_pairs(query);
         }
@@ -255,7 +309,7 @@ impl Server {
 
 fn answered(mut response: Response<Body>) -> Result<String, Problem> {
     match response.status().as_u16() {
-        200 => response
+        200 | 201 => response
             .body_mut()
             .with_config()
             .limit(MAX_ANSWER)
@@ -395,6 +449,28 @@ mod tests {
         assert!(asked[0].starts_with("PATCH /v1/incidents/3 "));
         assert!(asked[0]
             .ends_with(r#"{"from":"running","state":"resolved","verdict":"false_positive"}"#));
+    }
+
+    #[test]
+    fn a_playbook_is_started_as_it_was_shown() {
+        let (address, asked) = answer(vec!["201 {}", "200 {}", "409 {}"]);
+        let server = Server::new(&address, "t").unwrap();
+        let approval = Approval {
+            playbook: "box-stop".into(),
+            plan: "0a".into(),
+        };
+        let decision = Decision {
+            from: StepState::Unknown,
+            state: StepState::Done,
+        };
+        assert_eq!(server.start(3, &approval), Ok(()));
+        assert_eq!(server.decide(3, 5, 1, &decision), Ok(()));
+        assert_eq!(server.start(3, &approval), Err(Problem::Changed));
+        let asked = asked.join().unwrap();
+        assert!(asked[0].starts_with("POST /v1/incidents/3/runs "));
+        assert!(asked[0].ends_with(r#"{"playbook":"box-stop","plan":"0a"}"#));
+        assert!(asked[1].starts_with("PATCH /v1/incidents/3/runs/5/steps/1 "));
+        assert!(asked[1].ends_with(r#"{"from":"unknown","state":"done"}"#));
     }
 
     #[test]

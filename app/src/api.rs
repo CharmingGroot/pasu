@@ -131,6 +131,11 @@ pub struct Labels {
     pub connectors: BTreeMap<String, Label>,
     pub kinds: BTreeMap<String, Label>,
     pub rules: BTreeMap<String, Label>,
+    #[serde(default)]
+    pub playbooks: BTreeMap<String, Label>,
+    /// By `connector.action`.
+    #[serde(default)]
+    pub actions: BTreeMap<String, Label>,
 }
 
 #[derive(Clone, PartialEq, Deserialize)]
@@ -227,6 +232,9 @@ pub struct Incident {
     pub previous: Option<i64>,
     pub rules: Vec<String>,
     pub event_count: i64,
+    /// The last run of a playbook.
+    #[serde(default)]
+    pub run: Option<Progress>,
 }
 
 impl Incident {
@@ -249,6 +257,121 @@ pub struct IncidentStory {
     pub incident: Incident,
     pub events: Vec<Numbered>,
     pub changes: Vec<Change>,
+    /// The playbooks that fit, unless one is at work.
+    #[serde(default)]
+    pub plans: Vec<Plan>,
+    /// Oldest first.
+    #[serde(default)]
+    pub runs: Vec<Run>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RunState {
+    Running,
+    /// The steps are over, and nothing new may happen for a while.
+    Watching,
+    Stopped,
+    Recurred,
+    Finished,
+}
+
+#[derive(Clone, PartialEq, Eq, Hash, Deserialize)]
+pub struct Progress {
+    pub playbook: String,
+    pub state: RunState,
+    pub done: i64,
+    pub steps: i64,
+}
+
+#[derive(Clone, PartialEq, Deserialize)]
+pub struct Plan {
+    /// Another one when anything in the plan changes.
+    pub id: String,
+    pub playbook: String,
+    pub steps: Vec<Planned>,
+    pub quiet_for: Option<i64>,
+}
+
+#[derive(Clone, PartialEq, Deserialize)]
+pub struct Planned {
+    #[serde(flatten)]
+    pub task: Task,
+    /// Why the step cannot be done.
+    #[serde(default)]
+    pub problem: Option<String>,
+}
+
+#[derive(Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "snake_case", tag = "do")]
+pub enum Task {
+    Action {
+        /// `connector.action`
+        action: String,
+        target: String,
+        values: Vec<String>,
+    },
+    Manual {
+        text: String,
+    },
+}
+
+#[derive(Clone, PartialEq, Deserialize)]
+pub struct Run {
+    pub number: i64,
+    pub playbook: String,
+    pub state: RunState,
+    pub quiet_for: Option<i64>,
+    pub started_at: i64,
+    pub watched_from: Option<i64>,
+    pub steps: Vec<RunStep>,
+    pub changes: Vec<StepChange>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StepState {
+    Pending,
+    Sending,
+    Done,
+    Failed,
+    /// Sent, but not known whether it was carried out.
+    Unknown,
+}
+
+#[derive(Clone, PartialEq, Deserialize)]
+pub struct RunStep {
+    pub number: i64,
+    #[serde(flatten)]
+    pub task: Task,
+    /// The run goes on when the step fails.
+    pub keep_going: bool,
+    pub state: StepState,
+    pub reason: Option<String>,
+}
+
+impl Run {
+    /// The step that the run is at.
+    pub fn current(&self) -> Option<&RunStep> {
+        self.steps.iter().find(|step| match step.state {
+            StepState::Done => false,
+            StepState::Failed => !step.keep_going,
+            _ => true,
+        })
+    }
+
+    pub fn at_work(&self) -> bool {
+        matches!(self.state, RunState::Running | RunState::Watching)
+    }
+}
+
+#[derive(Clone, PartialEq, Deserialize)]
+pub struct StepChange {
+    pub at: i64,
+    pub actor: String,
+    pub step: i64,
+    pub state: StepState,
+    pub reason: Option<String>,
 }
 
 #[derive(Clone, Deserialize)]
@@ -321,6 +444,55 @@ pub async fn change(
         verdict,
     };
     call("change", &Change { number, step }).await.map(|_| ())
+}
+
+/// Starts a playbook as it was shown.
+pub async fn start(number: i64, plan: Plan) -> Result<(), Problem> {
+    #[derive(Serialize)]
+    struct Approval {
+        playbook: String,
+        plan: String,
+    }
+    #[derive(Serialize)]
+    struct Start {
+        number: i64,
+        approval: Approval,
+    }
+    let approval = Approval {
+        playbook: plan.playbook,
+        plan: plan.id,
+    };
+    call("start", &Start { number, approval }).await.map(|_| ())
+}
+
+/// Says what becomes of a step that is in the state `from`.
+pub async fn decide(
+    number: i64,
+    run: i64,
+    step: i64,
+    from: StepState,
+    state: StepState,
+) -> Result<(), Problem> {
+    #[derive(Serialize)]
+    struct Decision {
+        from: StepState,
+        state: StepState,
+    }
+    #[derive(Serialize)]
+    struct Decide {
+        number: i64,
+        run: i64,
+        step: i64,
+        decision: Decision,
+    }
+    let decision = Decision { from, state };
+    let decide = Decide {
+        number,
+        run,
+        step,
+        decision,
+    };
+    call("decide", &decide).await.map(|_| ())
 }
 
 /// Asks when the question changes and with every tick. An answer to an earlier

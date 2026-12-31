@@ -12,23 +12,25 @@ use axum::extract::{DefaultBodyLimit, FromRequestParts, Path, Request, State};
 use axum::http::request::Parts;
 use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post};
+use axum::routing::{get, patch, post};
 use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
-use tokio::sync::Semaphore;
+use tokio::sync::{Notify, Semaphore};
 
 use crate::bus::{lock, Bus, PublishError};
 use crate::correlate::Correlation;
 use crate::event::{Event, Millis};
-use crate::incident::{self, Actor, Step};
+use crate::incident::{self, Actor, Incident, Step};
 use crate::ingest::{self, accept, Refusal, Source};
 use crate::log;
 use crate::names::Names;
 use crate::otlp::{self, Encoding, Signal, Unusable};
 use crate::overview::{Overview, Period};
+use crate::playbook::{Plan, Playbooks};
+use crate::run::{Decision, RunState};
 use crate::search::Search;
-use crate::store::{Error, Filter, Page, Stepped, Store};
+use crate::store::{Error, Filter, Handled, Page, Stepped, Store};
 use crate::token::Token;
 
 /// Raised when an older client can no longer read the answers.
@@ -39,6 +41,8 @@ const MAX_PAGE: usize = 500;
 const MAX_FINDING_EVENTS: usize = 200;
 /// Changes that the answer for one incident has.
 const MAX_CHANGES: usize = 200;
+/// Runs that the answer for one incident has.
+const MAX_RUNS: usize = 20;
 const RETRY_AFTER_SECONDS: &str = "5";
 
 pub struct App {
@@ -47,6 +51,9 @@ pub struct App {
     pub sources: Arc<BTreeMap<String, Source>>,
     pub correlation: Arc<Correlation>,
     pub names: Names,
+    pub playbooks: Arc<Playbooks>,
+    /// Notified when a run has something to do.
+    pub respond: Arc<Notify>,
     pub token: Token,
     pub started_at: Millis,
 }
@@ -70,6 +77,11 @@ pub fn router(app: Arc<App>) -> Router {
         .route(
             "/v1/incidents/{number}",
             get(one_incident).patch(change_incident),
+        )
+        .route("/v1/incidents/{number}/runs", post(start_run))
+        .route(
+            "/v1/incidents/{number}/runs/{run}/steps/{step}",
+            patch(decide_step),
         )
         .route("/v1/candidates", get(candidates))
         .fallback(|| async { Failure(StatusCode::NOT_FOUND, "no such resource") })
@@ -501,7 +513,7 @@ async fn incidents(
 
 const NO_INCIDENT: Failure = Failure(StatusCode::NOT_FOUND, "no such incident");
 
-/// One incident with its first events and what was done.
+/// One incident with its first events, what was done and what can be done.
 async fn one_incident(
     State(app): State<Arc<App>>,
     headers: HeaderMap,
@@ -509,17 +521,120 @@ async fn one_incident(
 ) -> Result<Response, Failure> {
     authorize(&app, &headers)?;
     let number: i64 = number.parse().map_err(|_| NO_INCIDENT)?;
-    let (incident, events, changes) = stored(&app, move |store| {
-        Ok((
-            store.incident(number)?,
-            store.incident_events(number, MAX_FINDING_EVENTS)?,
-            store.incident_changes(number, MAX_CHANGES)?,
-        ))
+    let playbooks = Arc::clone(&app.playbooks);
+    let answer = stored(&app, move |store| {
+        let Some(incident) = store.incident(number)? else {
+            return Ok(None);
+        };
+        Ok(Some(json!({
+            "events": numbered(&store.incident_events(number, MAX_FINDING_EVENTS)?),
+            "changes": store.incident_changes(number, MAX_CHANGES)?,
+            "plans": plans(&playbooks, store, &incident)?,
+            "runs": store.runs(number, MAX_RUNS)?,
+            "incident": incident,
+        })))
     })
     .await?;
-    let incident = incident.ok_or(NO_INCIDENT)?;
-    let events = numbered(&events);
-    Ok(Json(json!({"incident": incident, "events": events, "changes": changes})).into_response())
+    Ok(Json(answer.ok_or(NO_INCIDENT)?).into_response())
+}
+
+/// None while a playbook is at work, and after the end.
+fn plans(playbooks: &Playbooks, store: &Store, incident: &Incident) -> Result<Vec<Plan>, Error> {
+    let at_work = incident
+        .run
+        .as_ref()
+        .is_some_and(|run| matches!(run.state, RunState::Running | RunState::Watching));
+    if at_work || incident.state == incident::State::Resolved {
+        return Ok(Vec::new());
+    }
+    let facts = store.facts(incident.number, playbooks.targets())?;
+    Ok(playbooks.plans(incident, &facts))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Approval {
+    playbook: String,
+    /// The id of the plan that the person saw.
+    plan: String,
+}
+
+/// Starts a playbook if its plan is still the one that was approved.
+async fn start_run(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    Path(number): Path<String>,
+    body: Bytes,
+) -> Result<Response, Failure> {
+    authorize(&app, &headers)?;
+    let number: i64 = number.parse().map_err(|_| NO_INCIDENT)?;
+    let approval: Approval = read_body(&body)?;
+    let playbooks = Arc::clone(&app.playbooks);
+    // One lock over all of it: nothing changes between the check and the start.
+    let started = stored(&app, move |store| {
+        let Some(incident) = store.incident(number)? else {
+            return Ok(Err(NO_INCIDENT));
+        };
+        let plans = plans(&playbooks, store, &incident)?;
+        let plan = plans.iter().find(|plan| plan.playbook == approval.playbook);
+        let Some(plan) = plan.filter(|plan| plan.id == approval.plan) else {
+            return Ok(Err(CHANGED));
+        };
+        if !plan.is_ready() {
+            return Ok(Err(Failure(
+                StatusCode::CONFLICT,
+                "a step of the playbook cannot be done",
+            )));
+        }
+        let handled = store.start_run(number, plan, log::now())?;
+        let run = store.runs(number, 1)?.pop();
+        Ok(done(handled).map(|()| run))
+    })
+    .await??;
+    app.respond.notify_one();
+    Ok((StatusCode::CREATED, Json(started)).into_response())
+}
+
+async fn decide_step(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    Path((number, run, step)): Path<(String, String, String)>,
+    body: Bytes,
+) -> Result<Response, Failure> {
+    authorize(&app, &headers)?;
+    let place = |text: String| text.parse::<i64>().map_err(|_| NO_STEP);
+    let (number, run, step) = (place(number)?, place(run)?, place(step)?);
+    let decision: Decision = read_body(&body)?;
+    decision
+        .check()
+        .map_err(|reason| Failure(StatusCode::BAD_REQUEST, reason))?;
+    let run = stored(&app, move |store| {
+        let handled = store.decide_step(number, run, step, decision, log::now())?;
+        let run = store.runs(number, 1)?.pop();
+        Ok(done(handled).map(|()| run))
+    })
+    .await??;
+    app.respond.notify_one();
+    Ok(Json(run).into_response())
+}
+
+const NO_STEP: Failure = Failure(StatusCode::NOT_FOUND, "no such step");
+const CHANGED: Failure = Failure(
+    StatusCode::CONFLICT,
+    "the incident or the playbook is not as it was",
+);
+
+fn done(handled: Handled) -> Result<(), Failure> {
+    match handled {
+        Handled::Done => Ok(()),
+        Handled::Elsewhere => Err(CHANGED),
+        Handled::Unknown => Err(NO_STEP),
+    }
+}
+
+fn read_body<T: serde::de::DeserializeOwned>(body: &Bytes) -> Result<T, Failure> {
+    serde_json::from_slice(body)
+        .map_err(|_| Failure(StatusCode::BAD_REQUEST, "the body cannot be read"))
 }
 
 async fn change_incident(
@@ -530,8 +645,7 @@ async fn change_incident(
 ) -> Result<Response, Failure> {
     authorize(&app, &headers)?;
     let number: i64 = number.parse().map_err(|_| NO_INCIDENT)?;
-    let step: Step = serde_json::from_slice(&body)
-        .map_err(|_| Failure(StatusCode::BAD_REQUEST, "the body cannot be read"))?;
+    let step: Step = read_body(&body)?;
     step.check()
         .map_err(|reason| Failure(StatusCode::BAD_REQUEST, reason))?;
     let now = log::now();

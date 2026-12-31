@@ -7,6 +7,7 @@ use pasu_server::detect::Detector;
 use pasu_server::event::{Event, Outcome, Raw, Severity, Value};
 use pasu_server::names::Names;
 use pasu_server::normalize::Connector;
+use pasu_server::playbook::Playbooks;
 use tempfile::TempDir;
 
 /// 2026-01-05T12:00:00Z
@@ -850,7 +851,13 @@ fn names(connectors: &[Connector]) -> (Names, Vec<String>) {
         .iter()
         .flat_map(|one| one.rules().to_vec())
         .collect();
-    Names::new(connectors, &Detector::new(&rules).unwrap().rules())
+    let rules = Detector::new(&rules).unwrap().rules();
+    let connectors: Vec<_> = connectors.iter().map(|one| (one, false)).collect();
+    let (playbooks, odd) = Playbooks::new(&connectors, &rules).unwrap();
+    let connectors = connectors.into_iter().map(|(one, _)| one);
+    let (names, mut warnings) = Names::new(connectors, &rules, &playbooks);
+    warnings.extend(odd);
+    (names, warnings)
 }
 
 #[test]
