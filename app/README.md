@@ -1,0 +1,59 @@
+# pasu desktop app
+
+Shows what a `pasu-server` received, what the events are and what the
+correlation rules found. The app contains its screens; the server only sends
+data.
+
+| Folder | Contents |
+|---|---|
+| `src/`, `style.css` | The screens, written with Leptos and compiled to WebAssembly |
+| `shell/` | The window, written with Tauri: requests to the server and the token |
+
+## Connection
+
+The app asks for the address of the server and its API token on the first
+start. The token goes into the keychain of the system, the address into the
+configuration folder of the app. An address must use `https`, except for a
+server on the same computer. The app reads version 1 of the API and says so
+when the server has another one.
+
+The screens never get the token and cannot name an address. They ask the window
+for one of the resources listed in `shell/src/server.rs`.
+
+For a server on the same computer, both can be given on the command line. They
+are not saved.
+
+```bash
+pasu-app --address http://127.0.0.1:8787 --token-file ./api.token
+```
+
+## Screens
+
+- **현황**: connectors, kinds of events, rules and incidents, with the number of
+  events that went from one to the other. The numbers are read every 5 seconds.
+- **인시던트**: results of the rules, each with its events and a graph of who
+  acted on what. The server does not keep states of incidents yet, so all of
+  them are shown as waiting.
+- **이벤트**: all events, newest first, narrowed by connector and kind.
+
+Names of the shipped connectors, kinds and rules are in `src/names.rs`. An id
+of any other bundle is shown as it is.
+
+## Build
+
+Needs the target `wasm32-unknown-unknown`, `trunk`, `tauri-cli` and the
+`wasm-bindgen` command in the version that `Cargo.toml` names.
+
+```bash
+cd app/shell
+cargo tauri build --bundles app
+```
+
+The result is not signed. The folder is a workspace of its own, so a build of
+the server or the guards does not compile it.
+
+```bash
+cd app
+cargo test
+cargo clippy -p pasu-app-ui --target wasm32-unknown-unknown -- -D warnings
+```

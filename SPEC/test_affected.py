@@ -52,7 +52,7 @@ class Narrowed(unittest.TestCase):
         self.assertNotIn("pasu-core", found.affected)
         self.assertEqual(
             sorted(found.jobs),
-            sorted(set(ALL) - {"package:pii-kr"}),
+            sorted(set(ALL) - {"app", "package:pii-kr"}),
         )
 
     def test_a_build_only_edge_is_followed(self):
@@ -74,6 +74,11 @@ class Narrowed(unittest.TestCase):
         self.assertFalse(found.full)
         self.assertEqual((found.changed, found.affected), ([], []))
         self.assertEqual(sorted(found.jobs), ["supply-chain"])
+
+    def test_the_desktop_app_selects_its_own_job(self):
+        found = run(["app/src/main.rs", "app/Cargo.lock"])
+        self.assertFalse(found.full, found.reasons)
+        self.assertEqual(sorted(found.jobs), ["app", "supply-chain"])
 
     def test_a_readme_inside_a_crate_is_a_change_to_that_crate(self):
         # It is packaged and its examples are compiled as tests.

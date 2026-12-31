@@ -35,6 +35,12 @@
   ],
   "conservative": ["pasu-core"],
   "jobs": {
+    "app": {
+      "crates": [],
+      "features": "defaults; a workspace of its own",
+      "inputs": ["app/**"],
+      "produces": "none"
+    },
     "check": {
       "crates": [
         "pasu-analyze",

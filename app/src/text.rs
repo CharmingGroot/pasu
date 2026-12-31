@@ -1,0 +1,138 @@
+//! Numbers, times and events as short texts.
+
+use wasm_bindgen::JsValue;
+
+use crate::api::Event;
+
+pub fn number(value: i64) -> String {
+    let digits = value.to_string();
+    let mut out = String::new();
+    for (i, digit) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(digit);
+    }
+    out
+}
+
+/// Cuts a name to about `width` pixels.
+pub fn short(name: &str, width: f64) -> String {
+    let mut used = 0.0;
+    for (at, letter) in name.char_indices() {
+        used += match letter {
+            ' ' => 4.0,
+            _ if letter.is_ascii() => 8.0,
+            _ => 13.0,
+        };
+        if used > width {
+            return format!("{}…", name[..at].trim_end());
+        }
+    }
+    name.to_owned()
+}
+
+fn date(at: i64) -> js_sys::Date {
+    js_sys::Date::new(&JsValue::from_f64(at as f64))
+}
+
+/// The time of the day, in the time zone of this computer.
+pub fn clock(at: i64) -> String {
+    let date = date(at);
+    format!("{:02}:{:02}", date.get_hours(), date.get_minutes())
+}
+
+pub fn day(at: i64) -> String {
+    let date = date(at);
+    format!("{}월 {}일", date.get_month() + 1, date.get_date())
+}
+
+/// The time alone for today, else with the date.
+pub fn time(at: i64) -> String {
+    let clock = format!("{}:{:02}", clock(at), date(at).get_seconds());
+    if day(at) == day(js_sys::Date::now() as i64) {
+        clock
+    } else {
+        format!("{} {clock}", day(at))
+    }
+}
+
+/// How long something took.
+pub fn length(milliseconds: i64) -> String {
+    match milliseconds / 1000 {
+        seconds @ ..60 => format!("{seconds}초"),
+        seconds @ 60..3600 => format!("{}분 {}초", seconds / 60, seconds % 60),
+        seconds => format!("{}시간 {}분", seconds / 3600, seconds % 3600 / 60),
+    }
+}
+
+/// The name in an entity such as `host:build-01`.
+pub fn entity(id: &str) -> &str {
+    match id.split_once(':') {
+        Some((field, name)) if event_field(field) => name,
+        _ => id,
+    }
+}
+
+fn event_field(name: &str) -> bool {
+    crate::names::SUBJECTS.iter().any(|(id, ..)| *id == name)
+}
+
+/// Who or what did it.
+pub fn actor(event: &Event) -> &str {
+    ["user", "run", "process", "src_ip", "host"]
+        .iter()
+        .find_map(|field| event.subject(field))
+        .unwrap_or("-")
+}
+
+/// What it was done to.
+pub fn target(event: &Event) -> String {
+    let value = |field: &str| event.values.get(field).map(plain);
+    if let Some(address) = event.subject("dst_ip") {
+        return value("dst_port").map_or(address.to_owned(), |port| format!("{address}:{port}"));
+    }
+    ["path", "tool", "model", "subject"]
+        .iter()
+        .find_map(|field| value(field))
+        .or_else(|| event.subject("host").map(str::to_owned))
+        .or_else(|| value("message"))
+        .unwrap_or_else(|| "-".to_owned())
+}
+
+pub fn plain(value: &serde_json::Value) -> String {
+    match value {
+        serde_json::Value::String(text) => text.clone(),
+        other => other.to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn numbers_and_names_are_short() {
+        assert_eq!(number(0), "0");
+        assert_eq!(number(999), "999");
+        assert_eq!(number(1_234_567), "1,234,567");
+        assert_eq!(short("connector", 100.0), "connector");
+        assert_eq!(short("a long name", 50.0), "a long…");
+        assert_eq!(entity("host:build-01"), "build-01");
+        assert_eq!(entity("2001:db8::1"), "2001:db8::1");
+        assert_eq!(length(59_999), "59초");
+        assert_eq!(length(61_000), "1분 1초");
+        assert_eq!(length(7_260_000), "2시간 1분");
+    }
+
+    #[test]
+    fn an_event_says_who_did_what() {
+        let event: Event = serde_json::from_str(
+            r#"{"id":"1","connector":"c","occurred_at":0,"severity":"info","class":null,
+            "subject":{"host":"h","user":null,"run":"r1","dst_ip":"10.0.0.1"},"values":{"dst_port":443,"path":"/x"}}"#,
+        )
+        .unwrap();
+        assert_eq!(actor(&event), "r1");
+        assert_eq!(target(&event), "10.0.0.1:443");
+    }
+}

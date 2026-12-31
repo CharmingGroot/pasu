@@ -1,0 +1,18 @@
+{
+  "productName": "pasu",
+  "identifier": "io.pasu.app",
+  "build": {
+    "beforeBuildCommand": { "script": "trunk build --release --locked --offline", "cwd": ".." },
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "withGlobalTauri": true,
+    "windows": [
+      { "title": "pasu", "width": 1440, "height": 900, "minWidth": 1024, "minHeight": 600, "backgroundColor": "#0b0d0f" }
+    ],
+    "security": {
+      "csp": "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; connect-src 'self' ipc: http://ipc.localhost; img-src 'self'"
+    }
+  },
+  "bundle": { "active": true, "targets": ["app"], "icon": ["icons/icon.png", "icons/icon.icns", "icons/icon.ico"] }
+}

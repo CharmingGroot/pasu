@@ -1,0 +1,223 @@
+//! All events, newest first, narrowed by connector and kind.
+
+use std::collections::BTreeMap;
+
+use leptos::prelude::*;
+use leptos::task::spawn_local;
+
+use super::parts::{Bars, Icon, Live, Periods};
+use super::Shared;
+use crate::api::{self, Event, Numbered, Resource};
+use crate::data::sum;
+use crate::names;
+use crate::text::{actor, number, plain, target, time};
+
+const PAGE: u32 = 100;
+
+#[component]
+pub fn Events() -> impl IntoView {
+    let shared = expect_context::<Shared>();
+    let events = RwSignal::new(BTreeMap::<i64, Event>::new());
+    let more = RwSignal::new(false);
+    let loading = RwSignal::new(false);
+    let open = RwSignal::new(None::<i64>);
+    let ask = move |before: Option<i64>| Resource::Events {
+        connector: shared.connector.get(),
+        kind: shared.kind.get(),
+        before,
+        limit: PAGE,
+    };
+    Effect::new(move |_| {
+        shared.connector.track();
+        shared.kind.track();
+        events.set(BTreeMap::new());
+        more.set(false);
+        open.set(None);
+    });
+    api::poll(
+        move || Some(ask(None)),
+        move |page: Vec<Numbered>| {
+            let full = page.len() == PAGE as usize;
+            events.update(|events| {
+                // More new events than one page: the older ones no longer join.
+                let joins = page.last().is_none_or(|last| {
+                    events
+                        .keys()
+                        .next_back()
+                        .is_some_and(|newest| *newest >= last.seq)
+                });
+                if !joins || events.is_empty() {
+                    events.clear();
+                    more.set(full);
+                }
+                events.extend(page.into_iter().map(|one| (one.seq, one.event)));
+            });
+        },
+    );
+    let older = move |_| {
+        let Some(first) = events.with_untracked(|events| events.keys().next().copied()) else {
+            return;
+        };
+        if loading.get_untracked() {
+            return;
+        }
+        loading.set(true);
+        let resource = untrack(|| ask(Some(first)));
+        spawn_local(async move {
+            let answer = api::read::<Vec<Numbered>>(&resource).await;
+            loading.try_set(false);
+            if untrack(|| events.try_get_untracked().is_none() || ask(Some(first)) != resource) {
+                return;
+            }
+            shared.problem.set(answer.as_ref().err().copied());
+            if let Ok(page) = answer {
+                more.set(page.len() == PAGE as usize);
+                events.update(|events| {
+                    events.extend(page.into_iter().map(|one| (one.seq, one.event)))
+                });
+            }
+        });
+    };
+
+    let fits = move |connector: &str, kind: Option<&str>| {
+        shared
+            .connector
+            .with(|wanted| wanted.as_deref().is_none_or(|wanted| wanted == connector))
+            && shared.kind.with(|wanted| {
+                wanted
+                    .as_deref()
+                    .is_none_or(|wanted| wanted == kind.unwrap_or(""))
+            })
+    };
+    let bars = Memo::new(move |_| {
+        shared.overview.with(|overview| {
+            overview.as_ref().map_or_else(Vec::new, |overview| {
+                sum(overview
+                    .flows
+                    .iter()
+                    .filter(|flow| fits(&flow.connector, flow.kind.as_deref()))
+                    .map(|flow| &flow.bars))
+            })
+        })
+    });
+    view! {
+        <main class="page" id="events">
+            <header><h1>"이벤트"</h1><Periods/><Live/></header>
+            <aside>
+                <Facet title="커넥터" chosen=shared.connector other=shared.kind connector=true/>
+                <Facet title="유형" chosen=shared.kind other=shared.connector connector=false/>
+            </aside>
+            <section>
+                <div class="hs">
+                    <b>{move || number(bars.with(|bars| bars.iter().sum()))}</b>
+                    <Bars values=bars height=64 axis=true/>
+                </div>
+                <div class="tw">
+                    <div class="tr th"><span>"시각"</span><span>"유형"</span><span>"누가"</span><span>"대상"</span><span>"심각도"</span></div>
+                    <For each=move || events.with(|events| events.keys().rev().copied().collect::<Vec<_>>()) key=|seq| *seq let:seq>
+                        {events.with_untracked(|events| events.get(&seq).cloned()).map(|event| view! { <Line seq event open/> })}
+                    </For>
+                    <Show when=move || more.get()>
+                        <button class="b more" disabled=loading on:click=older>"더 보기"</button>
+                    </Show>
+                </div>
+            </section>
+        </main>
+    }
+}
+
+/// Values of one column with their number of events. Pressing one again clears it.
+#[component]
+fn Facet(
+    title: &'static str,
+    chosen: RwSignal<Option<String>>,
+    other: RwSignal<Option<String>>,
+    connector: bool,
+) -> impl IntoView {
+    let shared = expect_context::<Shared>();
+    let rows = Memo::new(move |_| {
+        let mut counts: BTreeMap<String, i64> = BTreeMap::new();
+        shared.overview.with(|overview| {
+            for flow in overview.iter().flat_map(|overview| &overview.flows) {
+                let kind = flow.kind.clone().unwrap_or_default();
+                let (own, others) = if connector {
+                    (flow.connector.clone(), kind)
+                } else {
+                    (kind, flow.connector.clone())
+                };
+                if other.with(|other| other.as_ref().is_none_or(|other| *other == others)) {
+                    *counts.entry(own).or_default() += flow.events;
+                }
+            }
+        });
+        if let Some(chosen) = chosen.get() {
+            counts.entry(chosen).or_default();
+        }
+        let mut rows: Vec<_> = counts.into_iter().collect();
+        rows.sort_by_key(|(id, count)| (id.is_empty(), -count));
+        rows
+    });
+    view! {
+        <h3>{title}</h3>
+        {move || rows.get().into_iter().map(|(id, count)| {
+            let (name, icon) = if connector { names::connector(&id) } else { names::kind(&id) };
+            let pressed = chosen.with(|chosen| chosen.as_ref() == Some(&id));
+            view! {
+                <button class="fa" aria-pressed=pressed.to_string()
+                    on:click=move |_| chosen.set((!pressed).then(|| id.clone()))>
+                    <Icon path=icon/><span>{name}</span><small>{number(count)}</small>
+                </button>
+            }
+        }).collect_view()}
+    }
+}
+
+#[component]
+pub fn Severity(id: String) -> impl IntoView {
+    let (name, level) = names::severity(&id);
+    view! { <span class=format!("sv v{level}")><i></i>{name}</span> }
+}
+
+#[component]
+fn Line(seq: i64, event: Event, open: RwSignal<Option<i64>>) -> impl IntoView {
+    let (name, icon) = names::kind(event.kind());
+    let shown = move || open.get() == Some(seq);
+    let (who, what) = (actor(&event).to_owned(), target(&event));
+    let severity = event.severity.clone();
+    view! {
+        <button class="tr" class:on=shown aria-expanded=move || shown().to_string()
+            on:click=move |_| open.update(|open| *open = (*open != Some(seq)).then_some(seq))>
+            <span class="u">{time(event.occurred_at)}</span>
+            <span class="ics"><Icon path=icon/>{name}</span>
+            <span>{who}</span>
+            <span>{what}</span>
+            <Severity id=severity/>
+        </button>
+        {move || shown().then(|| view! { <Fields event=event.clone()/> })}
+    }
+}
+
+#[component]
+pub fn Fields(event: Event) -> impl IntoView {
+    let techniques = event
+        .class
+        .as_ref()
+        .map(|class| class.techniques.join(", "))
+        .filter(|text| !text.is_empty());
+    let subjects = names::SUBJECTS.iter().filter_map(|(field, name, _)| {
+        Some(((*name).to_owned(), event.subject(field)?.to_owned()))
+    });
+    let values = event
+        .values
+        .iter()
+        .map(|(name, value)| (name.clone(), plain(value)));
+    let rows: Vec<_> = [("커넥터".to_owned(), names::connector(&event.connector).0)]
+        .into_iter()
+        .chain(techniques.map(|text| ("ATT&CK 기법".to_owned(), text)))
+        .chain(subjects)
+        .chain(values)
+        .collect();
+    view! {
+        <dl class="fl">{rows.into_iter().map(|(name, value)| view! { <dt>{name}</dt><dd>{value}</dd> }).collect_view()}</dl>
+    }
+}
