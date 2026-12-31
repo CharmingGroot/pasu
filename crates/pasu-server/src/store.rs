@@ -1,6 +1,7 @@
 //! The only module that uses SQLite. One process owns the file.
 
 mod incidents;
+mod search;
 
 use std::collections::BTreeMap;
 use std::fs::{File, OpenOptions, TryLockError};
@@ -10,6 +11,7 @@ use sqlite::{Connection, OpenFlags, State, Statement};
 
 use crate::detect::Match;
 use crate::event::{Event, Millis, Outcome, Raw};
+use crate::search::Search;
 pub use incidents::{IncidentTotal, StateCount, Stepped};
 
 const APPLICATION: i64 = 0x5053_5256;
@@ -236,6 +238,9 @@ pub struct Filter {
     pub connector: Option<String>,
     /// Empty for events that no classification rule applied to.
     pub kind: Option<String>,
+    pub since: Option<Millis>,
+    /// Goes from the start of the page only so far back.
+    pub search: Option<Search>,
 }
 
 /// Equal parts of a period, to show how a number changed.
@@ -254,6 +259,33 @@ impl Bars {
     /// The part a time belongs to. A sender can give a time after the period.
     fn index(self, part: i64) -> usize {
         usize::try_from(part).unwrap_or(0).min(self.count - 1)
+    }
+
+    /// Adds a number of events to the last flow, or to a new one when their
+    /// connector and kind are others. No kind is empty here.
+    fn add(
+        self,
+        flows: &mut Vec<Flow>,
+        (connector, kind): (String, String),
+        part: i64,
+        events: i64,
+    ) {
+        let kind = (!kind.is_empty()).then_some(kind);
+        let known = flows
+            .last()
+            .is_some_and(|flow| flow.connector == connector && flow.kind == kind);
+        if !known {
+            flows.push(Flow {
+                connector,
+                kind,
+                events: 0,
+                bars: self.empty(),
+            });
+        }
+        if let Some(flow) = flows.last_mut() {
+            flow.events += events;
+            flow.bars[self.index(part)] += events;
+        }
     }
 }
 
@@ -555,6 +587,18 @@ impl Store {
             Some("") => sql += "event.kind IS NULL AND ",
             Some(_) => sql += "event.kind=?4 AND ",
         }
+        if filter.since.is_some() {
+            sql += "event.occurred_at>=?5 AND ";
+        }
+        if let Some(search) = &filter.search {
+            sql += &search::event_condition(search);
+        }
+        if filter.since.is_some() || filter.search.is_some() {
+            sql += &format!(
+                "event.seq>min(?1,(SELECT max(seq) FROM event)+1)-{}-1 AND ",
+                search::REACH
+            );
+        }
         // Read in the order of the number that both tables have, whichever
         // of them the filter narrows.
         sql += &page.sql(if filter.connector.is_some() {
@@ -569,6 +613,12 @@ impl Store {
         }
         if let Some(kind) = filter.kind.as_deref().filter(|kind| !kind.is_empty()) {
             rows.bind((4, kind))?;
+        }
+        if let Some(since) = filter.since {
+            rows.bind((5, since))?;
+        }
+        if let Some(search) = &filter.search {
+            search::bind(&mut rows, search, false)?;
         }
         numbered(&mut rows)
     }
@@ -827,25 +877,8 @@ impl Store {
             if quarantined > 0 {
                 *totals.quarantined.entry(connector.clone()).or_default() += quarantined;
             }
-            if events == 0 {
-                continue;
-            }
-            let kind = (!kind.is_empty()).then_some(kind);
-            let known = totals
-                .flows
-                .last()
-                .is_some_and(|flow| flow.connector == connector && flow.kind == kind);
-            if !known {
-                totals.flows.push(Flow {
-                    connector,
-                    kind,
-                    events: 0,
-                    bars: bars.empty(),
-                });
-            }
-            if let Some(flow) = totals.flows.last_mut() {
-                flow.events += events;
-                flow.bars[bars.index(rows.read(2)?)] += events;
+            if events > 0 {
+                bars.add(&mut totals.flows, (connector, kind), rows.read(2)?, events);
             }
         }
         let mut rows = self.db.prepare(

@@ -330,6 +330,100 @@ async fn an_incident_is_read_and_changed() {
 }
 
 #[tokio::test]
+async fn a_search_finds_values_and_the_names_on_the_screen() {
+    let server = Server::new(100);
+    for (id, address) in [("1", "10.0.0.9"), ("2", "10.0.0.9"), ("3", "10.0.0.7")] {
+        let record = alert_from(id, address);
+        server.send(ALERT, SENDER, Some(&record)).await;
+    }
+    let odd = alert("4", r#"100% of "C:\temp""#);
+    server.send(ALERT, SENDER, Some(&odd)).await;
+    server.normalize();
+
+    // 로그인, a part of the name of the kind.
+    let login = "%EB%A1%9C%EA%B7%B8%EC%9D%B8";
+    for (query, expected) in [
+        (String::new(), 4),
+        ("&q=10.0.0.9".to_owned(), 2),
+        (format!("&q={login}+0.7"), 1),
+        ("&q=generic-ALERT+10.0.0".to_owned(), 3),
+        ("&q=0%25+OF".to_owned(), 1),
+        ("&q=%22c%3A%5Ctemp%22".to_owned(), 1),
+        // A name of a field, and signs that a pattern has.
+        ("&q=subject".to_owned(), 0),
+        ("&q=10_0".to_owned(), 0),
+    ] {
+        // The records are of a time long ago.
+        let path = format!("/v1/events?order=newest{query}");
+        let (status, found) = server.send(&path, API, None).await;
+        assert_eq!(status, StatusCode::OK, "{query}: {found}");
+        assert_eq!(found.as_array().unwrap().len(), expected, "{query}");
+    }
+    let path = "/v1/events?order=newest&q=10.0.0&limit=2";
+    let (_, first) = server.send(path, API, None).await;
+    let path = format!("{path}&before={}", first[1]["seq"]);
+    let (_, rest) = server.send(&path, API, None).await;
+    assert_eq!(rest.as_array().unwrap().len(), 1);
+
+    let (_, recent) = server
+        .send("/v1/events?order=newest&period=week", API, None)
+        .await;
+    assert_eq!(recent, json!([]));
+    for path in [
+        "/v1/events?q=a",
+        "/v1/events?order=newest&q=a+b+c+d+e+f+g+h+i",
+    ] {
+        let (status, _) = server.send(path, API, None).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{path}");
+    }
+}
+
+#[tokio::test]
+async fn a_search_counts_what_it_finds() {
+    let server = Server::new(100);
+    for (id, address) in [("1", "10.0.0.9"), ("2", "10.0.0.9"), ("3", "10.0.0.7")] {
+        // A time in the future becomes that of the receipt.
+        let record = alert_from(id, address).replace("2026", "2999");
+        server.send(ALERT, SENDER, Some(&record)).await;
+    }
+    server.normalize();
+    let (_, all) = server.send("/v1/flows?period=hour", API, None).await;
+    assert_eq!(all[0]["events"], 3, "{all}");
+    let (_, found) = server.send("/v1/flows?period=hour&q=0.9", API, None).await;
+    assert_eq!(found[0]["events"], 2, "{found}");
+    assert_eq!(found[0]["connector"], "generic-alert");
+    let bars = found[0]["bars"].as_array().unwrap();
+    assert_eq!(bars.iter().filter_map(Value::as_i64).sum::<i64>(), 2);
+    let (status, _) = server.send("/v1/flows?q=a", SENDER, None).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn an_incident_is_found_by_its_entity_rule_and_events() {
+    let server = Server::new(100);
+    for id in ["1", "2", "3", "4", "5"] {
+        let record = alert_from(id, "10.0.0.9");
+        server.send(ALERT, SENDER, Some(&record)).await;
+    }
+    server.normalize();
+    let at = 1_767_607_200_000 + 120_000;
+    server.app.correlation.step(&server.app.store, at).unwrap();
+    for (words, expected) in [
+        ("10.0.0.9", 1),
+        ("repeated-login", 1),
+        // 반복된, from the name of the rule.
+        ("%EB%B0%98%EB%B3%B5%EB%90%9C+0.9", 1),
+        ("10.0.0.7", 0),
+        ("repeated-login+nobody", 0),
+    ] {
+        let path = format!("/v1/incidents?order=newest&state=waiting&q={words}");
+        let (status, found) = server.send(&path, API, None).await;
+        assert_eq!(status, StatusCode::OK, "{words}: {found}");
+        assert_eq!(found.as_array().unwrap().len(), expected, "{words}");
+    }
+}
+
+#[tokio::test]
 async fn a_connector_is_silent_after_its_limit_and_not_right_after_a_start() {
     let server = Server::new(100);
     let app = &server.app;

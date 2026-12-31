@@ -27,6 +27,7 @@ use crate::log;
 use crate::names::Names;
 use crate::otlp::{self, Encoding, Signal, Unusable};
 use crate::overview::{Overview, Period};
+use crate::search::Search;
 use crate::store::{Error, Filter, Page, Stepped, Store};
 use crate::token::Token;
 
@@ -62,6 +63,7 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/v1/overview", get(overview))
         .route("/v1/events", get(events))
         .route("/v1/quarantine", get(quarantine))
+        .route("/v1/flows", get(flows))
         .route("/v1/findings", get(findings))
         .route("/v1/findings/{number}", get(finding))
         .route("/v1/incidents", get(incidents))
@@ -141,6 +143,10 @@ struct List {
     connector: Option<String>,
     kind: Option<String>,
     state: Option<incident::State>,
+    /// Only events since then.
+    period: Option<Period>,
+    /// Words to find.
+    q: Option<String>,
 }
 
 impl List {
@@ -154,6 +160,17 @@ impl List {
                 "`after` is for the oldest first, `before` for the newest first",
             )),
         }
+    }
+
+    /// Both read from the newest event back.
+    fn search(&self, app: &App) -> Result<Option<Search>, Failure> {
+        if (self.q.is_some() || self.period.is_some()) && !matches!(self.order, Order::Newest) {
+            return Err(Failure(
+                StatusCode::BAD_REQUEST,
+                "`q` and `period` are for the newest first",
+            ));
+        }
+        search(app, self.q.as_deref())
     }
 }
 
@@ -372,6 +389,37 @@ async fn candidates(State(app): State<Arc<App>>, headers: HeaderMap) -> Result<R
     Ok(Json(candidates).into_response())
 }
 
+fn search(app: &App, text: Option<&str>) -> Result<Option<Search>, Failure> {
+    let connectors: Vec<_> = app.sources.keys().map(String::as_str).collect();
+    Search::new(text.unwrap_or_default(), &app.names, &connectors)
+        .map_err(|reason| Failure(StatusCode::BAD_REQUEST, reason))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Found {
+    #[serde(default)]
+    period: Period,
+    q: Option<String>,
+}
+
+/// How many events of a period a search finds, by connector and kind.
+async fn flows(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    Query(found): Query<Found>,
+) -> Result<Response, Failure> {
+    authorize(&app, &headers)?;
+    let bars = found.period.bars(log::now());
+    let search = search(&app, found.q.as_deref())?;
+    let flows = stored(&app, move |store| match search {
+        Some(search) => store.flows(bars, &search),
+        None => Ok(store.totals(bars)?.flows),
+    })
+    .await?;
+    Ok(Json(flows).into_response())
+}
+
 async fn events(
     State(app): State<Arc<App>>,
     headers: HeaderMap,
@@ -380,6 +428,8 @@ async fn events(
     authorize(&app, &headers)?;
     let page = list.page()?;
     let filter = Filter {
+        search: list.search(&app)?,
+        since: list.period.map(|period| period.bars(log::now()).since),
         connector: list.connector,
         kind: list.kind,
     };
@@ -441,7 +491,11 @@ async fn incidents(
 ) -> Result<Response, Failure> {
     authorize(&app, &headers)?;
     let page = list.page()?;
-    let rows = stored(&app, move |store| store.incidents(page, list.state)).await?;
+    let search = list.search(&app)?;
+    let rows = stored(&app, move |store| {
+        store.incidents(page, list.state, search.as_ref())
+    })
+    .await?;
     Ok(Json(rows).into_response())
 }
 

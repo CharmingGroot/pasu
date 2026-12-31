@@ -140,7 +140,7 @@ pub fn Status() -> impl IntoView {
                         // Where the other regions have theirs.
                         <button class="fold" aria-label="인시던트 접기" aria-pressed="true"
                             on:click=move |event| { event.stop_propagation(); wide.set(None) }><Icon path=names::NARROW/></button>
-                        <List state=Signal::stored(None)/>
+                        <List/>
                     </div>
                 })}
             </div>
@@ -237,6 +237,7 @@ fn RuleDetail(id: String, open: RwSignal<Option<Key>>) -> impl IntoView {
         || {
             Some(Resource::Incidents {
                 state: None,
+                q: None,
                 before: None,
                 limit: 200,
             })

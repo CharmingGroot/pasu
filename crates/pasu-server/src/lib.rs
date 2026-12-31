@@ -17,6 +17,7 @@ pub mod names;
 pub mod normalize;
 pub mod otlp;
 pub mod overview;
+pub mod search;
 pub mod store;
 pub mod token;
 pub mod worker;

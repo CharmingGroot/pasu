@@ -5,7 +5,7 @@ use leptos::prelude::*;
 use leptos::task::spawn_local;
 
 use super::events::{Fields, Severity};
-use super::parts::{Icon, Live, Periods};
+use super::parts::{wanted, Find, Icon, Live, Periods};
 use super::Shared;
 use crate::api::{self, Incident, IncidentStory, Resource, State, Verdict};
 use crate::graph::{Graph, HEIGHT, WIDTH};
@@ -26,7 +26,16 @@ pub fn Incidents() -> impl IntoView {
 #[component]
 fn All() -> impl IntoView {
     let shared = expect_context::<Shared>();
+    let words = move || wanted(shared.in_incidents);
+    // A search looks in every state, to say where there is something.
+    let list = Asked::new(move || (words().is_none().then(|| shared.state.get()), words()));
     let count = move |state: State| {
+        if words().is_some() {
+            return list
+                .rows
+                .get()
+                .map(|rows| number(rows.iter().filter(|one| one.state == state).count() as i64));
+        }
         shared.overview.with(|overview| {
             overview.as_ref().map(|overview| {
                 let total = &overview.incidents;
@@ -40,7 +49,7 @@ fn All() -> impl IntoView {
     };
     view! {
         <main class="page" id="incidents">
-            <header><h1>"인시던트"</h1><Periods/><Live/></header>
+            <header><h1>"인시던트"</h1><Periods/><Find words=shared.in_incidents/><Live/></header>
             <aside>
                 {STATES.into_iter().map(|(state, name, class)| view! {
                     <button class="wn" aria-pressed=move || (shared.state.get() == state).to_string()
@@ -50,7 +59,7 @@ fn All() -> impl IntoView {
                     </button>
                 }).collect_view()}
             </aside>
-            <section><List state=Signal::derive(move || Some(shared.state.get()))/></section>
+            <section><Table list state=Signal::derive(move || Some(shared.state.get()))/></section>
         </main>
     }
 }
@@ -61,40 +70,71 @@ fn Mark(state: State) -> impl IntoView {
     view! { <span class="state"><i class=class></i>{name}</span> }
 }
 
-/// Incidents in a state, or in any, the newest first. Resolved ones are those
-/// of the period.
-#[component]
-pub fn List(state: Signal<Option<State>>) -> impl IntoView {
-    let shared = expect_context::<Shared>();
-    let incidents = RwSignal::new(None::<Vec<Incident>>);
-    // The rows of another state are not those that were asked for.
-    Effect::new(move |_| {
-        state.track();
-        incidents.set(None);
-    });
-    api::poll(
-        move || {
-            Some(Resource::Incidents {
-                state: state.get(),
-                before: None,
-                limit: LIMIT,
+/// Incidents that the server is asked for, the newest first. Resolved ones are
+/// those of the period.
+#[derive(Clone, Copy)]
+struct Asked {
+    rows: Memo<Option<Vec<Incident>>>,
+    /// Whether the rows are the answer to what is asked now.
+    current: Memo<bool>,
+}
+
+impl Asked {
+    fn new(ask: impl Fn() -> (Option<State>, Option<String>) + Send + Sync + 'static) -> Self {
+        let shared = expect_context::<Shared>();
+        let ask = Memo::new(move |_| ask());
+        let answer = RwSignal::new(None);
+        api::poll(
+            move || {
+                let (state, q) = ask.get();
+                Some(Resource::Incidents {
+                    state,
+                    q,
+                    before: None,
+                    limit: LIMIT,
+                })
+            },
+            move |rows: Vec<Incident>| {
+                let new = Some((ask.get_untracked(), rows));
+                if answer.with_untracked(|old| *old != new) {
+                    answer.set(new);
+                }
+            },
+        );
+        let since = Memo::new(move |_| {
+            shared
+                .overview
+                .with(|overview| overview.as_ref().map_or(0, |overview| overview.since))
+        });
+        let rows = Memo::new(move |_| {
+            let (_, mut rows) = answer.get()?;
+            rows.retain(|one| one.state != State::Resolved || one.state_since >= since.get());
+            Some(rows)
+        });
+        let current = Memo::new(move |_| {
+            answer.with(|answer| {
+                answer
+                    .as_ref()
+                    .is_some_and(|(asked, _)| *asked == ask.get())
             })
-        },
-        move |answer: Vec<Incident>| {
-            if incidents.with_untracked(|old| old.as_ref() != Some(&answer)) {
-                incidents.set(Some(answer));
-            }
-        },
-    );
-    let since = Memo::new(move |_| {
-        shared
-            .overview
-            .with(|overview| overview.as_ref().map_or(0, |overview| overview.since))
-    });
+        });
+        Self { rows, current }
+    }
+}
+
+/// The incidents of every state.
+#[component]
+pub fn List() -> impl IntoView {
+    view! { <Table list=Asked::new(|| (None, None)) state=Signal::stored(None)/> }
+}
+
+/// Those in a state, or in any.
+#[component]
+fn Table(list: Asked, state: Signal<Option<State>>) -> impl IntoView {
     let shown = move || {
-        let mut incidents = incidents.get()?;
-        incidents.retain(|one| one.state != State::Resolved || one.state_since >= since.get());
-        Some(incidents)
+        let mut rows = list.rows.get().unwrap_or_default();
+        rows.retain(|one| state.get().is_none_or(|state| state == one.state));
+        rows
     };
     view! {
         <div class="tw cases" class:all=move || state.get().is_none()>
@@ -104,10 +144,10 @@ pub fn List(state: Signal<Option<State>>) -> impl IntoView {
                 <span>"이벤트"</span><span>"마지막 이벤트"</span>
             </div>
             // A row that did not change stays, with the focus on it.
-            <For each=move || shown().unwrap_or_default() key=Incident::clone let:one>
+            <For each=shown key=Incident::clone let:one>
                 <Row one any=state.get_untracked().is_none()/>
             </For>
-            {move || shown().is_some_and(|shown| shown.is_empty()).then(|| view! { <p class="no">"없음"</p> })}
+            {move || (list.current.get() && shown().is_empty()).then(|| view! { <p class="no">"없음"</p> })}
         </div>
     }
 }

@@ -100,7 +100,7 @@ impl Server {
 
     fn incidents(&self) -> Vec<Incident> {
         let store = self.store.lock().unwrap();
-        store.incidents(Page::After(0, 100), None).unwrap()
+        store.incidents(Page::After(0, 100), None, None).unwrap()
     }
 
     fn resolve(&self, number: i64, minute: Millis) -> Incident {

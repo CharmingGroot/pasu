@@ -24,14 +24,24 @@ pub enum Resource {
     Events {
         connector: Option<String>,
         kind: Option<String>,
+        period: Period,
+        /// Words to find.
+        q: Option<String>,
         before: Option<i64>,
         limit: u32,
     },
     /// Newest first.
     Incidents {
         state: Option<State>,
+        /// Words to find.
+        q: Option<String>,
         before: Option<i64>,
         limit: u32,
+    },
+    /// How many events of a period have the words.
+    Flows {
+        period: Period,
+        q: String,
     },
     Incident {
         number: i64,
@@ -69,6 +79,17 @@ pub enum Period {
     Hour,
     Day,
     Week,
+}
+
+impl Period {
+    fn query(self) -> (&'static str, String) {
+        let name = match self {
+            Self::Hour => "hour",
+            Self::Day => "day",
+            Self::Week => "week",
+        };
+        ("period", name.to_owned())
+    }
 }
 
 /// Why there is no answer. The page shows what a user can do about it.
@@ -165,21 +186,18 @@ impl Server {
     pub fn read(&self, resource: Resource) -> Result<String, Problem> {
         let newest = ("order", "newest".to_owned());
         match resource {
-            Resource::Overview { period } => {
-                let period = match period {
-                    Period::Hour => "hour",
-                    Period::Day => "day",
-                    Period::Week => "week",
-                };
-                self.get("v1/overview", &[("period", period.to_owned())])
-            }
+            Resource::Overview { period } => self.get("v1/overview", &[period.query()]),
+            Resource::Flows { period, q } => self.get("v1/flows", &[period.query(), ("q", q)]),
             Resource::Events {
                 connector,
                 kind,
+                period,
+                q,
                 before,
                 limit,
             } => {
-                let mut query = vec![newest, ("limit", limit.to_string())];
+                let mut query = vec![newest, ("limit", limit.to_string()), period.query()];
+                query.extend(q.map(|words| ("q", words)));
                 query.extend(connector.map(|name| ("connector", name)));
                 query.extend(kind.map(|name| ("kind", name)));
                 query.extend(before.map(|number| ("before", number.to_string())));
@@ -187,10 +205,12 @@ impl Server {
             }
             Resource::Incidents {
                 state,
+                q,
                 before,
                 limit,
             } => {
                 let mut query = vec![newest, ("limit", limit.to_string())];
+                query.extend(q.map(|words| ("q", words)));
                 query.extend(state.map(|state| {
                     let name = match state {
                         State::Waiting => "waiting",
@@ -343,6 +363,8 @@ mod tests {
         let events = Resource::Events {
             connector: Some("a&kind=b".into()),
             kind: Some(String::new()),
+            period: Period::Week,
+            q: Some("10% 로".into()),
             before: Some(7),
             limit: 50,
         };
@@ -350,7 +372,7 @@ mod tests {
         server.read(Resource::Incident { number: 3 }).unwrap();
         let asked = asked.join().unwrap();
         assert!(asked[0].starts_with(
-            "GET /v1/events?order=newest&limit=50&connector=a%26kind%3Db&kind=&before=7 "
+            "GET /v1/events?order=newest&limit=50&period=week&q=10%25+%EB%A1%9C&connector=a%26kind%3Db&kind=&before=7 "
         ));
         assert!(asked[0]
             .to_ascii_lowercase()
