@@ -1,5 +1,6 @@
 //! The frame of all screens: the menu, the connection and shared parts.
 
+mod account;
 mod applying;
 mod assets;
 mod editor;
@@ -21,7 +22,7 @@ use leptos::ev;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 
-use crate::api::{self, Labels, Overview, Period, Problem, Resource, State};
+use crate::api::{self, Known, Labels, Overview, Period, Problem, Resource, State};
 use crate::data::Model;
 use crate::names;
 use crate::web::Node;
@@ -177,22 +178,19 @@ pub fn App() -> impl IntoView {
     let shared = Shared::new();
     provide_context(shared);
     set_theme(stored_theme().as_deref() == Some("light"));
-    // `None` until the window answered.
-    let connected = RwSignal::new(None::<bool>);
-    let address = RwSignal::new(String::new());
+    // Nothing is shown until the window answered.
+    let asked = RwSignal::new(false);
+    let known = RwSignal::new(Known::default());
     spawn_local(async move {
-        let known = api::known().await;
-        if let Ok(known) = &known {
-            address.set(known.address.clone().unwrap_or_default());
-        }
-        connected.set(Some(known.is_ok_and(|known| known.connected)));
+        known.set(api::known().await.unwrap_or_default());
+        asked.set(true);
     });
     Effect::new(move |_| {
         if matches!(
             shared.problem.get(),
-            Some(Problem::NotConnected | Problem::Token)
+            Some(Problem::NotConnected | Problem::Session)
         ) {
-            connected.set(Some(false));
+            known.update(|known| known.connected = false);
         }
     });
     set_interval(
@@ -210,13 +208,13 @@ pub fn App() -> impl IntoView {
         }
     });
     on_cleanup(move || seen.remove());
-    // A refused token leaves the form, and what was typed, as it is.
-    let shown = Memo::new(move |_| connected.get());
+    // A refused password leaves the form, and what was typed, as it is.
+    let shown = Memo::new(move |_| asked.get().then(|| known.with(|known| known.connected)));
     view! {
         {move || match shown.get() {
             None => ().into_any(),
-            Some(false) => view! { <Connect address connected/> }.into_any(),
-            Some(true) => view! { <Screens address connected/> }.into_any(),
+            Some(false) => view! { <account::SignIn known/> }.into_any(),
+            Some(true) => view! { <Screens known/> }.into_any(),
         }}
         <Show when=move || shared.tip.with(Option::is_some)>
             <div id="tip" style:left=move || shared.tip.with(|tip| tip.as_ref().map(|tip| format!("{}px", tip.0)))
@@ -228,42 +226,7 @@ pub fn App() -> impl IntoView {
 }
 
 #[component]
-fn Connect(address: RwSignal<String>, connected: RwSignal<Option<bool>>) -> impl IntoView {
-    let shared = expect_context::<Shared>();
-    let token = RwSignal::new(String::new());
-    let busy = RwSignal::new(false);
-    let submit = move |event: ev::SubmitEvent| {
-        event.prevent_default();
-        if busy.get_untracked() {
-            return;
-        }
-        busy.set(true);
-        spawn_local(async move {
-            let answer = api::connect(address.get_untracked(), token.get_untracked()).await;
-            busy.set(false);
-            shared.problem.set(answer.err());
-            if answer.is_ok() {
-                token.set(String::new());
-                connected.set(Some(true));
-            }
-        });
-    };
-    view! {
-        <form class="connect" on:submit=submit>
-            <parts::Mark size=52/>
-            <h1>"서버 연결"</h1>
-            <label>"주소"<input type="url" required placeholder="https://" spellcheck="false" autocomplete="off" bind:value=address/></label>
-            <label>"API 토큰"<input type="password" required autocomplete="off" bind:value=token/></label>
-            <button class="b p" disabled=busy>"연결"</button>
-            <p class="bad" role="alert">
-                {move || shared.problem.get().filter(|one| *one != Problem::NotConnected).map(Problem::text)}
-            </p>
-        </form>
-    }
-}
-
-#[component]
-fn Screens(address: RwSignal<String>, connected: RwSignal<Option<bool>>) -> impl IntoView {
+fn Screens(known: RwSignal<Known>) -> impl IntoView {
     let shared = expect_context::<Shared>();
     api::poll(
         move || {
@@ -284,23 +247,6 @@ fn Screens(address: RwSignal<String>, connected: RwSignal<Option<bool>>) -> impl
         },
     );
     keys::listen(shared);
-    let light = RwSignal::new(stored_theme().as_deref() == Some("light"));
-    let popup = RwSignal::new(false);
-    let closed = window_event_listener(ev::click, move |_| popup.set(false));
-    on_cleanup(move || closed.remove());
-    let leave = move |_| {
-        spawn_local(async move {
-            let answer = api::disconnect().await;
-            if answer.is_ok() {
-                shared.overview.set(None);
-                shared.incident.set(None);
-                shared.asset.set(None);
-                shared.settings.clear();
-                connected.set(Some(false));
-            }
-            shared.problem.set(answer.err());
-        });
-    };
     let menu = move |page: Page, name: &'static str, icon: &'static str| {
         view! {
             <button aria-current=move || (shared.page.get() == page).then_some("page")
@@ -317,23 +263,8 @@ fn Screens(address: RwSignal<String>, connected: RwSignal<Option<bool>>) -> impl
             {menu(Page::Assets, "자산", names::ASSETS)}
             {menu(Page::Events, "이벤트", names::LIST)}
             {menu(Page::Setup, "관리", names::SLIDERS)}
-            <button class="end" aria-expanded=move || popup.get().to_string()
-                on:click=move |event| { event.stop_propagation(); popup.update(|open| *open = !*open) }>
-                <Icon path=names::PLUG/>"서버"
-            </button>
-            <button on:click=move |_| {
-                light.update(|light| *light = !*light);
-                set_theme(light.get_untracked());
-            }>
-                <Icon path=names::THEME/>"화면"
-            </button>
+            <account::User known/>
         </nav>
-        <Show when=move || popup.get()>
-            <div class="pop" on:click=|event| event.stop_propagation()>
-                <b>{address}</b>
-                <button class="b" on:click=leave>"연결 해제"</button>
-            </div>
-        </Show>
         {move || match shared.page.get() {
             Page::Status => view! { <status::Status/> }.into_any(),
             Page::Incidents => view! { <incidents::Incidents/> }.into_any(),

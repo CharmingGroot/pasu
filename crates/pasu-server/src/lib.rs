@@ -4,6 +4,7 @@
 //! `correlate` read from there and never call each other. Only `normalize` uses
 //! moldette and only `detect` uses chainette: neither type leaves its module.
 
+pub mod account;
 pub mod api;
 pub mod asset;
 pub mod bus;

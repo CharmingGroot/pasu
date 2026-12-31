@@ -21,7 +21,15 @@ pub enum Problem {
     NotConnected,
     Address,
     Unreachable,
+    Session,
     Token,
+    Credentials,
+    Password,
+    Limits,
+    Wait,
+    NoAccount,
+    UnknownName,
+    NameTaken,
     OldServer,
     OldApp,
     Changed,
@@ -35,7 +43,15 @@ impl Problem {
             Self::NotConnected => "연결된 서버 없음",
             Self::Address => "https 주소 필요",
             Self::Unreachable => "서버 응답 없음",
-            Self::Token => "토큰 확인 필요",
+            Self::Session => "다시 로그인 필요",
+            Self::Token => "API 토큰이 맞지 않음",
+            Self::Credentials => "이름이나 비밀번호가 맞지 않음",
+            Self::Password => "현재 비밀번호가 맞지 않음",
+            Self::Limits => "이름은 64자까지, 비밀번호는 12~128자",
+            Self::Wait => "여러 번 틀림. 30초 뒤 다시 시도",
+            Self::NoAccount => "서버에 계정이 없음",
+            Self::UnknownName => "없는 이름",
+            Self::NameTaken => "이미 있는 이름",
             Self::OldServer => "서버 업데이트 필요",
             Self::OldApp => "앱 업데이트 필요",
             Self::Changed => "이미 변경된 상태",
@@ -706,9 +722,11 @@ pub struct Unread {
     pub reason: Option<String>,
 }
 
-#[derive(Clone, Deserialize)]
+/// Who was or is signed in, and where.
+#[derive(Clone, Default, Deserialize)]
 pub struct Known {
     pub address: Option<String>,
+    pub name: Option<String>,
     pub connected: bool,
 }
 
@@ -775,24 +793,68 @@ pub async fn apply(
 }
 
 pub async fn known() -> Result<Known, Problem> {
-    let answer = call("known", &()).await?;
-    let text = js_sys::JSON::stringify(&answer).map_err(|_| Problem::Failed)?;
+    session(&call("known", &()).await?)
+}
+
+fn session(answer: &JsValue) -> Result<Known, Problem> {
+    let text = js_sys::JSON::stringify(answer).map_err(|_| Problem::Failed)?;
     serde_json::from_str(&String::from(text)).map_err(|_| Problem::Failed)
 }
 
-pub async fn connect(address: String, token: String) -> Result<(), Problem> {
-    #[derive(Serialize)]
-    struct Connect {
-        address: String,
-        token: String,
-    }
-    call("connect", &Connect { address, token })
-        .await
-        .map(|_| ())
+/// What the API token is given for.
+#[derive(Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Purpose {
+    /// The account is made first.
+    Add,
+    /// Its password is replaced first.
+    Reset,
 }
 
-pub async fn disconnect() -> Result<(), Problem> {
-    call("disconnect", &()).await.map(|_| ())
+#[derive(Serialize)]
+pub struct Permission {
+    pub purpose: Purpose,
+    pub token: String,
+}
+
+pub async fn sign_in(
+    address: String,
+    name: String,
+    password: String,
+    permission: Option<Permission>,
+) -> Result<Known, Problem> {
+    #[derive(Serialize)]
+    struct Credentials {
+        name: String,
+        password: String,
+    }
+    #[derive(Serialize)]
+    struct SignIn {
+        address: String,
+        credentials: Credentials,
+        permission: Option<Permission>,
+    }
+    let one = SignIn {
+        address,
+        credentials: Credentials { name, password },
+        permission,
+    };
+    session(&call("sign_in", &one).await?)
+}
+
+pub async fn sign_out() -> Result<(), Problem> {
+    call("sign_out", &()).await.map(|_| ())
+}
+
+pub async fn change_password(current: String, password: String) -> Result<(), Problem> {
+    #[derive(Serialize)]
+    struct New {
+        current: String,
+        password: String,
+    }
+    call("change_password", &New { current, password })
+        .await
+        .map(|_| ())
 }
 
 /// Changes the state of an incident that is in the state `from`.

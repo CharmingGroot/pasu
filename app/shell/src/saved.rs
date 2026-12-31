@@ -1,5 +1,5 @@
-//! The server that the app connects to when it starts. The address is a file,
-//! the token is in the keychain of the system.
+//! The session that the app goes on with when it starts. The address and the
+//! name are a file, the token is in the keychain of the system.
 
 use std::path::Path;
 
@@ -12,26 +12,32 @@ const FILE: &str = "server.json";
 const SERVICE: &str = "io.pasu.app";
 
 #[derive(Deserialize, Serialize)]
-struct Saved {
-    address: String,
+pub struct Saved {
+    pub address: String,
+    /// `None` in a file from before there were accounts.
+    pub name: Option<String>,
 }
 
-/// `None` when no server was saved.
+/// `None` when no session was saved.
 pub fn load(directory: &Path) -> Result<Option<Server>, Problem> {
-    let Some(address) = address(directory) else {
+    let Some(Saved {
+        address,
+        name: Some(name),
+    }) = last(directory)
+    else {
         return Ok(None);
     };
     match entry(&address)?.get_password() {
-        Ok(token) => Server::new(&address, &token).map(Some),
+        Ok(token) => Server::new(&address, &name, &token).map(Some),
         Err(Error::NoEntry) => Ok(None),
         Err(_) => Err(Problem::Keychain),
     }
 }
 
-pub fn address(directory: &Path) -> Option<String> {
+/// Who was signed in last, and where.
+pub fn last(directory: &Path) -> Option<Saved> {
     let text = std::fs::read_to_string(directory.join(FILE)).ok()?;
-    let saved: Saved = serde_json::from_str(&text).ok()?;
-    Some(saved.address)
+    serde_json::from_str(&text).ok()
 }
 
 pub fn store(directory: &Path, server: &Server) -> Result<(), Problem> {
@@ -40,6 +46,7 @@ pub fn store(directory: &Path, server: &Server) -> Result<(), Problem> {
         .map_err(|_| Problem::Keychain)?;
     let saved = Saved {
         address: server.address().to_owned(),
+        name: Some(server.name().to_owned()),
     };
     let text = serde_json::to_string(&saved).map_err(|_| Problem::Failed)?;
     std::fs::create_dir_all(directory)
@@ -47,7 +54,7 @@ pub fn store(directory: &Path, server: &Server) -> Result<(), Problem> {
         .map_err(|_| Problem::Failed)
 }
 
-/// Forgets the token. The address stays, to be offered again.
+/// Forgets the token. The address and the name stay, to be offered again.
 pub fn forget(address: &str) -> Result<(), Problem> {
     match entry(address)?.delete_credential() {
         Ok(()) | Err(Error::NoEntry) => Ok(()),

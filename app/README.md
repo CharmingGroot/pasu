@@ -7,24 +7,27 @@ data.
 | Folder | Contents |
 |---|---|
 | `src/`, `style.css` | The screens, written with Leptos and compiled to WebAssembly |
-| `shell/` | The window, written with Tauri: requests to the server and the token |
+| `shell/` | The window, written with Tauri: requests to the server and the session |
 
 ## Connection
 
-The app asks for the address of the server and its API token on the first
-start. The token goes into the keychain of the system, the address into the
-configuration folder of the app. An address must use `https`, except for a
+A person signs in with a name and a password, also on the same computer. The
+server keeps the accounts. To make the first one, or another, choose 계정
+만들기 and give the API token of the server; 비밀번호 재설정 replaces a
+forgotten password in the same way. The session goes into the keychain of the
+system, the address and the name into the configuration folder of the app. An
+address must use `https`, except for a
 server on the same computer. The app reads version 1 of the API and says so
 when the server has another one.
 
-The screens never get the token and cannot name an address. They ask the window
+The screens never get the token of the session and cannot name an address. They ask the window
 for one of the resources listed in `shell/src/server.rs`.
 
-For a server on the same computer, both can be given on the command line. They
-are not saved.
+An address can be given on the command line. Then the session is not saved, and
+the app asks for the password at each start.
 
 ```bash
-pasu-app --address http://127.0.0.1:8787 --token-file ./api.token
+pasu-app --address http://127.0.0.1:8787
 ```
 
 ## Screens
@@ -51,6 +54,9 @@ pasu-app --address http://127.0.0.1:8787 --token-file ./api.token
 Names and icons of connectors, kinds and rules come from the `names.yaml` of
 the connector bundles, with the overview. Without a name the id is shown.
 `src/names.rs` has the icons that a bundle can choose from.
+
+The end of the menu shows who is signed in and the version of the app. It opens
+the address of the server, the theme, 비밀번호 변경 and 로그아웃.
 
 ## Shortcuts
 

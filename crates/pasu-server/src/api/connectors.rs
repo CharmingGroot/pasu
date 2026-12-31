@@ -24,7 +24,7 @@ pub(super) async fn setup(
     State(app): State<Arc<App>>,
     headers: HeaderMap,
 ) -> Result<Response, Failure> {
-    authorize(&app, &headers)?;
+    authorize(&app, &headers).await?;
     let current = Arc::clone(&app.current);
     // Under the lock, so that the revisions are those of the setup.
     let (setup, mut revisions) = stored(&app, move |store| {
@@ -74,7 +74,7 @@ pub(super) async fn one(
     headers: HeaderMap,
     Path(name): Path<String>,
 ) -> Result<Response, Failure> {
-    authorize(&app, &headers)?;
+    authorize(&app, &headers).await?;
     connector(&app, &name)?;
     let found = stored(&app, move |store| store.revision(&name)).await?;
     let (revision, files) = found.ok_or(NO_CONNECTOR)?;
@@ -86,7 +86,7 @@ pub(super) async fn revisions(
     headers: HeaderMap,
     Path(name): Path<String>,
 ) -> Result<Response, Failure> {
-    authorize(&app, &headers)?;
+    authorize(&app, &headers).await?;
     connector(&app, &name)?;
     let found = stored(&app, move |store| store.revisions(&name, MAX_REVISIONS)).await?;
     Ok(Json(found).into_response())
@@ -98,7 +98,7 @@ pub(super) async fn revision(
     Path((name, number)): Path<(String, String)>,
 ) -> Result<Response, Failure> {
     const UNKNOWN: Failure = Failure(StatusCode::NOT_FOUND, "no such revision");
-    authorize(&app, &headers)?;
+    authorize(&app, &headers).await?;
     connector(&app, &name)?;
     let number: i64 = number.parse().map_err(|_| UNKNOWN)?;
     let found = stored(&app, move |store| store.revision_numbered(&name, number)).await?;
@@ -119,7 +119,7 @@ pub(super) async fn check(
     Path(name): Path<String>,
     body: Bytes,
 ) -> Result<Response, Failure> {
-    authorize(&app, &headers)?;
+    authorize(&app, &headers).await?;
     connector(&app, &name)?;
     let Draft { files } = read_body(&body)?;
     let checked = blocking(move || {
@@ -141,7 +141,7 @@ pub(super) async fn apply(
     Path(name): Path<String>,
     body: Bytes,
 ) -> Result<Response, Failure> {
-    authorize(&app, &headers)?;
+    authorize(&app, &headers).await?;
     connector(&app, &name)?;
     let wanted: Wanted = read_body(&body)?;
     let connector = name.clone();

@@ -30,10 +30,21 @@ p.no { padding: 12px; }
 #rail [aria-current] { color: var(--text); font-weight: 600; }
 #rail [aria-current] .i { color: var(--g0); }
 #rail .end { margin-top: auto; }
+#rail .end span { max-width: 52px; padding: 0 3px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#rail > small { font-size: 10.5px; color: var(--dim); }
+#rail .who { display: grid; justify-items: stretch; gap: 2px; width: 250px; padding: 8px; left: 72px; bottom: 16px; }
+#rail .who > b, #rail .who > small { padding: 0 10px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#rail .who > b { padding-top: 6px; font-size: 15px; font-weight: 600; letter-spacing: 0; line-height: 1.5; }
+#rail .who > small { color: var(--dim); font-size: 12px; padding-bottom: 8px; margin-bottom: 6px; border-bottom: 1px solid var(--line); }
+#rail .who button:not(.b) { display: block; width: auto; padding: 7px 10px; font-size: 14px; color: var(--sub); border-radius: 7px; }
+#rail .who button:not(.b):hover { color: var(--text); }
+#rail .who .connect { grid-column: auto; place-self: stretch; width: auto; padding: 6px 10px 8px; gap: 14px; }
+#rail .who .b { display: block; width: auto; font-size: 14px; padding: 6px 16px; border-radius: 7px; }
+#rail .who .b.p, #rail .who .b.p:hover { color: var(--bg); background: var(--text); }
 .pop { position: fixed; z-index: 4; left: 72px; bottom: 76px; display: flex; align-items: center; gap: 20px; padding: 14px 16px; background: var(--pop); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 12px 40px rgb(0 0 0 / .35); }
 #tip { position: fixed; z-index: 5; transform: translate(-50%, calc(-100% - 8px)); background: var(--text); color: var(--bg); padding: 7px 11px; border-radius: 6px; font-size: 13px; pointer-events: none; white-space: pre; }
 
-/* Connection */
+/* Signing in */
 .connect { grid-column: 1 / 3; place-self: center; width: 340px; display: grid; gap: 16px; }
 .connect h1 { margin: 6px 0 4px; }
 .connect label { display: grid; gap: 4px; color: var(--sub); font-size: 13px; }
@@ -41,6 +52,13 @@ p.no { padding: 12px; }
 .connect input:focus { border-color: var(--text); }
 .connect .b { justify-self: start; padding: 8px 20px; }
 .connect p { min-height: 21px; }
+.ways { display: flex; gap: 18px; padding-top: 16px; border-top: 1px solid var(--line); }
+.ways button { color: var(--sub); font-size: 13px; }
+.ways button:hover { color: var(--text); }
+
+@media (max-height: 720px) {
+  body > .connect { gap: 10px; max-height: 100vh; overflow: auto; padding: 12px 2px; }
+}
 
 /* Header */
 main { min-width: 0; height: 100vh; display: grid; grid-template-rows: 72px minmax(0, 1fr) 208px; position: relative; }

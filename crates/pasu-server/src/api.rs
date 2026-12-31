@@ -4,6 +4,7 @@
 //! `after` and `limit`. Every error is `{"error": "..."}`, except below
 //! `otlp`, where the answers are those of the protocol.
 
+mod accounts;
 mod connectors;
 
 use std::collections::BTreeMap;
@@ -14,13 +15,14 @@ use axum::extract::{DefaultBodyLimit, FromRequestParts, Path, Request, State};
 use axum::http::request::Parts;
 use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, patch, post};
+use axum::routing::{get, patch, post, put};
 use axum::{Json, Router};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use tokio::sync::{Notify, Semaphore};
 
+use crate::account::{Account, Gate};
 use crate::asset::{AssetSource, Inventory};
 use crate::bus::{lock, Bus, PublishError};
 use crate::event::{Event, Millis, Severity};
@@ -68,6 +70,7 @@ pub struct App {
     /// Notified when there are other rules.
     pub correlate: Arc<Notify>,
     pub token: Token,
+    pub gate: Gate,
     pub started_at: Millis,
 }
 
@@ -76,6 +79,10 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/healthz", get(|| async { "ok" }))
         .route("/readyz", get(ready))
         .route("/v1/version", get(version))
+        .route("/v1/accounts", post(accounts::add))
+        .route("/v1/accounts/{name}/password", put(accounts::set_password))
+        .route("/v1/sessions", post(accounts::sign_in))
+        .route("/v1/session", get(accounts::who).delete(accounts::sign_out))
         .route("/v1/connectors/{name}/records", post(ingest))
         .route("/v1/connectors/{name}/otlp/v1/logs", post(otlp_logs))
         .route("/v1/connectors/{name}/otlp/v1/traces", post(otlp_traces))
@@ -362,7 +369,7 @@ fn not_stored(connector: &str, error: &PublishError) -> Failure {
 }
 
 async fn status(State(app): State<Arc<App>>, headers: HeaderMap) -> Result<Response, Failure> {
-    authorize(&app, &headers)?;
+    authorize(&app, &headers).await?;
     let consumer = app.bus.consumer();
     let counts = stored(&app, move |store| store.counts(consumer)).await?;
     let setup = app.current.get();
@@ -407,7 +414,7 @@ async fn overview(
     headers: HeaderMap,
     Query(since): Query<Since>,
 ) -> Result<Response, Failure> {
-    authorize(&app, &headers)?;
+    authorize(&app, &headers).await?;
     let now = log::now();
     let bars = since.period.bars(now);
     let (totals, switch) = stored(&app, move |store| {
@@ -433,7 +440,7 @@ async fn overview(
 
 /// Results that a later event can still prevent, soonest decided first.
 async fn candidates(State(app): State<Arc<App>>, headers: HeaderMap) -> Result<Response, Failure> {
-    authorize(&app, &headers)?;
+    authorize(&app, &headers).await?;
     let mut candidates = app.current.get().correlation.status().candidates;
     candidates.truncate(MAX_PAGE);
     Ok(Json(candidates).into_response())
@@ -471,7 +478,7 @@ async fn flows(
     headers: HeaderMap,
     Query(found): Query<Found>,
 ) -> Result<Response, Failure> {
-    authorize(&app, &headers)?;
+    authorize(&app, &headers).await?;
     let bars = found.period.bars(log::now());
     let search = search(&app, found.q.as_deref())?;
     let severity: Vec<Severity> = several(found.severity.as_deref())?;
@@ -490,7 +497,7 @@ async fn events(
     headers: HeaderMap,
     Query(list): Query<List>,
 ) -> Result<Response, Failure> {
-    authorize(&app, &headers)?;
+    authorize(&app, &headers).await?;
     let page = list.page()?;
     let filter = Filter {
         search: list.search(&app)?,
@@ -514,7 +521,7 @@ async fn quarantine(
     headers: HeaderMap,
     Query(list): Query<List>,
 ) -> Result<Response, Failure> {
-    authorize(&app, &headers)?;
+    authorize(&app, &headers).await?;
     let page = list.page()?;
     let rows = stored(&app, move |store| store.quarantined(page)).await?;
     Ok(Json(rows).into_response())
@@ -525,7 +532,7 @@ async fn findings(
     headers: HeaderMap,
     Query(list): Query<List>,
 ) -> Result<Response, Failure> {
-    authorize(&app, &headers)?;
+    authorize(&app, &headers).await?;
     let page = list.page()?;
     let rows = stored(&app, move |store| store.findings(page)).await?;
     Ok(Json(rows).into_response())
@@ -538,7 +545,7 @@ async fn finding(
     Path(number): Path<String>,
 ) -> Result<Response, Failure> {
     const UNKNOWN: Failure = Failure(StatusCode::NOT_FOUND, "no such finding");
-    authorize(&app, &headers)?;
+    authorize(&app, &headers).await?;
     let number: i64 = number.parse().map_err(|_| UNKNOWN)?;
     let (finding, events) = stored(&app, move |store| {
         let one = store.findings(Page::After(number.saturating_sub(1), 1))?;
@@ -555,7 +562,7 @@ async fn incidents(
     headers: HeaderMap,
     Query(list): Query<List>,
 ) -> Result<Response, Failure> {
-    authorize(&app, &headers)?;
+    authorize(&app, &headers).await?;
     let page = list.page()?;
     let runs = several::<String>(list.run.as_deref())?;
     let runs = runs.iter().map(|run| match run.as_str() {
@@ -582,7 +589,7 @@ async fn one_incident(
     headers: HeaderMap,
     Path(number): Path<String>,
 ) -> Result<Response, Failure> {
-    authorize(&app, &headers)?;
+    authorize(&app, &headers).await?;
     let number: i64 = number.parse().map_err(|_| NO_INCIDENT)?;
     let current = Arc::clone(&app.current);
     let answer = stored(&app, move |store| {
@@ -637,7 +644,7 @@ async fn start_run(
     Path(number): Path<String>,
     body: Bytes,
 ) -> Result<Response, Failure> {
-    authorize(&app, &headers)?;
+    authorize(&app, &headers).await?;
     let number: i64 = number.parse().map_err(|_| NO_INCIDENT)?;
     let approval: Approval = read_body(&body)?;
     let current = Arc::clone(&app.current);
@@ -692,7 +699,7 @@ async fn decide_step(
     Path((number, run, step)): Path<(String, String, String)>,
     body: Bytes,
 ) -> Result<Response, Failure> {
-    authorize(&app, &headers)?;
+    authorize(&app, &headers).await?;
     let place = |text: String| text.parse::<i64>().map_err(|_| NO_STEP);
     let (number, run, step) = (place(number)?, place(run)?, place(step)?);
     let decision: Decision = read_body(&body)?;
@@ -726,7 +733,7 @@ impl Automation {
 }
 
 async fn automation(State(app): State<Arc<App>>, headers: HeaderMap) -> Result<Response, Failure> {
-    authorize(&app, &headers)?;
+    authorize(&app, &headers).await?;
     let switch = stored(&app, |store| store.switch()).await?;
     Ok(Json(Automation::new(&app.current.get(), switch)).into_response())
 }
@@ -742,7 +749,7 @@ async fn switch_automation(
     headers: HeaderMap,
     body: Bytes,
 ) -> Result<Response, Failure> {
-    authorize(&app, &headers)?;
+    authorize(&app, &headers).await?;
     let Wanted { stopped } = read_body(&body)?;
     let switch = stored(&app, move |store| store.set_switch(stopped, log::now())).await?;
     log::info("automatic playbooks", json!({"stopped": stopped}));
@@ -789,7 +796,7 @@ async fn assets(
     headers: HeaderMap,
     Query(wish): Query<Wish>,
 ) -> Result<Response, Failure> {
-    authorize(&app, &headers)?;
+    authorize(&app, &headers).await?;
     let search = search(&app, wish.q.as_deref())?;
     let mut all = inventory(&app).await?;
     let (all, total) = blocking(move || {
@@ -818,7 +825,7 @@ async fn one_asset(
     Path(number): Path<String>,
 ) -> Result<Response, Failure> {
     const UNKNOWN: Failure = Failure(StatusCode::NOT_FOUND, "no such asset");
-    authorize(&app, &headers)?;
+    authorize(&app, &headers).await?;
     let number: i64 = number.parse().map_err(|_| UNKNOWN)?;
     let all = inventory(&app).await?;
     let watches = app.current.get().correlation.status().watches;
@@ -875,7 +882,7 @@ async fn change_incident(
     Path(number): Path<String>,
     body: Bytes,
 ) -> Result<Response, Failure> {
-    authorize(&app, &headers)?;
+    authorize(&app, &headers).await?;
     let number: i64 = number.parse().map_err(|_| NO_INCIDENT)?;
     let step: Step = read_body(&body)?;
     step.check()
@@ -895,11 +902,26 @@ async fn change_incident(
     }
 }
 
-fn authorize(app: &App, headers: &HeaderMap) -> Result<(), Failure> {
-    match bearer(headers) {
-        Some(secret) if app.token.matches(secret) => Ok(()),
-        _ => Err(UNAUTHORIZED),
+/// Who asks. Both can read and change everything.
+enum Caller {
+    /// A program, with the API token.
+    Token,
+    Account(Account),
+}
+
+async fn caller(app: &Arc<App>, headers: &HeaderMap) -> Result<Caller, Failure> {
+    let secret = bearer(headers).ok_or(UNAUTHORIZED)?;
+    if app.token.matches(secret) {
+        return Ok(Caller::Token);
     }
+    let token = Token::new(secret).map_err(|_| UNAUTHORIZED)?;
+    let now = log::now();
+    let account = stored(app, move |store| store.session(&token, now)).await?;
+    account.map(Caller::Account).ok_or(UNAUTHORIZED)
+}
+
+async fn authorize(app: &Arc<App>, headers: &HeaderMap) -> Result<(), Failure> {
+    caller(app, headers).await.map(|_| ())
 }
 
 fn bearer(headers: &HeaderMap) -> Option<&str> {
