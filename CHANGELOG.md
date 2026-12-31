@@ -8,6 +8,10 @@ All notable changes to pasu are documented here. The format follows
 
 ### Breaking
 
+- **`OtelSink` sends OTLP over HTTP instead of gRPC.** The endpoint is the
+  base URL of the receiver, usually port 4318 instead of 4317, and
+  `/v1/traces` is added to it. The sink no longer needs a Tokio runtime. The
+  OpenTelemetry packages move from 0.27 to 0.33.
 - **`pasu-events` wire version 2.** `Event` gains `parent`, `target` and `cause`,
   so code that builds one with a struct literal must set them. `target` names a
   tool, a path or an endpoint; arguments and reason text stay out. Version 1
@@ -80,6 +84,10 @@ All notable changes to pasu are documented here. The format follows
   `records: otlp` takes OTLP over HTTP, as protobuf or JSON, with or without
   gzip. Connectors for the decisions of pasu and for agents that follow the
   conventions for generative AI are included.
+- **Decisions can be sent to an OpenTelemetry receiver.** `pasu-proxy`,
+  `pasu run` and `pasu-daemon` take `--otlp-endpoint` and `--otlp-token-file`
+  when built with the `otel` feature. A receiver that does not answer changes
+  no verdict; what it did not take is counted and reported at shutdown.
 - **`pasu-server` receives events of other systems.** It takes JSON over HTTP
   with one token per connector, stores each record before it answers, reads it
   with the configuration of the connector and relates the events with rules.
