@@ -48,7 +48,7 @@ impl Target {
 }
 
 /// Something that a connector can be asked to do.
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Action {
     pub target: Target,

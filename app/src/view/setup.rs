@@ -64,6 +64,8 @@ pub struct Settings {
     pub place: RwSignal<Option<Place>>,
     /// The bundles that were open, by connector.
     pub drafts: RwSignal<BTreeMap<String, Draft>>,
+    /// Whether the changes are shown instead of the texts.
+    pub review: RwSignal<bool>,
 }
 
 impl Settings {
@@ -73,6 +75,7 @@ impl Settings {
             chosen: RwSignal::new(None),
             place: RwSignal::new(None),
             drafts: RwSignal::new(BTreeMap::new()),
+            review: RwSignal::new(false),
         }
     }
 
@@ -152,7 +155,7 @@ fn place(setup: &Setup, node: &Node) -> Option<Place> {
 }
 
 /// A name and an icon.
-fn called(shared: Shared, setup: &Setup, node: &Node) -> (String, &'static str) {
+pub fn called(shared: Shared, setup: &Setup, node: &Node) -> (String, &'static str) {
     match node.stage {
         Stage::Connector => shared.connector(&node.id),
         Stage::Kind => shared.kind(&node.id),
@@ -176,7 +179,7 @@ fn stage_name(stage: Stage) -> &'static str {
 }
 
 /// The order of the files is the one in which the server uses them.
-fn file_order(path: &str) -> (usize, &str) {
+pub fn file_order(path: &str) -> (usize, &str) {
     let at = match path {
         MANIFEST => 0,
         "normalize.yaml" => 1,
@@ -189,7 +192,7 @@ fn file_order(path: &str) -> (usize, &str) {
     (at, path)
 }
 
-fn file_name(path: &str) -> String {
+pub fn file_name(path: &str) -> String {
     let own = |start| {
         let rest = path.strip_prefix(start)?;
         Some(rest.strip_suffix(".yaml").unwrap_or(rest))
@@ -299,7 +302,7 @@ pub fn Management() -> impl IntoView {
                 <Search sought=shared.in_setup fields/><Live/>
             </header>
             <aside><Listed setup/></aside>
-            <section>
+            <section class:look=move || settings.review.get()>
                 <Heading setup/>
                 <Flow setup/>
                 <Tabs setup/>
@@ -505,13 +508,14 @@ fn Heading(setup: Memo<Setup>) -> impl IntoView {
         let node = settings.chosen.get()?;
         Some(setup.with(|setup| called(shared, setup, &node)))
     });
+    // Leads to all files of the bundle.
     let connector = Memo::new(move |_| {
         let place = settings.place.get()?;
         let own = settings.chosen.with(|node| {
             node.as_ref()
                 .is_some_and(|node| node.stage == Stage::Connector)
         });
-        (!own).then(|| shared.connector(&place.connector).0)
+        (!own).then_some(place.connector)
     });
     let revision = Memo::new(move |_| settings.with(|draft| draft.revision.clone()));
     let open = RwSignal::new(false);
@@ -519,7 +523,10 @@ fn Heading(setup: Memo<Setup>) -> impl IntoView {
     view! {
         <div class="hd">
             {move || title.get().map(|(name, icon)| view! { <Icon path=icon/><h2>{name}</h2> })}
-            <span class="u">{connector}</span>
+            {move || connector.get().map(|id| {
+                let name = shared.connector(&id).0;
+                view! { <button class="u" on:click=move |_| settings.choose(Node::new(Stage::Connector, id.clone()))>{name}</button> }
+            })}
             {move || revision.get().map(|revision| view! {
                 <div class="rv">
                     <button aria-expanded=move || open.get().to_string() on:click=move |_| open.update(|open| *open = !*open)>
@@ -715,14 +722,33 @@ fn Flow(setup: Memo<Setup>) -> impl IntoView {
     }
 }
 
-/// The files of the bundle that is open.
+/// The files of the bundle that is open: all of them for the connector, and
+/// only its own for anything else. What was changed is never hidden.
 #[component]
 fn Tabs(setup: Memo<Setup>) -> impl IntoView {
     let shared = expect_context::<Shared>();
     let settings = shared.settings;
+    let open = Memo::new(move |_| {
+        let place = settings.place.get();
+        place.map(|place| place.file).unwrap_or_default()
+    });
+    // `None` for all files.
+    let own = Memo::new(move |_| {
+        let node = settings.chosen.get()?;
+        (node.stage != Stage::Connector).then(|| {
+            let place = setup.with(|setup| place(setup, &node));
+            place.map(|place| place.file).unwrap_or_default()
+        })
+    });
     let files = Memo::new(move |_| {
+        let (open, own) = (open.get(), own.get());
         let of = |draft: &Draft| {
-            let mut paths: Vec<_> = draft.files.keys().cloned().collect();
+            let shown = |path: &&String| {
+                own.as_ref().is_none_or(|own| {
+                    [own, &open].contains(path) || draft.stored.get(*path) != draft.files.get(*path)
+                })
+            };
+            let mut paths: Vec<_> = draft.files.keys().filter(shown).cloned().collect();
             paths.sort_by(|a, b| file_order(a).cmp(&file_order(b)));
             let changed = |path: &String| draft.stored.get(path) != draft.files.get(path);
             let paths = paths.into_iter().map(|path| (changed(&path), path));
@@ -741,10 +767,6 @@ fn Tabs(setup: Memo<Setup>) -> impl IntoView {
             })
         })
     };
-    let open = Memo::new(move |_| {
-        let place = settings.place.get();
-        place.map(|place| place.file).unwrap_or_default()
-    });
     let go = move |file: String| {
         settings.place.update(|place| {
             if let Some(place) = place {
@@ -763,8 +785,14 @@ fn Tabs(setup: Memo<Setup>) -> impl IntoView {
                 {own.then(|| view! {
                     <button class="dl" aria-label=format!("{} 삭제", file_name(&path)) on:click=move |_| {
                         settings.edit(|files| { files.remove(&gone); });
-                        if open.get_untracked() == gone {
-                            go(MANIFEST.to_owned());
+                        if open.get_untracked() != gone {
+                            return;
+                        }
+                        let connector = settings.place.with_untracked(|place| {
+                            place.as_ref().map(|place| place.connector.clone())
+                        });
+                        if let Some(connector) = connector {
+                            settings.choose(Node::new(Stage::Connector, connector));
                         }
                     }><Icon path=names::CLOSE/></button>
                 })}
@@ -774,7 +802,7 @@ fn Tabs(setup: Memo<Setup>) -> impl IntoView {
     view! {
         <div class="tbs">
             <div>{move || files.get().into_iter().map(tab).collect_view()}</div>
-            <Add setup go=Callback::new(go)/>
+            <Show when=move || own.get().is_none()><Add setup go=Callback::new(go)/></Show>
         </div>
     }
 }

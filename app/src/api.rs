@@ -659,7 +659,20 @@ pub struct Check {
     pub warnings: Vec<Fault>,
     /// Playbooks that would start without a person from now on.
     pub automatic: Vec<Automatic>,
+    /// An older server does not say them.
+    #[serde(default)]
+    pub effects: Vec<Touched>,
     pub trial: Option<Trial>,
+}
+
+/// Something that a change makes another one, or that works with it.
+#[derive(Clone, PartialEq, Deserialize)]
+pub struct Touched {
+    /// `kind`, `rule` or `playbook`.
+    pub part: String,
+    /// `added`, `changed`, `removed` or `reached`.
+    pub how: String,
+    pub id: String,
 }
 
 #[derive(Clone, PartialEq, Deserialize)]
@@ -674,6 +687,8 @@ pub struct Trial {
     pub records: i64,
     pub kinds: Vec<Moved>,
     pub severities: i64,
+    #[serde(default)]
+    pub fields: i64,
     pub unread: Unread,
 }
 

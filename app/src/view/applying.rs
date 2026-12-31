@@ -6,6 +6,7 @@ use leptos::leptos_dom::helpers::TimeoutHandle;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 
+use super::review::Review;
 use super::setup::{on_escape, Draft, Trouble};
 use super::Shared;
 use crate::api::{self, Check, Files, Problem, Setup};
@@ -22,11 +23,8 @@ pub struct Checked {
     pub check: Check,
 }
 
-#[derive(Clone, Copy, PartialEq)]
-enum Ask {
-    Discard,
-    Apply,
-}
+/// A second press of the same place does not confirm by accident.
+const SETTLED: Duration = Duration::from_millis(500);
 
 #[component]
 pub fn Applying(setup: Memo<Setup>) -> impl IntoView {
@@ -70,9 +68,19 @@ pub fn Applying(setup: Memo<Setup>) -> impl IntoView {
     });
     let refused = RwSignal::new(None::<Problem>);
     let busy = RwSignal::new(false);
-    let asking = RwSignal::new(None::<Ask>);
+    let asking = RwSignal::new(false);
+    let review = settings.review;
+    let settled = RwSignal::new(false);
     on_escape(move || {
-        asking.try_set(None);
+        asking.try_set(false);
+        review.set(false);
+    });
+    on_cleanup(move || review.set(false));
+    // What was looked at is something else now.
+    Effect::new(move |_| {
+        draft.track();
+        settings.place.track();
+        review.set(false);
     });
 
     let waiting = StoredValue::new(None::<TimeoutHandle>);
@@ -91,7 +99,7 @@ pub fn Applying(setup: Memo<Setup>) -> impl IntoView {
     });
     Effect::new(move |_| {
         stop();
-        asking.set(None);
+        asking.set(false);
         again.track();
         let draft = draft.get();
         let Some(draft) = draft.filter(Draft::changed) else {
@@ -135,7 +143,6 @@ pub fn Applying(setup: Memo<Setup>) -> impl IntoView {
         };
         let connector = connector.get_untracked();
         busy.set(true);
-        asking.set(None);
         spawn_local(async move {
             let automatic = check.automatic.into_iter().map(|one| one.name).collect();
             let base = draft.revision.number;
@@ -157,17 +164,22 @@ pub fn Applying(setup: Memo<Setup>) -> impl IntoView {
             shared.refresh();
         });
     };
-    let press = move |_| {
-        let automatic = check
-            .with_untracked(|check| check.as_ref().is_some_and(|one| !one.automatic.is_empty()));
-        if automatic {
-            asking.set(Some(Ask::Apply));
-        } else {
-            apply();
-        }
+    let look = move |_| {
+        asking.set(false);
+        settled.set(false);
+        review.set(true);
+        set_timeout(
+            move || {
+                settled.try_set(true);
+            },
+            SETTLED,
+        );
     };
+    let automatic = Memo::new(move |_| {
+        check.with(|check| check.as_ref().is_some_and(|one| !one.automatic.is_empty()))
+    });
     let discard = move |_| {
-        asking.set(None);
+        asking.set(false);
         let connector = connector.get_untracked();
         settings.drafts.update(|drafts| {
             if let Some(draft) = drafts.get_mut(&connector) {
@@ -188,6 +200,7 @@ pub fn Applying(setup: Memo<Setup>) -> impl IntoView {
         });
     };
     view! {
+        <Show when=move || review.get()><Review setup draft check/></Show>
         <div class="ap" class:on=changed>
             <div class="rs">
                 {move || if !changed.get() {
@@ -204,23 +217,18 @@ pub fn Applying(setup: Memo<Setup>) -> impl IntoView {
                 }}
             </div>
             <div class="do">
-                <button class="b" disabled=move || !changed.get() || busy.get() on:click=move |_| asking.set(Some(Ask::Discard))>"되돌리기"</button>
-                <button class="b p" disabled=move || !ready.get() on:click=press>"적용"</button>
-                {move || asking.get().map(|ask| match ask {
-                    Ask::Discard => view! {
-                        <div class="pop"><button class="b" on:click=discard>"수정한 내용 버리기"</button></div>
-                    }.into_any(),
-                    Ask::Apply => view! {
-                        <div class="pop">
-                            <h3>"승인 없이 실행"</h3>
-                            {check.get().into_iter().flat_map(|check| check.automatic).map(|one| {
-                                let actions: Vec<_> = one.actions.iter().map(|id| shared.action(id).0).collect();
-                                view! { <p><b>{shared.playbook(&one.name)}</b><small>{actions.join(", ")}</small></p> }
-                            }).collect_view()}
-                            <button class="b p" on:click=move |_| apply()>"자동 실행으로 적용"</button>
-                        </div>
-                    }.into_any(),
-                })}
+                <Show when=move || review.get() fallback=move || view! {
+                    <button class="b" disabled=move || !changed.get() || busy.get() on:click=move |_| asking.set(true)>"되돌리기"</button>
+                    <button class="b p" disabled=move || !ready.get() on:click=look>"변경 확인"</button>
+                }>
+                    <button class="b" disabled=move || busy.get() on:click=move |_| review.set(false)>"취소"</button>
+                    <button class="b p" disabled=move || !ready.get() || !settled.get() on:click=move |_| apply()>
+                        {move || if automatic.get() { "자동 실행으로 적용" } else { "적용" }}
+                    </button>
+                </Show>
+                <Show when=move || asking.get()>
+                    <div class="pop"><button class="b" on:click=discard>"수정한 내용 버리기"</button></div>
+                </Show>
             </div>
         </div>
     }
@@ -264,14 +272,15 @@ fn Result(setup: Memo<Setup>, check: Check, connector: String) -> impl IntoView 
             }
         });
         let moved = moved.collect::<Vec<_>>();
-        let same = moved.is_empty() && trial.severities == 0;
+        let same = moved.is_empty() && trial.severities == 0 && trial.fields == 0;
         let lost = trial.unread.after > trial.unread.before;
         view! {
             <h3>{format!("최근 원본 {}건", number(trial.records))}</h3>
             <ul class="mv">
                 {moved}
                 {(trial.severities > 0).then(|| view! { <li>"심각도 변경"<b>{number(trial.severities)}</b></li> })}
-                {(same && !lost && trial.records > 0).then(|| view! { <li class="u">"유형과 심각도 변화 없음"</li> })}
+                {(trial.fields > 0).then(|| view! { <li>"필드 변경"<b>{number(trial.fields)}</b></li> })}
+                {(same && !lost && trial.records > 0).then(|| view! { <li class="u">"정규화와 분류 변화 없음"</li> })}
                 {lost.then(|| view! {
                     <li class="bad" title=trial.unread.reason>"변환 실패 "{number(trial.unread.before)}" → "{number(trial.unread.after)}</li>
                 })}

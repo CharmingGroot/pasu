@@ -1,6 +1,8 @@
 //! Checks a changed bundle and puts it to use while the server runs.
 
-use std::collections::BTreeMap;
+mod effects;
+
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Mutex;
 
 use serde::{Deserialize, Serialize};
@@ -12,6 +14,8 @@ use crate::playbook::Automatic;
 use crate::setup::{Current, Problem, Setup};
 use crate::store::{Error, Origin, Revision, Store};
 use crate::worker;
+
+pub use effects::{Effect, How, Part};
 
 /// Records that a changed bundle is tried with.
 const MAX_TRIED: usize = 500;
@@ -26,6 +30,9 @@ pub struct Check {
     pub warnings: Vec<Problem>,
     /// Playbooks that would start without a person from now on.
     pub automatic: Vec<Automatic>,
+    /// In the order of their work. Without records of a kind, only a change of
+    /// its name is known.
+    pub effects: Vec<Effect>,
     /// `None` if the bundle cannot be used.
     pub trial: Option<Trial>,
 }
@@ -38,6 +45,8 @@ pub struct Trial {
     pub kinds: Vec<Moved>,
     /// Records that give the same kind with another severity.
     pub severities: usize,
+    /// Records that give the same kind and severity with other fields.
+    pub fields: usize,
     /// Records that cannot be read.
     pub unread: Unread,
 }
@@ -117,6 +126,7 @@ pub fn check(
                 problems,
                 warnings: Vec::new(),
                 automatic: Vec::new(),
+                effects: Vec::new(),
                 trial: None,
             })
         }
@@ -124,23 +134,41 @@ pub fn check(
     let records = lock(store).last_records(name, MAX_TRIED, MAX_TRIED_BYTES)?;
     let with = |setup: &Setup| std::sync::Arc::clone(&setup.sources[name].connector);
     let automatic = after.newly_automatic(before);
+    let (trial, touched) = try_out(&with(before), &with(&after), &records);
     Ok(Check {
         problems: Vec::new(),
-        trial: Some(try_out(&with(before), &with(&after), &records)),
+        effects: effects::effects(before, &after, &touched),
+        trial: Some(trial),
         automatic,
         warnings: after.warnings,
     })
 }
 
-fn try_out(before: &Connector, after: &Connector, records: &[Raw]) -> Trial {
+/// Also gives the kinds of the records that are read otherwise.
+fn try_out(before: &Connector, after: &Connector, records: &[Raw]) -> (Trial, BTreeSet<String>) {
+    let kind = |outcome: &Outcome| match outcome {
+        Outcome::Event(event) => event.class.as_ref().map(|class| class.kind.clone()),
+        _ => None,
+    };
+    let mut touched = BTreeSet::new();
     let mut trial = Trial {
         records: records.len(),
         ..Trial::default()
     };
     let mut moved: BTreeMap<(Option<String>, Option<String>), usize> = BTreeMap::new();
     for raw in records {
-        let old = worker::outcome(before, raw);
+        let mut old = worker::outcome(before, raw);
         let new = worker::outcome(after, raw);
+        if let (Outcome::Event(old), Outcome::Event(new)) = (&mut old, &new) {
+            old.connector_version.clone_from(&new.connector_version);
+        }
+        if old == new {
+            trial.unread.before += usize::from(matches!(old, Outcome::Quarantined { .. }));
+            trial.unread.after += usize::from(matches!(new, Outcome::Quarantined { .. }));
+            continue;
+        }
+        let (from, to) = (kind(&old), kind(&new));
+        touched.extend(from.iter().chain(&to).cloned());
         let is_read = !matches!(old, Outcome::Quarantined { .. });
         trial.unread.before += usize::from(!is_read);
         if let Outcome::Quarantined { reason } = &new {
@@ -153,12 +181,12 @@ fn try_out(before: &Connector, after: &Connector, records: &[Raw]) -> Trial {
             continue;
         };
         let severity = old.severity != new.severity;
-        let kind = |event: crate::event::Event| event.class.map(|class| class.kind);
-        let (from, to) = (kind(*old), kind(*new));
         if from != to {
             *moved.entry((from, to)).or_default() += 1;
         } else if severity {
             trial.severities += 1;
+        } else {
+            trial.fields += 1;
         }
     }
     let moved = moved.into_iter();
@@ -168,7 +196,7 @@ fn try_out(before: &Connector, after: &Connector, records: &[Raw]) -> Trial {
     trial
         .kinds
         .sort_by_key(|one| std::cmp::Reverse(one.records));
-    trial
+    (trial, touched)
 }
 
 /// Stores a changed bundle and uses it from now on. Events that are stored
