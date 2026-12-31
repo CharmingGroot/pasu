@@ -1,6 +1,8 @@
 //! Small parts that several screens use.
 
+use leptos::ev;
 use leptos::prelude::*;
+use wasm_bindgen::JsCast;
 
 use super::Shared;
 use crate::api::{Numbered, Period, Resource};
@@ -73,6 +75,28 @@ pub fn Live() -> impl IntoView {
             }}
         </button>
     }
+}
+
+/// Closes a popup when something outside of `area` is pressed, or Escape.
+pub fn close_outside(area: &'static str, open: RwSignal<bool>) {
+    let outside = window_event_listener(ev::pointerdown, move |event| {
+        let on = event
+            .target()
+            .and_then(|on| on.dyn_into::<web_sys::Element>().ok());
+        if on.is_none_or(|on| !matches!(on.closest(area), Ok(Some(_)))) {
+            open.set(false);
+        }
+    });
+    let escaped = window_event_listener(ev::keydown, move |event| {
+        if event.key() == "Escape" {
+            open.set(false);
+        }
+    });
+    on_cleanup(move || {
+        outside.remove();
+        escaped.remove();
+        open.try_set(false);
+    });
 }
 
 /// Bars over the period of the overview.

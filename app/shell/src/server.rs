@@ -63,6 +63,33 @@ pub enum Resource {
     Asset {
         number: i64,
     },
+    /// What all bundles together are.
+    Setup,
+    /// The bundle of a connector, with its texts.
+    Bundle {
+        connector: String,
+    },
+    /// The newest first.
+    Revisions {
+        connector: String,
+    },
+    Revision {
+        connector: String,
+        number: i64,
+    },
+}
+
+/// The texts of a bundle by their paths.
+pub type Files = std::collections::BTreeMap<String, String>;
+
+/// Replaces the bundle of a connector, if `base` is still in use.
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Bundle {
+    pub base: i64,
+    pub files: Files,
+    /// The playbooks that the page showed to start without a person.
+    pub automatic: Vec<String>,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize)]
@@ -301,6 +328,12 @@ impl Server {
                 self.get("v1/assets", &query)
             }
             Resource::Asset { number } => self.get(&format!("v1/assets/{number}"), &[]),
+            Resource::Setup => self.get("v1/setup", &[]),
+            Resource::Bundle { connector } => self.ask(self.bundle(&connector, &[])?),
+            Resource::Revisions { connector } => self.ask(self.bundle(&connector, &["revisions"])?),
+            Resource::Revision { connector, number } => {
+                self.ask(self.bundle(&connector, &["revisions", &number.to_string()])?)
+            }
         }
     }
 
@@ -334,6 +367,34 @@ impl Server {
         self.send(self.agent.patch(url.as_str()), decision)
     }
 
+    /// Says what is wrong with a changed bundle, or what it would do.
+    pub fn check_bundle(&self, connector: &str, files: &Files) -> Result<String, Problem> {
+        #[derive(Serialize)]
+        struct Draft<'a> {
+            files: &'a Files,
+        }
+        let url = self.bundle(connector, &["checks"])?;
+        self.answer(self.agent.post(url.as_str()), &Draft { files })
+    }
+
+    pub fn apply_bundle(&self, connector: &str, bundle: &Bundle) -> Result<(), Problem> {
+        let url = self.bundle(connector, &["revisions"])?;
+        self.send(self.agent.post(url.as_str()), bundle)
+    }
+
+    /// An address below a connector. The name stays one part of the path.
+    fn bundle(&self, connector: &str, rest: &[&str]) -> Result<Url, Problem> {
+        if connector.is_empty() || connector.bytes().all(|byte| byte == b'.') {
+            return Err(Problem::Failed);
+        }
+        let mut url = self.url("v1/connectors")?;
+        url.path_segments_mut()
+            .map_err(|()| Problem::Failed)?
+            .push(connector)
+            .extend(rest);
+        Ok(url)
+    }
+
     fn url(&self, path: &str) -> Result<Url, Problem> {
         self.base.join(path).map_err(|_| Problem::Failed)
     }
@@ -343,6 +404,14 @@ impl Server {
         request: RequestBuilder<WithBody>,
         body: &impl Serialize,
     ) -> Result<(), Problem> {
+        self.answer(request, body).map(|_| ())
+    }
+
+    fn answer(
+        &self,
+        request: RequestBuilder<WithBody>,
+        body: &impl Serialize,
+    ) -> Result<String, Problem> {
         let body = serde_json::to_string(body).map_err(|_| Problem::Failed)?;
         request
             .header("Authorization", format!("Bearer {}", self.token))
@@ -350,7 +419,6 @@ impl Server {
             .send(body)
             .map_err(|_| Problem::Unreachable)
             .and_then(answered)
-            .map(|_| ())
     }
 
     fn get(&self, path: &str, query: &[(&str, String)]) -> Result<String, Problem> {
@@ -358,6 +426,10 @@ impl Server {
         if !query.is_empty() {
             url.query_pairs_mut().extend_pairs(query);
         }
+        self.ask(url)
+    }
+
+    fn ask(&self, url: Url) -> Result<String, Problem> {
         self.agent
             .get(url.as_str())
             .header("Authorization", format!("Bearer {}", self.token))
@@ -555,6 +627,34 @@ mod tests {
         assert!(asked[0].ends_with(r#"{"playbook":"box-stop","plan":"0a"}"#));
         assert!(asked[1].starts_with("PATCH /v1/incidents/3/runs/5/steps/1 "));
         assert!(asked[1].ends_with(r#"{"from":"unknown","state":"done"}"#));
+    }
+
+    #[test]
+    fn a_bundle_is_checked_and_replaced_under_the_name_of_its_connector() {
+        let (address, asked) = answer(vec!["200 {}", "200 {}", "201 {}", "422 {}"]);
+        let server = Server::new(&address, "t").unwrap();
+        let connector = || "a/../b?c".to_owned();
+        let revision = Resource::Revision {
+            connector: connector(),
+            number: 4,
+        };
+        server.read(revision).unwrap();
+        let files = Files::from([("rules/a.yaml".to_owned(), "x".to_owned())]);
+        assert_eq!(server.check_bundle("box", &files).unwrap(), "{}");
+        let bundle = Bundle {
+            base: 4,
+            files,
+            automatic: vec!["p".into()],
+        };
+        assert_eq!(server.apply_bundle("box", &bundle), Ok(()));
+        assert_eq!(server.apply_bundle("box", &bundle), Err(Problem::Failed));
+        assert_eq!(server.apply_bundle("..", &bundle), Err(Problem::Failed));
+        let asked = asked.join().unwrap();
+        assert!(asked[0].starts_with("GET /v1/connectors/a%2F..%2Fb%3Fc/revisions/4 "));
+        assert!(asked[1].starts_with("POST /v1/connectors/box/checks "));
+        assert!(asked[1].ends_with(r#"{"files":{"rules/a.yaml":"x"}}"#));
+        assert!(asked[2].starts_with("POST /v1/connectors/box/revisions "));
+        assert!(asked[2].ends_with(r#"{"base":4,"files":{"rules/a.yaml":"x"},"automatic":["p"]}"#));
     }
 
     #[test]

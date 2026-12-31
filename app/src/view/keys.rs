@@ -9,7 +9,7 @@ use super::{Page, Shared};
 use crate::api::Period;
 
 /// The rows of a list that can be opened.
-const ROWS: &str = ".tw button.tr, #assets aside button";
+const ROWS: &str = ".tw button.tr, #assets aside button, #setup aside .fa";
 /// The values of a filter, while they are open.
 const CHOICES: &str = ".flt .pop button";
 
@@ -22,6 +22,7 @@ pub fn listen(shared: Shared) {
             Some("incidents") => shared.show(Page::Incidents),
             Some("assets") => shared.show(Page::Assets),
             Some("events") => shared.show(Page::Events),
+            Some("setup") => shared.show(Page::Setup),
             Some("hour") => shared.period.set(Period::Hour),
             Some("day") => shared.period.set(Period::Day),
             Some("week") => shared.period.set(Period::Week),

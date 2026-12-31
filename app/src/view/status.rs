@@ -15,6 +15,7 @@ use crate::data::sum;
 use crate::layout::{columns, Frame, Key, Layout, Region};
 use crate::names;
 use crate::text::{entity, number, time};
+use crate::web::{Node, Stage};
 
 /// Heights of the parts above and below the lists, as in the styles.
 const AROUND: f64 = 72.0 + 208.0;
@@ -238,6 +239,7 @@ fn RuleDetail(id: String, open: RwSignal<Option<Key>>) -> impl IntoView {
         move |answer| incidents.set(answer),
     );
     let title = shared.rule(&id);
+    let own = Node::new(Stage::Rule, &id);
     view! {
         <Close open/>
         <div class="d1">
@@ -248,6 +250,7 @@ fn RuleDetail(id: String, open: RwSignal<Option<Key>>) -> impl IntoView {
             </div>
             {move || rule.with(|rule| rule.as_ref().and_then(|rule| rule.skipped.clone()))
                 .map(|_| view! { <p class="bad">"상한 초과로 건너뜀"</p> })}
+            <button class="b" on:click=move |_| shared.show_setup(own.clone())>"상관분석 관리"</button>
         </div>
         <div class="d2">
             <h3>"조건"</h3>
@@ -297,6 +300,7 @@ fn KindDetail(id: String, open: RwSignal<Option<Key>>) -> impl IntoView {
     });
     let flows = Memo::new(move |_| flows.get().unwrap_or_default());
     let kind = id.clone();
+    let own = Node::new(Stage::Kind, &id);
     view! {
         <Close open/>
         <div class="d1">
@@ -305,6 +309,7 @@ fn KindDetail(id: String, open: RwSignal<Option<Key>>) -> impl IntoView {
                 <p><span>"이벤트"</span><b>{move || number(flows.with(|flows| flows.iter().map(|flow| flow.events).sum()))}</b></p>
             </div>
             <button class="b" on:click=move |_| shared.show_events(None, Some(kind.clone()))>"이벤트 보기"</button>
+            {(!own.id.is_empty()).then(|| view! { <button class="b" on:click=move |_| shared.show_setup(own.clone())>"유형 관리"</button> })}
         </div>
         <div class="d2">
             <h3>"커넥터"</h3>
@@ -372,7 +377,7 @@ fn ConnectorDetail(id: String, open: RwSignal<Option<Key>>) -> impl IntoView {
             </li>
         }
     };
-    let all = id.clone();
+    let (all, own) = (id.clone(), id.clone());
     view! {
         <aside class="drawer" aria-label=label on:click=|event| event.stop_propagation()>
             <div class="dh"><Icon path=icon/><h2>{name}</h2>
@@ -400,7 +405,8 @@ fn ConnectorDetail(id: String, open: RwSignal<Option<Key>>) -> impl IntoView {
             </ul>
             <h3>"최근 이벤트"</h3>
             <Recent connector=Some(id) kind=None limit=6/>
-            <div class="df"><button class="b" on:click=move |_| shared.show_events(Some(all.clone()), None)>"이벤트 보기"</button></div>
+            <div class="df"><button class="b" on:click=move |_| shared.show_events(Some(all.clone()), None)>"이벤트 보기"</button>
+                <button class="b" on:click=move |_| shared.show_setup(Node::new(Stage::Connector, &own))>"커넥터 설정"</button></div>
         </aside>
     }
 }

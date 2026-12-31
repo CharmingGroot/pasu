@@ -9,6 +9,8 @@ mod motion;
 mod names;
 mod text;
 mod view;
+mod web;
+mod yaml;
 
 fn main() {
     leptos::mount::mount_to_body(view::App);
