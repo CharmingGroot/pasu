@@ -316,6 +316,7 @@ fn a_list_is_read_from_either_end_and_narrowed() {
         let filter = Filter {
             connector: connector.map(Into::into),
             kind: kind.map(Into::into),
+            ..Filter::default()
         };
         let events = store.events(page, &filter).unwrap();
         events.into_iter().map(|(seq, _)| seq).collect()

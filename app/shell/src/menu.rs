@@ -17,6 +17,7 @@ const PERIODS: [(&str, &str, &str); 3] = [
 ];
 const OTHER: [(&str, &str, &str); 2] =
     [("back", "뒤로", "Cmd+["), ("refresh", "새로 고침", "Cmd+R")];
+const FIND: (&str, &str, &str) = ("find", "찾기", "Cmd+F");
 
 pub fn new(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
     let name = app.package_info().name.clone();
@@ -63,6 +64,8 @@ pub fn new(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
                     &Known::copy(app, Some("복사하기"))?,
                     &Known::paste(app, Some("붙여넣기"))?,
                     &Known::select_all(app, Some("전체 선택"))?,
+                    &line()?,
+                    &MenuItem::with_id(app, FIND.0, FIND.1, true, Some(FIND.2))?,
                 ],
             )?,
             &view,
@@ -83,7 +86,7 @@ pub fn new(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
 
 /// Tells the page which item was chosen.
 pub fn chosen(app: &AppHandle, id: &str) {
-    let known = [&PAGES[..], &PERIODS, &OTHER].concat();
+    let known = [&PAGES[..], &PERIODS, &OTHER, &[FIND]].concat();
     // Only words of this file become a part of the script.
     let Some((word, ..)) = known.iter().find(|one| one.0 == id) else {
         return;

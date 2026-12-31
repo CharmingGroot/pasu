@@ -27,12 +27,21 @@
 | `/v1/connectors/{이름}/records` | `POST` | 커넥터가 받은 원본 추가. 커넥터의 토큰 사용 | 구현 |
 | `/v1/connectors/{이름}/otlp/v1/logs`, `/v1/connectors/{이름}/otlp/v1/traces` | `POST` | OTLP/HTTP로 보낸 로그와 스팬 추가. 커넥터의 토큰 사용 | 구현 |
 | `/v1/overview?period=hour\|day\|week` | `GET` | 현황의 집계 | 구현 |
-| `/v1/events`, `/v1/findings`, `/v1/candidates`, `/v1/quarantine` | `GET` | 이벤트, 상관분석 결과, 기다리는 결과, 격리 목록. 이벤트는 `connector`와 `kind`로 좁힐 수 있고, 빈 `kind`는 분류되지 않은 이벤트임 | 구현 |
+| `/v1/events`, `/v1/findings`, `/v1/candidates`, `/v1/quarantine` | `GET` | 이벤트, 상관분석 결과, 기다리는 결과, 격리 목록. 이벤트는 `connector`, `kind`, `period`, `q`로 좁힐 수 있고, 빈 `kind`는 분류되지 않은 이벤트임([검색](#검색)) | 구현 |
+| `/v1/flows?period=hour\|day\|week&q=` | `GET` | 검색한 이벤트의 커넥터별, 유형별 건수와 추이 | 구현 |
 | `/v1/findings/{번호}` | `GET` | 상관분석 결과 하나와 근거 이벤트(최대 200건) | 구현 |
 | `/v1/status`, `/v1/version` | `GET` | 서버 상태, API 버전 | 구현 |
-| `/v1/incidents` | `GET` | 인시던트 목록. `state`로 좁힐 수 있음 | 구현 |
+| `/v1/incidents` | `GET` | 인시던트 목록. `state`와 `q`로 좁힐 수 있음([검색](#검색)) | 구현 |
 | `/v1/incidents/{번호}` | `GET`, `PATCH` | 인시던트 하나와 근거 이벤트(최대 200건), 처리 기록. 상태와 판정 변경([인시던트 저장](#인시던트-저장)) | 구현 |
 | `/v1/incidents/{번호}/runs` | `POST` | 플레이북 실행 | 제안 |
+
+### 검색
+
+- `q`는 공백으로 나눈 단어의 모음이고, 모든 단어가 있는 항목만 찾음. 대소문자를 구분하지 않음(영문). 최대 8단어, 200자
+- 이벤트에서는 대상과 추출한 값, 커넥터와 유형의 id와 표시 이름을 봄. 필드 이름은 보지 않음
+- 인시던트에서는 대상, 룰의 id와 표시 이름, 묶인 이벤트를 봄. IP 주소 하나로 관련 인시던트를 찾을 수 있음
+- `q`와 `period`는 최신순(`order=newest`)에서만 사용함. 최근 이벤트 20만 건까지만 읽음. 읽는 동안 저장이 기다리기 때문임
+- 색인을 두지 않음. 20만 건보다 오래된 이벤트의 검색이 필요해지면 전문 검색 색인을 검토함
 
 ### OTLP 수신
 

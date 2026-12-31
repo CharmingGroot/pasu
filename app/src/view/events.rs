@@ -1,13 +1,13 @@
-//! All events, newest first, narrowed by connector and kind.
+//! The events of the period, newest first, narrowed by words, connector and kind.
 
 use std::collections::BTreeMap;
 
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 
-use super::parts::{Bars, Icon, Live, Periods};
+use super::parts::{wanted, Bars, Find, Icon, Live, Periods};
 use super::Shared;
-use crate::api::{self, Event, Numbered, Resource};
+use crate::api::{self, Event, Flow, Numbered, Resource};
 use crate::data::sum;
 use crate::names;
 use crate::text::{actor, number, plain, target, time};
@@ -19,25 +19,32 @@ pub fn Events() -> impl IntoView {
     let shared = expect_context::<Shared>();
     let events = RwSignal::new(BTreeMap::<i64, Event>::new());
     let more = RwSignal::new(false);
+    let answered = RwSignal::new(false);
     let loading = RwSignal::new(false);
     let open = RwSignal::new(None::<i64>);
     let ask = move |before: Option<i64>| Resource::Events {
         connector: shared.connector.get(),
         kind: shared.kind.get(),
+        period: shared.period.get(),
+        q: wanted(shared.in_events),
         before,
         limit: PAGE,
     };
     Effect::new(move |_| {
         shared.connector.track();
         shared.kind.track();
-        events.set(BTreeMap::new());
-        more.set(false);
+        shared.period.track();
+        shared.in_events.track();
+        // The old rows stay until there are new ones.
+        answered.set(false);
         open.set(None);
     });
     api::poll(
         move || Some(ask(None)),
         move |page: Vec<Numbered>| {
             let full = page.len() == PAGE as usize;
+            let changed = !answered.get_untracked();
+            answered.set(true);
             events.update(|events| {
                 // More new events than one page: the older ones no longer join.
                 let joins = page.last().is_none_or(|last| {
@@ -46,7 +53,7 @@ pub fn Events() -> impl IntoView {
                         .next_back()
                         .is_some_and(|newest| *newest >= last.seq)
                 });
-                if !joins || events.is_empty() {
+                if changed || !joins || events.is_empty() {
                     events.clear();
                     more.set(full);
                 }
@@ -58,7 +65,7 @@ pub fn Events() -> impl IntoView {
         let Some(first) = events.with_untracked(|events| events.keys().next().copied()) else {
             return;
         };
-        if loading.get_untracked() {
+        if loading.get_untracked() || !answered.get_untracked() {
             return;
         }
         loading.set(true);
@@ -89,23 +96,46 @@ pub fn Events() -> impl IntoView {
                     .is_none_or(|wanted| wanted == kind.unwrap_or(""))
             })
     };
-    let bars = Memo::new(move |_| {
-        shared.overview.with(|overview| {
-            overview.as_ref().map_or_else(Vec::new, |overview| {
-                sum(overview
-                    .flows
-                    .iter()
-                    .filter(|flow| fits(&flow.connector, flow.kind.as_deref()))
-                    .map(|flow| &flow.bars))
+    // What was found by the words, or everything as the overview has it.
+    let found = RwSignal::new(None::<Vec<Flow>>);
+    api::poll(
+        move || {
+            Some(Resource::Flows {
+                period: shared.period.get(),
+                q: wanted(shared.in_events)?,
             })
+        },
+        move |flows| found.set(Some(flows)),
+    );
+    Effect::new(move |_| {
+        if wanted(shared.in_events).is_none() {
+            found.set(None);
+        }
+    });
+    let flows = Memo::new(move |_| {
+        found.get().unwrap_or_else(|| {
+            shared.overview.with(|overview| {
+                overview
+                    .as_ref()
+                    .map(|overview| overview.flows.clone())
+                    .unwrap_or_default()
+            })
+        })
+    });
+    let bars = Memo::new(move |_| {
+        flows.with(|flows| {
+            sum(flows
+                .iter()
+                .filter(|flow| fits(&flow.connector, flow.kind.as_deref()))
+                .map(|flow| &flow.bars))
         })
     });
     view! {
         <main class="page" id="events">
-            <header><h1>"이벤트"</h1><Periods/><Live/></header>
+            <header><h1>"이벤트"</h1><Periods/><Find words=shared.in_events/><Live/></header>
             <aside>
-                <Facet title="커넥터" chosen=shared.connector other=shared.kind connector=true/>
-                <Facet title="유형" chosen=shared.kind other=shared.connector connector=false/>
+                <Facet title="커넥터" flows chosen=shared.connector other=shared.kind connector=true/>
+                <Facet title="유형" flows chosen=shared.kind other=shared.connector connector=false/>
             </aside>
             <section>
                 <div class="hs">
@@ -117,6 +147,7 @@ pub fn Events() -> impl IntoView {
                     <For each=move || events.with(|events| events.keys().rev().copied().collect::<Vec<_>>()) key=|seq| *seq let:seq>
                         {events.with_untracked(|events| events.get(&seq).cloned()).map(|event| view! { <Line seq event open/> })}
                     </For>
+                    {move || (answered.get() && events.with(BTreeMap::is_empty)).then(|| view! { <p class="no">"없음"</p> })}
                     <Show when=move || more.get()>
                         <button class="b more" disabled=loading on:click=older>"더 보기"</button>
                     </Show>
@@ -130,6 +161,7 @@ pub fn Events() -> impl IntoView {
 #[component]
 fn Facet(
     title: &'static str,
+    flows: Memo<Vec<Flow>>,
     chosen: RwSignal<Option<String>>,
     other: RwSignal<Option<String>>,
     connector: bool,
@@ -137,8 +169,8 @@ fn Facet(
     let shared = expect_context::<Shared>();
     let rows = Memo::new(move |_| {
         let mut counts: BTreeMap<String, i64> = BTreeMap::new();
-        shared.overview.with(|overview| {
-            for flow in overview.iter().flat_map(|overview| &overview.flows) {
+        flows.with(|flows| {
+            for flow in flows {
                 let kind = flow.kind.clone().unwrap_or_default();
                 let (own, others) = if connector {
                     (flow.connector.clone(), kind)

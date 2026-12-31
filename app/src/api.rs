@@ -79,13 +79,23 @@ pub enum Resource {
         connector: Option<String>,
         /// Empty for events without a kind.
         kind: Option<String>,
+        period: Period,
+        /// Words to find.
+        q: Option<String>,
         before: Option<i64>,
         limit: u32,
     },
     Incidents {
         state: Option<State>,
+        /// Words to find.
+        q: Option<String>,
         before: Option<i64>,
         limit: u32,
+    },
+    /// How many events of a period have the words.
+    Flows {
+        period: Period,
+        q: String,
     },
     Incident {
         number: i64,

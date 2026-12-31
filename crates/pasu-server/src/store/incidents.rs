@@ -5,9 +5,11 @@ use std::collections::BTreeMap;
 use serde::de::DeserializeOwned;
 use serde::Serialize;
 
+use super::search::{bind, incident_condition};
 use super::{count, numbered, Bars, Error, Page, Store, Transaction};
 use crate::event::{Event, Millis, Severity};
 use crate::incident::{Actor, Change, Incident, State, Step, JOIN_WITHIN};
+use crate::search::Search;
 
 pub(super) const TABLES: &str = "
     CREATE TABLE incident(
@@ -339,12 +341,20 @@ impl Store {
 
     pub fn incident(&self, number: i64) -> Result<Option<Incident>, Error> {
         let page = Page::After(number.saturating_sub(1), 1);
-        let one = self.incidents(page, None)?.pop();
+        let one = self.incidents(page, None, None)?.pop();
         Ok(one.filter(|one| one.number == number))
     }
 
-    pub fn incidents(&self, page: Page, state: Option<State>) -> Result<Vec<Incident>, Error> {
-        let only = state.map_or("", |_| "state=?3 AND ");
+    pub fn incidents(
+        &self,
+        page: Page,
+        state: Option<State>,
+        search: Option<&Search>,
+    ) -> Result<Vec<Incident>, Error> {
+        let mut only = state.map_or("", |_| "state=?3 AND ").to_owned();
+        if let Some(search) = search {
+            only += &incident_condition(search);
+        }
         let mut rows = self.db.prepare(format!(
             "SELECT number,entity,severity,state,state_since,verdict,first_at,last_at,opened_at,
                  previous,(SELECT count(*) FROM incident_event WHERE incident=number)
@@ -354,6 +364,9 @@ impl Store {
         page.bind(&mut rows)?;
         if let Some(state) = state {
             rows.bind((3, text(&state)?.as_str()))?;
+        }
+        if let Some(search) = search {
+            bind(&mut rows, search, true)?;
         }
         let mut rules = self.db.prepare(
             "SELECT rule FROM incident_finding JOIN finding ON number=finding

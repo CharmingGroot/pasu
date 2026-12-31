@@ -46,6 +46,9 @@ pub struct Shared {
     /// The filters of the event list. An empty kind is an event without one.
     pub connector: RwSignal<Option<String>>,
     pub kind: RwSignal<Option<String>>,
+    /// The words that the lists are searched for. Empty for everything.
+    pub in_events: RwSignal<String>,
+    pub in_incidents: RwSignal<String>,
     /// The state that the list of incidents shows.
     pub state: RwSignal<State>,
     /// The incident that is open.
@@ -75,6 +78,8 @@ impl Shared {
             tip: RwSignal::new(None),
             connector: RwSignal::new(None),
             kind: RwSignal::new(None),
+            in_events: RwSignal::new(String::new()),
+            in_incidents: RwSignal::new(String::new()),
             state: RwSignal::new(State::Waiting),
             incident: RwSignal::new(None),
             left: RwSignal::new(None),
@@ -106,10 +111,12 @@ impl Shared {
     pub fn show_events(self, connector: Option<String>, kind: Option<String>) {
         self.connector.set(connector);
         self.kind.set(kind);
+        self.in_events.set(String::new());
         self.page.set(Page::Events);
     }
 
     pub fn show_incidents(self, state: State) {
+        self.in_incidents.set(String::new());
         self.state.set(state);
         self.incident.set(None);
         self.page.set(Page::Incidents);

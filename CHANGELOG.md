@@ -80,6 +80,11 @@ All notable changes to pasu are documented here. The format follows
 
 ### Added
 
+- **The event and incident lists have a search.** `GET /v1/events` and
+  `GET /v1/incidents` take words in `q` and find them in values and in the
+  names that the screen shows. `GET /v1/flows` counts what was found by
+  connector and kind. Events can also be narrowed by `period`. Whole numbers
+  in an event no longer end in `.0`.
 - **The main screen of the desktop app is one graph.** Lines join kinds to
   the rules that read them and rules to the states of their incidents. A
   region that opens grows to the whole width with its trends, and the others

@@ -24,6 +24,7 @@ pub fn listen(shared: Shared) {
             Some("week") => shared.period.set(Period::Week),
             Some("refresh") => shared.refresh(),
             Some("back") => escape(),
+            Some("find") => find(),
             _ => {}
         }
     });
@@ -65,6 +66,16 @@ fn go(down: bool) -> bool {
         let _ = row.focus();
     }
     rows.length() > 0
+}
+
+/// Goes to the field for words, on a page that has one.
+fn find() {
+    let field = document().query_selector(".find input").ok().flatten();
+    if let Some(field) = field.and_then(|field| field.dyn_into::<web_sys::HtmlInputElement>().ok())
+    {
+        let _ = field.focus();
+        field.select();
+    }
 }
 
 fn escape() {

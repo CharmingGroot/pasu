@@ -11,6 +11,7 @@ pub const THEME: &str = "M12 4a8 8 0 1 0 0 16zM12 4a8 8 0 0 1 0 16";
 pub const PLUG: &str = "M9 3v5M15 3v5M6 8h12v3a6 6 0 0 1-12 0zM12 17v4";
 pub const BACK: &str = "M14 6l-6 6 6 6";
 pub const CLOSE: &str = "M6 6l12 12M18 6 6 18";
+pub const FIND: &str = "M10.5 4a6.5 6.5 0 1 0 0 13a6.5 6.5 0 0 0 0-13M15.5 15.5 20 20";
 pub const WIDEN: &str = "M8 8l-4 4 4 4M16 8l4 4-4 4M4 12h16";
 pub const NARROW: &str = "M3 12h6M6 9l3 3-3 3M21 12h-6M18 9l-3 3 3 3";
 pub const OFFLINE: &str = "M3.5 9.5c5-4.5 12-4.5 17 0M7 13c3-2.5 7-2.5 10 0M12 17.5v.1M4.5 4l15 16";
