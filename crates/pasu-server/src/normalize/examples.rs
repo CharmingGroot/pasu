@@ -7,7 +7,7 @@ use moldette::{Pipeline, Response, Timestamp, Value};
 
 use super::check::Checked;
 use super::{context, Connector};
-use crate::event::{Event, Millis, Outcome, Raw};
+use crate::event::{Millis, Outcome, Raw};
 
 /// 2026-01-01T00:00:00Z. The same for every run, so that an example whose
 /// time has no year always gives the same result.
@@ -41,15 +41,19 @@ pub(super) fn run(
             .map_or_else(|| format!("example {number}"), |name| format!("`{name}`"));
         let event = check(connector, example, checked, &times)
             .map_err(|reason| format!("{label}: {reason}"))?;
-        if let Some(event) = event {
-            events += 1;
-            if let Some(class) = &event.class {
-                untested.remove(class.rule.as_str());
+        match event {
+            Some(Outcome::Event(event)) => {
+                events += 1;
+                if let Some(class) = &event.class {
+                    untested.remove(class.rule.as_str());
+                }
             }
+            Some(Outcome::Asset(_)) => events += 1,
+            Some(Outcome::Quarantined { .. }) | None => {}
         }
     }
     if events == 0 {
-        return Err("no example gives an event".to_owned());
+        return Err("no example gives an event or an asset".to_owned());
     }
     if connector.manifest.event_id.is_some()
         && !examples
@@ -64,13 +68,13 @@ pub(super) fn run(
         .collect())
 }
 
-/// The event of an example with the status `ok`.
+/// What an example with the status `ok` gives.
 fn check(
     connector: &Connector,
     example: &ExampleEntry,
     checked: &Checked,
     times: &Pipeline,
-) -> Result<Option<Box<Event>>, String> {
+) -> Result<Option<Outcome>, String> {
     if let Some((name, _)) = example
         .fields
         .iter()
@@ -91,7 +95,7 @@ fn check(
     let status = status(&response);
     if status != example.status {
         let reason = match outcome {
-            Outcome::Event(_) => String::new(),
+            Outcome::Event(_) | Outcome::Asset(_) => String::new(),
             Outcome::Quarantined { reason } => format!(" ({reason})"),
         };
         return Err(format!("expected {}, got {status}{reason}", example.status));
@@ -99,18 +103,19 @@ fn check(
     let Response::Ok(mapped) = &response else {
         return Ok(None);
     };
-    let event = match outcome {
-        Outcome::Event(event) => event,
-        Outcome::Quarantined { reason } => return Err(reason),
+    let unread: &[String] = match &outcome {
+        Outcome::Event(event) => &event.unread_fields,
+        Outcome::Asset(_) => &[],
+        Outcome::Quarantined { reason } => return Err(reason.clone()),
     };
     for (name, expected) in &example.fields {
-        let is_unread = *expected != ExpectedValue::Absent && event.unread_fields.contains(name);
+        let is_unread = *expected != ExpectedValue::Absent && unread.contains(name);
         if is_unread || !is_expected(expected, mapped.get(name), times) {
             let got = if is_unread { None } else { mapped.get(name) };
             return Err(format!("{name}: expected {expected:?}, got {got:?}"));
         }
     }
-    Ok(Some(event))
+    Ok(Some(outcome))
 }
 
 fn status(response: &Response<'_>) -> ExpectedStatus {

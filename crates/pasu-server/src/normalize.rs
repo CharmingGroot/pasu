@@ -11,7 +11,11 @@
 //! playbooks/*.yaml what can be done about an incident, returned as it is
 //! names.yaml       what a screen calls them, optional
 //! ```
+//!
+//! With `assets` in `connector.yaml` the records describe assets and not
+//! events, and there is no `classifier.yaml`.
 
+mod assets;
 mod check;
 mod configuration;
 mod convert;
@@ -26,6 +30,7 @@ use std::path::Path;
 use moldette::{Context, Pipeline, Response, Timestamp};
 use serde::{Deserialize, Serialize};
 
+use crate::asset::Kind;
 use crate::event::{Millis, Outcome, Raw};
 use crate::names::Bundle;
 use crate::playbook::Action;
@@ -74,9 +79,20 @@ struct Manifest {
     records: Framing,
     /// JSON pointer to the id that the source gave a record.
     event_id: Option<String>,
+    /// The records describe assets.
+    assets: Option<Assets>,
     /// What the system behind the connector can be asked to do.
     #[serde(default)]
     actions: BTreeMap<String, Action>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Assets {
+    /// The kinds of which the source should know every asset. One that it does
+    /// not have needs a look.
+    #[serde(default)]
+    pub covers: Vec<Kind>,
 }
 
 #[derive(Debug)]
@@ -101,9 +117,19 @@ impl Connector {
             .check()
             .map_err(|reason| files.error(MANIFEST, reason))?;
 
-        let (pipeline, checked) =
-            configuration::read(&files.read(CONFIGURATION)?, &files.read(CLASSIFIER)?)
-                .map_err(|error| files.error(error.file, error.reason))?;
+        let fields = files.read(CONFIGURATION)?;
+        let (pipeline, checked) = if manifest.assets.is_none() {
+            configuration::read(&fields, &files.read(CLASSIFIER)?)
+                .map_err(|error| files.error(error.file, error.reason))?
+        } else if files.read_optional(CLASSIFIER)?.is_some() {
+            return Err(files.error(CLASSIFIER, "a connector for assets has no classifier"));
+        } else {
+            assets::read(&fields).map_err(|reason| files.error(CONFIGURATION, reason))?
+        };
+        if pipeline.has_header() && manifest.records != Framing::Lines {
+            let reason = "parser.header needs `records: lines` in connector.yaml";
+            return Err(files.error(CONFIGURATION, reason));
+        }
 
         let rules = files.rules(&manifest.name)?;
         let playbooks = files.playbooks(&manifest.name)?;
@@ -178,9 +204,23 @@ impl Connector {
         &self.warnings
     }
 
+    /// `None` for a connector of events.
+    #[must_use]
+    pub fn assets(&self) -> Option<&Assets> {
+        self.manifest.assets.as_ref()
+    }
+
     /// Divides a request body into records. An error rejects the whole body.
     pub fn records(&self, body: &[u8]) -> Result<Vec<String>, String> {
-        self.manifest.records.divide(body)
+        let mut records = self.manifest.records.divide(body)?;
+        if self.pipeline.has_header() {
+            // Columns in another order would fill the wrong fields.
+            let header = records.remove(0);
+            self.pipeline
+                .check_header(&header)
+                .map_err(|_| "the first line does not name the expected columns".to_owned())?;
+        }
+        Ok(records)
     }
 
     /// Whether the records arrive as OTLP, already divided.
@@ -212,6 +252,9 @@ impl Connector {
     }
 
     fn outcome(&self, response: &Response<'_>, raw: &Raw) -> Outcome {
+        if self.manifest.assets.is_some() {
+            return assets::outcome(response);
+        }
         convert::outcome(response, raw, self.version())
     }
 }
@@ -250,6 +293,9 @@ impl Manifest {
             .is_some_and(|pointer| !pointer.starts_with('/'))
         {
             return Err("event_id must be a JSON pointer such as /id".to_owned());
+        }
+        if self.assets.is_some() && self.event_id.is_some() {
+            return Err("event_id is for events: an asset has its id in normalize.yaml".to_owned());
         }
         Ok(())
     }

@@ -1,0 +1,31 @@
+# What is odd about the assets, each asset as it is now. All events have one
+# time. The entity is the number of the asset.
+#
+# asset_expected  the source `source` should know the asset
+# asset_listed    the source `source` describes the asset
+# asset_name      a source calls the asset `name`
+rules:
+  - id: asset-missing
+    events:
+      - { as: expected, kind: asset_expected }
+      - { as: listed, kind: asset_listed, count: 0 }
+    relate:
+      - { same: entity, of: [expected, listed] }
+      - { same: source, of: [expected, listed] }
+    time:
+      - { from: expected, to: listed, max: 0s }
+    emit: { kind: missing, entity: expected }
+
+  - id: asset-names-differ
+    events:
+      - { as: names, kind: asset_name, count: { gte: 2, distinct: name }, span: 1s }
+    relate:
+      - { same: entity, of: [names] }
+    emit: { kind: names_differ, entity: names }
+
+  - id: asset-same-name
+    events:
+      - { as: assets, kind: asset_name, count: { gte: 2, distinct: entity }, span: 1s }
+    relate:
+      - { same: name, of: [assets] }
+    emit: { kind: same_name, entity: assets }

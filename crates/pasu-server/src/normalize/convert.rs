@@ -20,6 +20,14 @@ pub(super) fn quarantined(reason: impl Into<String>) -> Outcome {
 pub(super) fn outcome(response: &Response<'_>, raw: &Raw, version: &str) -> Outcome {
     match response {
         Response::Ok(mapped) => event(mapped, raw, version),
+        other => refused(other),
+    }
+}
+
+/// The same for every connector.
+pub(super) fn refused(response: &Response<'_>) -> Outcome {
+    match response {
+        Response::Ok(_) => quarantined("the record gives nothing"),
         // moldette does not promise that its reason quotes nothing.
         Response::Malformed(_) => quarantined("malformed: the parser cannot read the record"),
         Response::MissingRequired(missing) => {
@@ -167,7 +175,7 @@ fn extra(value: &Field<'_>) -> Option<Value> {
 }
 
 /// A blank text is no value: it would relate all events that have one.
-fn text(value: &Field<'_>) -> Option<String> {
+pub(super) fn text(value: &Field<'_>) -> Option<String> {
     match value {
         Field::Str(text) if text.trim().is_empty() => None,
         Field::Str(text) => Some(text.to_string()),
@@ -196,6 +204,7 @@ mod tests {
         match event(&mapped, &raw, "1") {
             Outcome::Event(event) => Ok(event.class),
             Outcome::Quarantined { reason } => Err(reason),
+            Outcome::Asset(_) => unreachable!(),
         }
     }
 

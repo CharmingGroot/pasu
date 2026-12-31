@@ -92,6 +92,7 @@ fn raw(body: &str) -> Raw {
 fn event(connector: &Connector, body: &str) -> Event {
     match connector.normalize(&raw(body)) {
         Outcome::Event(event) => *event,
+        Outcome::Asset(asset) => panic!("no event: {asset:?}"),
         Outcome::Quarantined { reason } => panic!("quarantined: {reason}"),
     }
 }
@@ -100,6 +101,7 @@ fn event(connector: &Connector, body: &str) -> Event {
 fn quarantined(connector: &Connector, body: &str) -> String {
     match connector.normalize(&raw(body)) {
         Outcome::Event(event) => panic!("not quarantined: {event:?}"),
+        Outcome::Asset(asset) => panic!("not quarantined: {asset:?}"),
         Outcome::Quarantined { reason } => reason,
     }
 }
@@ -240,6 +242,7 @@ fn a_time_without_a_year_is_read_near_received_at() {
     let mut old = raw(r#"{"time":"01-05 19:00"}"#);
     let time = |raw: &Raw| match connector.normalize(raw) {
         Outcome::Event(event) => event.occurred_at,
+        Outcome::Asset(asset) => panic!("no event: {asset:?}"),
         Outcome::Quarantined { reason } => panic!("{reason}"),
     };
     assert_eq!(time(&old), TEN);
@@ -669,7 +672,7 @@ fn a_bad_classifier_is_refused() {
 }
 
 #[test]
-fn a_header_record_is_refused() {
+fn a_header_record_needs_lines() {
     let copy = Copy::of("generic-alert");
     let text = fs::read_to_string(copy.path("normalize.yaml")).unwrap();
     let start = text.find("parser:").unwrap();
@@ -684,7 +687,7 @@ fn a_header_record_is_refused() {
         "normalize.yaml",
         [&text[..start], parser, &text[end..]].concat(),
     )
-    .refused("normalize.yaml", "header");
+    .refused("normalize.yaml", "records: lines");
 }
 
 #[test]

@@ -26,7 +26,9 @@
 //! leaves such matches out and is the function to use for a part of the stored
 //! events. [`Detector::evaluate`] takes the given events for everything there is.
 
+mod checks;
 mod division;
+mod impact;
 mod rules;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -35,7 +37,9 @@ use std::fmt;
 use chainette::{Correlator, Event as Input, Number, Timestamp};
 use serde::{Deserialize, Serialize};
 
+pub use checks::{check, Fact, Oddity};
 pub use division::{divide, Continued, Division};
+pub use impact::affected;
 
 use crate::event::{Event, Millis, Severity, Value};
 use rules::Facts;

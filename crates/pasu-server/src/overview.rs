@@ -104,9 +104,10 @@ impl Overview {
         started_at: Millis,
     ) -> Self {
         let mut connectors: BTreeMap<String, ConnectorTotal> = BTreeMap::new();
-        for (name, source) in sources {
+        // One for assets sends no events.
+        let of_events = |(_, one): &(&String, &Source)| one.connector.assets().is_none();
+        for (name, source) in sources.iter().filter(of_events) {
             let last = totals.last_received.get(name).copied();
-            let quiet = now.saturating_sub(last.unwrap_or(started_at).max(started_at));
             let one = ConnectorTotal {
                 name: name.clone(),
                 version: Some(source.connector.version().to_owned()),
@@ -114,7 +115,7 @@ impl Overview {
                 kinds: source.connector.kinds().to_vec(),
                 quarantined: 0,
                 last_received_at: last,
-                silent: source.silent_after.is_some_and(|limit| quiet > limit),
+                silent: source.is_silent(last, started_at, now),
             };
             connectors.insert(name.clone(), one);
         }

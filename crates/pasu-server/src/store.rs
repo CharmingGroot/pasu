@@ -1,5 +1,6 @@
 //! The only module that uses SQLite. One process owns the file.
 
+mod assets;
 mod automatic;
 mod incidents;
 mod runs;
@@ -79,6 +80,7 @@ const MIGRATIONS: &[&str] = &[
     incidents::PARTS,
     automatic::TABLES,
     undo::TABLES,
+    assets::TABLES,
 ];
 
 #[derive(Debug)]
@@ -521,10 +523,17 @@ impl Store {
                  events=events+excluded.events,
                  quarantined=quarantined+excluded.quarantined",
         )?;
+        let mut seen = assets::Seen::default();
+        let mut regroup = false;
         for (seq, outcome) in outcomes {
             let kind = match outcome {
                 Outcome::Event(found) => found.class.as_ref().map(|class| class.kind.as_str()),
                 Outcome::Quarantined { .. } => None,
+                // Not an event, so it is not counted as one.
+                Outcome::Asset(record) => {
+                    regroup |= self.put_asset(*seq, record)?;
+                    continue;
+                }
             };
             let is_event = matches!(outcome, Outcome::Event(_));
             tally.reset()?;
@@ -535,7 +544,9 @@ impl Store {
             tally.bind((5, *seq))?;
             tally.next()?;
             match outcome {
+                Outcome::Asset(_) => {}
                 Outcome::Event(found) => {
+                    seen.add(found);
                     event.reset()?;
                     event.bind((1, *seq))?;
                     event.bind((2, found.id.as_str()))?;
@@ -553,6 +564,10 @@ impl Store {
             }
         }
         drop((event, quarantine, tally));
+        regroup |= self.put_seen(&seen)?;
+        if regroup {
+            self.regroup()?;
+        }
         let mut progress = self.db.prepare(
             "INSERT INTO progress(consumer,seq) VALUES(?,?)
              ON CONFLICT(consumer) DO UPDATE SET seq=excluded.seq",
@@ -903,10 +918,7 @@ impl Store {
                 .or_insert_with(|| bars.empty());
             parts[bars.index(rows.read(1)?)] += rows.read::<i64, _>(2)?;
         }
-        let mut rows = self.db.prepare("SELECT connector,last_at FROM reception")?;
-        while rows.next()? == State::Row {
-            totals.last_received.insert(rows.read(0)?, rows.read(1)?);
-        }
+        totals.last_received = self.receptions()?;
         totals.incidents = self.incident_total(bars)?;
         totals.incidents_by_rule = self.incidents_by_rule(bars.since)?;
         Ok(totals)
@@ -1027,6 +1039,7 @@ mod tests {
         MIGRATIONS[3],
         MIGRATIONS[4],
         MIGRATIONS[5],
+        MIGRATIONS[6],
         "ALTER TABLE raw ADD COLUMN note TEXT",
     ];
 
@@ -1083,8 +1096,8 @@ mod tests {
         assert_eq!(store.read_after(0, 9).unwrap().len(), 1);
         drop(store);
 
-        let backup = dir.path().join("db.schema-6.backup");
-        assert!(matches!(Store::open(&path), Err(Error::TooNew(7))));
+        let backup = dir.path().join("db.schema-7.backup");
+        assert!(matches!(Store::open(&path), Err(Error::TooNew(8))));
         assert_eq!(
             Store::open(&backup)
                 .unwrap()
@@ -1107,6 +1120,7 @@ mod tests {
             MIGRATIONS[3],
             MIGRATIONS[4],
             MIGRATIONS[5],
+            MIGRATIONS[6],
             "CREATE TABLE extra(x); not sql",
         ];
         assert!(Store::open_with(&path, broken).is_err());
