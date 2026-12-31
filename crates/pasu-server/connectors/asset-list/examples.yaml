@@ -1,0 +1,19 @@
+- name: device
+  record: 'A-1,host,web-01.example.com,02-00-5E-00-00-01;02-00-5E-00-00-02,192.0.2.31,store,db-01;192.0.2.40'
+  fields:
+    id: A-1
+    kind: host
+    name: web-01.example.com
+    mac: [02-00-5E-00-00-01, 02-00-5E-00-00-02]
+    ip: [192.0.2.31]
+    team: store
+    uses: [db-01, 192.0.2.40]
+- name: device without a kind
+  record: 'A-2,,db-01,,,,'
+  fields: {id: A-2, kind: null, name: db-01, mac: null, ip: null, team: null, uses: null}
+- name: account
+  record: 'A-3,user,deploy,,,store,'
+  fields: {id: A-3, kind: user, name: deploy, team: store}
+- name: no name
+  record: 'A-4,host,,,,,'
+  status: missing_required

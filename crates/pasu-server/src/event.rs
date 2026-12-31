@@ -4,6 +4,8 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
+use crate::asset::Record;
+
 /// Milliseconds since the Unix epoch.
 pub type Millis = i64;
 
@@ -81,6 +83,8 @@ pub struct Event {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Outcome {
     Event(Box<Event>),
+    /// The connector describes assets.
+    Asset(Box<Record>),
     /// The record stays stored and can be read again with another connector.
     Quarantined {
         reason: String,

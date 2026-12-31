@@ -1,0 +1,978 @@
+//! All assets as one picture, and one of them with what it needs and what
+//! needs it.
+
+use std::collections::{BTreeMap, HashMap, HashSet};
+
+use leptos::ev;
+use leptos::prelude::*;
+
+use super::events::Severity;
+use super::parts::{wanted, Find, Icon, Live};
+use super::Shared;
+use crate::api::{
+    self, Asset, AssetKind, AssetRecord, AssetStory, Doubt, Incident, Inventory, Link, Resource,
+};
+use crate::map::{self, Around, Map, Side, Size};
+use crate::names::{self, KINDS};
+use crate::text::{number, short, time, width};
+
+/// A longer list on the left is cut.
+const ROWS: usize = 100;
+/// Rows of a list at the bottom.
+const FEW: usize = 5;
+/// With no more neighbors than this, all of them show their name.
+const NAMED: usize = 14;
+/// The widest name next to an asset.
+const LONG: f64 = 150.0;
+const CLOSEST: f64 = 10.0;
+/// With more links than this, only those between assets with a name are drawn.
+const LINES: usize = 300;
+
+/// What is pointed out among all assets.
+#[derive(Clone, PartialEq, Eq, Debug)]
+enum Only {
+    Doubt(Doubt),
+    Source(String),
+    Kind(AssetKind),
+    Incidents,
+}
+
+impl Only {
+    fn has(&self, asset: &Asset) -> bool {
+        match self {
+            Self::Doubt(doubt) => asset.doubts.contains(doubt),
+            Self::Source(source) => asset.sources.contains(source),
+            Self::Kind(kind) => asset.kind == *kind,
+            Self::Incidents => !asset.incidents.is_empty(),
+        }
+    }
+}
+
+/// How close the picture is, and where it was moved to.
+#[derive(Clone, Copy, PartialEq)]
+struct Zoom {
+    scale: f64,
+    x: f64,
+    y: f64,
+}
+
+const WHOLE: Zoom = Zoom {
+    scale: 1.0,
+    x: 0.0,
+    y: 0.0,
+};
+
+#[derive(Clone, Copy)]
+struct Screen {
+    all: RwSignal<Inventory>,
+    /// The assets by number, with the open one.
+    known: Memo<HashMap<i64, Asset>>,
+    story: RwSignal<Option<AssetStory>>,
+    only: RwSignal<Option<Only>>,
+    /// What the words are found in.
+    found: RwSignal<Option<Vec<Asset>>>,
+    /// The asset under the pointer.
+    over: RwSignal<Option<i64>>,
+    /// Shows what would fail with the open asset.
+    failed: RwSignal<bool>,
+}
+
+impl Screen {
+    fn asset(self, number: i64) -> Option<Asset> {
+        self.known.with(|known| known.get(&number).cloned())
+    }
+
+    /// Whether the asset is in what was searched for and chosen.
+    fn wanted(self, asset: &Asset) -> bool {
+        self.only
+            .with(|only| only.as_ref().is_none_or(|only| only.has(asset)))
+            && self.found.with(|found| {
+                let has = |found: &Vec<Asset>| found.iter().any(|one| one.number == asset.number);
+                found.as_ref().is_none_or(has)
+            })
+    }
+
+    fn press(self, only: Only) {
+        self.only
+            .update(|now| *now = (now.as_ref() != Some(&only)).then_some(only));
+    }
+
+    fn pressed(self, only: &Only) -> String {
+        self.only.with(|now| now.as_ref() == Some(only)).to_string()
+    }
+}
+
+fn doubt(shared: Shared, doubt: &Doubt) -> String {
+    match doubt {
+        Doubt::Missing(source) => format!("{}에 없음", shared.connector(source).0),
+        Doubt::NamesDiffer => "이름이 다름".to_owned(),
+        Doubt::SameName => "이름이 같음".to_owned(),
+    }
+}
+
+/// The worst first, then what a person should look at.
+fn worst(asset: &Asset) -> (std::cmp::Reverse<usize>, bool, String) {
+    let level = asset
+        .severity
+        .as_deref()
+        .map(|id| names::severity(id).1 + 1);
+    (
+        std::cmp::Reverse(level.unwrap_or(0)),
+        asset.doubts.is_empty(),
+        asset.name.clone(),
+    )
+}
+
+#[component]
+pub fn Assets() -> impl IntoView {
+    let shared = expect_context::<Shared>();
+    let all = RwSignal::new(Inventory::default());
+    let story = RwSignal::new(None::<AssetStory>);
+    let answered = RwSignal::new(false);
+    let screen = Screen {
+        all,
+        known: Memo::new(move |_| {
+            let mut known: HashMap<i64, Asset> = all.with(|all| {
+                let pairs = all.assets.iter().map(|one| (one.number, one.clone()));
+                pairs.collect()
+            });
+            // The list has only those that matter most.
+            story.with(|story| {
+                if let Some(one) = story.as_ref().map(|story| &story.asset) {
+                    known.entry(one.number).or_insert_with(|| one.clone());
+                }
+            });
+            known
+        }),
+        story,
+        only: RwSignal::new(None),
+        found: RwSignal::new(None),
+        over: RwSignal::new(None),
+        failed: RwSignal::new(false),
+    };
+    api::poll(
+        || Some(Resource::Assets { q: None }),
+        move |now: Inventory| {
+            answered.set(true);
+            if all.with_untracked(|before| *before != now) {
+                all.set(now);
+            }
+        },
+    );
+    api::poll(
+        move || {
+            Some(Resource::Assets {
+                q: Some(wanted(shared.in_assets)?),
+            })
+        },
+        move |now: Inventory| screen.found.set(Some(now.assets)),
+    );
+    api::poll(
+        move || {
+            Some(Resource::Asset {
+                number: shared.asset.get()?,
+            })
+        },
+        move |now: AssetStory| story.set(Some(now)),
+    );
+    Effect::new(move |_| {
+        if wanted(shared.in_assets).is_none() {
+            screen.found.set(None);
+        }
+    });
+    Effect::new(move |_| {
+        let open = shared.asset.get();
+        screen.failed.set(false);
+        screen.over.set(None);
+        if story.with_untracked(|story| story.as_ref().map(|one| one.asset.number)) != open {
+            story.set(None);
+        }
+    });
+    let escaped = window_event_listener(ev::keydown, move |event| {
+        if event.key() != "Escape" {
+            return;
+        }
+        if screen.failed.get_untracked() {
+            screen.failed.set(false);
+        } else if shared.asset.get_untracked().is_some() {
+            shared.asset.set(None);
+        } else {
+            screen.only.set(None);
+        }
+    });
+    on_cleanup(move || escaped.remove());
+    let open = Memo::new(move |_| shared.asset.get().and_then(|number| screen.asset(number)));
+    let empty = move || answered.get() && all.with(|all| all.assets.is_empty());
+    view! {
+        <main class="page" id="assets">
+            <header>
+                {move || match open.get() {
+                    None => view! { <h1>"자산"</h1> }.into_any(),
+                    Some(one) => view! {
+                        <button class="bk" aria-label="전체로" on:click=move |_| shared.asset.set(None)><Icon path=names::BACK/></button>
+                        <Icon path=names::kind(one.kind).1/>
+                        <h1>{one.name.clone()}</h1>
+                        {one.team.clone().map(|team| view! { <span class="u">{team}</span> })}
+                    }.into_any(),
+                }}
+                <Find words=shared.in_assets/><Live/>
+            </header>
+            <aside><Listed screen/></aside>
+            <section>
+                {move || match shared.asset.get() {
+                    None => view! { <Checks screen/> }.into_any(),
+                    Some(_) => view! { <Failure screen/> }.into_any(),
+                }}
+                <div class="map">
+                    <Picture screen/>
+                    <Show when=empty><p class="no">"자산 없음"</p></Show>
+                </div>
+                {move || match shared.asset.get() {
+                    None => view! { <Overall screen/> }.into_any(),
+                    Some(_) => view! { <One screen/> }.into_any(),
+                }}
+            </section>
+        </main>
+    }
+}
+
+/// One asset in the list on the left.
+#[component]
+fn Row(asset: Asset, screen: Screen) -> impl IntoView {
+    let shared = expect_context::<Shared>();
+    let at = asset.number;
+    let name = asset.called().to_owned();
+    let look = asset.doubts.first().map(|one| doubt(shared, one));
+    let note = look.or(asset.team).unwrap_or_default();
+    let level = asset.severity.as_deref().map(|id| names::severity(id).1);
+    view! {
+        <button class="fa as" aria-pressed=move || (shared.asset.get() == Some(at)).to_string()
+            on:mouseenter=move |_| screen.over.set(Some(at))
+            on:mouseleave=move |_| screen.over.set(None)
+            on:click=move |_| shared.asset.update(|open| *open = (*open != Some(at)).then_some(at))>
+            <Icon path=names::kind(asset.kind).1/>
+            <span>{name}<small>{note}</small></span>
+            {level.map(|level| view! { <span class=format!("sv v{level}")><i></i></span> })}
+        </button>
+    }
+}
+
+/// Rows of assets, and how many more there are.
+fn rows(screen: Screen, mut assets: Vec<Asset>) -> impl IntoView {
+    assets.sort_by_cached_key(worst);
+    let left = assets.len().saturating_sub(ROWS);
+    assets.truncate(ROWS);
+    let rows = assets.into_iter();
+    view! {
+        {rows.map(|asset| view! { <Row asset screen/> }).collect_view()}
+        {(left > 0).then(|| view! { <p class="no">"외 "{number(left as i64)}</p> })}
+    }
+}
+
+#[component]
+fn Listed(screen: Screen) -> impl IntoView {
+    let shared = expect_context::<Shared>();
+    let look = Memo::new(move |_| {
+        let mut assets = screen.all.with(|all| all.assets.clone());
+        assets.retain(|one| !one.doubts.is_empty());
+        assets
+    });
+    let of = move |kind: AssetKind| {
+        let mut assets = screen.all.with(|all| all.assets.clone());
+        assets.retain(|one| one.kind == kind);
+        assets
+    };
+    let kind = move |(kind, name, icon): (AssetKind, &'static str, &'static str)| {
+        let assets = Memo::new(move |_| of(kind));
+        let only = Only::Kind(kind);
+        let (pressed, press) = (only.clone(), only.clone());
+        view! {
+            <button class="fa" aria-expanded=move || screen.pressed(&only)
+                aria-pressed=move || (shared.asset.get().is_none() && screen.pressed(&pressed) == "true").to_string()
+                on:click=move |_| { screen.press(press.clone()); shared.asset.set(None); }>
+                <Icon path=icon/><span>{name}</span><small>{move || number(assets.with(Vec::len) as i64)}</small>
+            </button>
+            {move || (screen.only.get() == Some(Only::Kind(kind)))
+                .then(|| view! { <div class="in">{rows(screen, assets.get())}</div> })}
+        }
+    };
+    view! {
+        {move || match screen.found.get() {
+            Some(found) => view! {
+                <h3>"검색 결과 "{number(found.len() as i64)}</h3>
+                {rows(screen, found)}
+            }.into_any(),
+            None => view! {
+                <Show when=move || look.with(|look| !look.is_empty())>
+                    <h3>"확인이 필요한 자산 "{move || number(look.with(Vec::len) as i64)}</h3>
+                    {move || rows(screen, look.get())}
+                </Show>
+                <h3>"종류"</h3>
+                {KINDS.into_iter().map(kind).collect_view()}
+            }.into_any(),
+        }}
+    }
+}
+
+/// What was found when the sources were compared. Each points out its assets.
+#[component]
+fn Checks(screen: Screen) -> impl IntoView {
+    let shared = expect_context::<Shared>();
+    let checks = Memo::new(move |_| {
+        screen.all.with(|all| {
+            let mut counts: BTreeMap<Doubt, usize> = BTreeMap::new();
+            for one in all.assets.iter().flat_map(|asset| &asset.doubts) {
+                *counts.entry(one.clone()).or_default() += 1;
+            }
+            let incidents = all.assets.iter().filter(|one| !one.incidents.is_empty());
+            let mut checks: Vec<_> = counts
+                .into_iter()
+                .map(|(doubt, count)| (Only::Doubt(doubt), count))
+                .collect();
+            checks.push((Only::Incidents, incidents.count()));
+            checks.retain(|(_, count)| *count > 0);
+            checks
+        })
+    });
+    let one = move |(only, count): (Only, usize)| {
+        let name = match &only {
+            Only::Doubt(one) => doubt(shared, one),
+            _ => "진행 중인 인시던트".to_owned(),
+        };
+        let press = only.clone();
+        view! {
+            <button aria-pressed=move || screen.pressed(&only)
+                on:click=move |_| screen.press(press.clone())><b>{number(count as i64)}</b><span>{name}</span></button>
+        }
+    };
+    view! {
+        <div class="ck">
+            <button aria-pressed=move || screen.only.with(Option::is_none).to_string()
+                on:click=move |_| screen.only.set(None)>
+                <b>{move || number(screen.all.with(|all| all.total) as i64)}</b>"전체"
+            </button>
+            {move || checks.get().into_iter().map(one).collect_view()}
+            {move || screen.all.with(|all| all.incomplete.is_some()).then(|| view! { <span class="bad">"점검하지 못함"</span> })}
+        </div>
+    }
+}
+
+/// Supposes that the open asset fails.
+#[component]
+fn Failure(screen: Screen) -> impl IntoView {
+    let around = Memo::new(move |_| around(screen));
+    let hit = move || around.with(|one| (one.direct.len(), one.further.len()));
+    view! {
+        <div class="ck">
+            {move || match hit() {
+                (0, 0) => view! { <span class="u">"영향받는 자산 없음"</span> }.into_any(),
+                (direct, further) => view! {
+                    <button class="b" aria-pressed=move || screen.failed.get().to_string()
+                        on:click=move |_| screen.failed.update(|on| *on = !*on)>"멈췄다고 가정하기"</button>
+                    <Show when=move || screen.failed.get()>
+                        <span class="hit"><b>{direct + further}</b>"직접 "{direct}", 이어서 "{further}</span>
+                    </Show>
+                }.into_any(),
+            }}
+        </div>
+    }
+}
+
+fn around(screen: Screen) -> Around {
+    screen.story.with(|story| {
+        story.as_ref().map_or(Around::default(), |story| {
+            screen
+                .all
+                .with(|all| Around::new(story.asset.number, &story.affected, &all.links))
+        })
+    })
+}
+
+/// The lines between assets. The ends stay outside of the assets.
+fn line(from: (f64, f64, f64), to: (f64, f64, f64), across: bool) -> String {
+    let (x, y) = (to.0 - from.0, to.1 - from.1);
+    let long = x.hypot(y);
+    if long < from.2 + to.2 + 6.0 {
+        return String::new();
+    }
+    if across {
+        let (a, b) = (from.0 + from.2 + 3.0, to.0 - to.2 - 5.0);
+        let mid = f64::midpoint(a, b);
+        return format!(
+            "M{a:.1} {:.1}C{mid:.1} {:.1} {mid:.1} {:.1} {b:.1} {:.1}",
+            from.1, from.1, to.1, to.1
+        );
+    }
+    let bend = (long * 0.1).min(26.0) / long;
+    let mid = (
+        f64::midpoint(from.0, to.0) - y * bend,
+        f64::midpoint(from.1, to.1) + x * bend,
+    );
+    let (a, b) = ((from.2 + 3.0) / long, (to.2 + 5.0) / long);
+    format!(
+        "M{:.1} {:.1}Q{:.1} {:.1} {:.1} {:.1}",
+        from.0 + x * a,
+        from.1 + y * a,
+        mid.0,
+        mid.1,
+        to.0 - x * b,
+        to.1 - y * b
+    )
+}
+
+#[component]
+fn Picture(screen: Screen) -> impl IntoView {
+    let shared = expect_context::<Shared>();
+    let node = NodeRef::<leptos::svg::Svg>::new();
+    let size = RwSignal::new(None::<Size>);
+    let measure = move || {
+        if let Some(node) = node.try_get_untracked().flatten() {
+            let area = node.get_bounding_client_rect();
+            let new = Size {
+                width: area.width().max(300.0),
+                height: area.height().max(160.0),
+            };
+            if size.get_untracked() != Some(new) {
+                size.set(Some(new));
+            }
+        }
+    };
+    let resized = window_event_listener(ev::resize, move |_| measure());
+    on_cleanup(move || resized.remove());
+    Effect::new(move |_| {
+        node.track();
+        request_animation_frame(measure);
+    });
+
+    let items = Memo::new(move |_| screen.all.with(|all| map::items(&all.assets, &all.links)));
+    let whole = Memo::new(move |_| {
+        let size = size.get()?;
+        Some(items.with(|items| map::all(items, size)))
+    });
+    let near = Memo::new(move |_| around(screen));
+    // Until the answer comes, the picture stays as it is.
+    let one = Memo::new(move |_| {
+        let number = shared.asset.get()?;
+        let known = screen
+            .story
+            .with(|story| story.as_ref().map(|one| one.asset.number));
+        let size = size.get().filter(|_| known == Some(number))?;
+        Some((number, near.with(|near| map::around(number, near, size))))
+    });
+    let zoom = RwSignal::new(WHOLE);
+    // The assets go to their new places, but follow the wheel at once.
+    let go = RwSignal::new(false);
+    let first = StoredValue::new(true);
+    Effect::new(move |_| {
+        one.track();
+        if whole.with(Option::is_some) {
+            go.set(!first.get_value());
+            first.set_value(false);
+        }
+    });
+    let place = Memo::new(move |_| {
+        let mut places: HashMap<i64, map::Spot> = whole
+            .with(|whole| whole.as_ref().map(|whole| whole.spots.clone()))
+            .unwrap_or_default();
+        if let Some((_, one)) = one.get() {
+            places.extend(one.spots);
+            return places;
+        }
+        let (Zoom { scale, x, y }, Some(size)) = (zoom.get(), size.get()) else {
+            return places;
+        };
+        let middle = (size.width / 2.0, size.height / 2.0);
+        for spot in places.values_mut() {
+            spot.x = (spot.x - middle.0) * scale + middle.0 + x;
+            spot.y = (spot.y - middle.1) * scale + middle.1 + y;
+            spot.room *= scale;
+            if !spot.big {
+                spot.radius = (spot.radius * scale).min(7.0);
+            }
+        }
+        places
+    });
+    let links = Memo::new(move |_| screen.all.with(|all| all.links.clone()));
+    // The asset under the pointer and those it is linked to.
+    let beside = Memo::new(move |_| {
+        let over = screen.over.get().filter(|_| one.with(Option::is_none))?;
+        let mut beside = HashSet::from([over]);
+        links.with(|links| {
+            for link in links {
+                if link.from == over {
+                    beside.insert(link.to);
+                } else if link.to == over {
+                    beside.insert(link.from);
+                }
+            }
+        });
+        Some(beside)
+    });
+    let ends = move |link: &Link, across: bool| {
+        place.with(|places| {
+            let (from, to) = (places.get(&link.from)?, places.get(&link.to)?);
+            let end = |spot: &map::Spot| (spot.x, spot.y, spot.radius);
+            // A name on the left is before the end of the line.
+            let mut to = *to;
+            if across && to.side == Side::Left {
+                let name = screen
+                    .known
+                    .with(|known| Some(width(known.get(&link.to)?.called())));
+                to.radius += name.unwrap_or(0.0).min(LONG) + 14.0;
+            }
+            Some(line(end(from), end(&to), across))
+        })
+    };
+    // Lines that are drawn when one asset is open.
+    let lines = Memo::new(move |_| {
+        let Some((chosen, map)) = one.get() else {
+            return Vec::new();
+        };
+        let near = near.get();
+        let shown = |link: &Link| {
+            let (from, to) = (link.from, link.to);
+            let known = map.spots.contains_key(&from) && map.spots.contains_key(&to);
+            let further = near.further.contains(&from) && near.direct.contains(&to);
+            // A line goes from the left to the right.
+            let forth = |a: i64, b: i64| map.spots[&a].x < map.spots[&b].x;
+            known && (from == chosen || to == chosen || further) && forth(from, to)
+        };
+        links.with(|links| links.iter().filter(|link| shown(link)).copied().collect())
+    });
+    let base = move |observed: bool| {
+        let mut path = String::new();
+        let mut add = |link: &Link| path.extend(ends(link, one.with(Option::is_some)));
+        if one.with(Option::is_some) {
+            lines.with(|links| {
+                links
+                    .iter()
+                    .filter(|l| l.observed == observed)
+                    .for_each(&mut add)
+            });
+        } else {
+            place.with(|places| {
+                let named = |number: i64| places.get(&number).is_some_and(|spot| spot.big);
+                links.with(|links| {
+                    let few = links.len() <= LINES;
+                    let drawn = |link: &&Link| {
+                        link.observed == observed && (few || named(link.from) && named(link.to))
+                    };
+                    links.iter().filter(drawn).for_each(&mut add);
+                });
+            });
+        }
+        path
+    };
+    let faint = move || {
+        one.with(Option::is_none)
+            && (beside.with(Option::is_some)
+                || screen.only.with(Option::is_some)
+                || screen.found.with(Option::is_some))
+    };
+    let lit = move || {
+        let over = screen.over.get();
+        let of = |link: &&Link| Some(link.from) == over || Some(link.to) == over;
+        let lit: Vec<Link> = match one.with(Option::is_some) {
+            false if over.is_some() => {
+                links.with(|links| links.iter().filter(of).copied().collect())
+            }
+            true if screen.failed.get() => lines.with(|links| {
+                let chosen = shared.asset.get();
+                let fails = |link: &&Link| !link.observed && Some(link.from) != chosen;
+                links.iter().filter(fails).copied().collect()
+            }),
+            _ => Vec::new(),
+        };
+        let failed = screen.failed.get();
+        lit.into_iter()
+            .map(|link| {
+                let further = failed && Some(link.to) != shared.asset.get();
+                view! {
+                    <path class="ed lit" class:bad=failed class:late=further class:seen=link.observed
+                        marker-end=if failed { "url(#failed)" } else { "url(#to)" }
+                        d=move || ends(&link, failed).unwrap_or_default()/>
+                }
+            })
+            .collect_view()
+    };
+    let titles = move || {
+        let (titles, more) = match one.get() {
+            Some((_, map)) => (map.titles, map.more),
+            None => {
+                let mut titles = whole
+                    .with(|whole| whole.as_ref().map(|map: &Map| map.titles.clone()))
+                    .unwrap_or_default();
+                if let (Zoom { scale, x, y }, Some(size)) = (zoom.get(), size.get()) {
+                    let middle = (size.width / 2.0, size.height / 2.0);
+                    for one in &mut titles {
+                        one.x = (one.x - middle.0) * scale + middle.0 + x;
+                        one.y = (one.y - middle.1) * scale + middle.1 + y;
+                    }
+                }
+                (titles, Vec::new())
+            }
+        };
+        let centered = one.with(Option::is_some);
+        let titles = titles.into_iter().map(|title| {
+            let name = match title.text.is_empty() {
+                true => "담당 없음".to_owned(),
+                false => title.text,
+            };
+            view! {
+                <text class="tm" class:mid=centered x=title.x y=title.y>{name}<tspan dx="7">{number(title.count as i64)}</tspan></text>
+            }
+        });
+        let more = more.into_iter().map(|(x, y, count)| {
+            view! { <text class="tm mid" x=x y=y>"외 "{number(count as i64)}</text> }
+        });
+        view! { {titles.collect_view()}{more.collect_view()} }
+    };
+    let numbers = Memo::new(move |_| {
+        let mut numbers: Vec<_> = place.with(|places| places.keys().copied().collect());
+        numbers.sort_unstable();
+        numbers
+    });
+    let wheel = move |event: web_sys::WheelEvent| {
+        let Some(area) = size.get_untracked() else {
+            return;
+        };
+        if one.with_untracked(Option::is_some) {
+            return;
+        }
+        event.prevent_default();
+        go.set(false);
+        let Some(node) = node.get_untracked() else {
+            return;
+        };
+        let rect = node.get_bounding_client_rect();
+        let x = f64::from(event.client_x()) - rect.left() - area.width / 2.0;
+        let y = f64::from(event.client_y()) - rect.top() - area.height / 2.0;
+        zoom.update(|zoom| {
+            let scale = (zoom.scale * (-event.delta_y() * 0.0022).exp()).clamp(1.0, CLOSEST);
+            let by = scale / zoom.scale;
+            // What is under the pointer stays there, and no edge comes inside.
+            let keep = |at: f64, now: f64, long: f64| {
+                let most = long / 2.0 * (scale - 1.0);
+                (at - (at - now) * by).clamp(-most, most)
+            };
+            *zoom = Zoom {
+                scale,
+                x: keep(x, zoom.x, area.width),
+                y: keep(y, zoom.y, area.height),
+            };
+        });
+    };
+    let fresh = move || {
+        // New lines appear when the assets have arrived.
+        whole.track();
+        one.track();
+        view! {
+            <g class="fresh">
+                <path class="ed" class:faint=faint d=move || base(false)/>
+                <path class="ed seen" class:faint=faint d=move || base(true)/>
+            </g>
+        }
+    };
+    view! {
+        <svg node_ref=node class:go=go role="group" aria-label="자산 연결" on:wheel=wheel
+            on:mouseleave=move |_| screen.over.set(None)>
+            <defs>
+                <marker id="to" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="8" markerHeight="8" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 0 8 4 0 8z"/></marker>
+                <marker id="failed" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="8" markerHeight="8" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 0 8 4 0 8z"/></marker>
+            </defs>
+            {fresh}
+            <g>{lit}</g>
+            <g class="tms" class:faint=faint>{titles}</g>
+            <For each=move || numbers.get() key=|number| *number let:number>
+                <Node number screen place one=Signal::derive(move || one.with(|one| one.as_ref().map(|one| one.0)))
+                    inside=Signal::derive(move || one.with(|one| one.as_ref().is_none_or(|(_, map)| map.spots.contains_key(&number))))
+                    near beside/>
+            </For>
+        </svg>
+        <Show when=move || one.with(Option::is_none) && zoom.get() != WHOLE>
+            <button class="fold" aria-label="전체 맞추기" on:click=move |_| { go.set(true); zoom.set(WHOLE); }>
+                <Icon path=names::NARROW/>
+            </button>
+        </Show>
+    }
+}
+
+#[component]
+fn Node(
+    number: i64,
+    screen: Screen,
+    place: Memo<HashMap<i64, map::Spot>>,
+    /// The asset that is open.
+    one: Signal<Option<i64>>,
+    /// Whether this one is shown with it.
+    inside: Signal<bool>,
+    near: Memo<Around>,
+    beside: Memo<Option<HashSet<i64>>>,
+) -> impl IntoView {
+    let shared = expect_context::<Shared>();
+    let spot = Memo::new(move |_| place.with(|places| places.get(&number).copied()));
+    let at = move || spot.get().map_or((0.0, 0.0), |spot| (spot.x, spot.y));
+    let radius = move || spot.get().map_or(0.0, |spot| spot.radius);
+    let big = Memo::new(move |_| spot.get().is_some_and(|spot| spot.big));
+    let side = Memo::new(move |_| spot.get().map_or(Side::Below, |spot| spot.side));
+    let asset = Memo::new(move |_| screen.asset(number));
+    let level = Memo::new(move |_| {
+        asset.with(|asset| {
+            let severity = asset.as_ref()?.severity.as_deref()?;
+            Some(names::severity(severity).1)
+        })
+    });
+    let missing = move || {
+        asset.with(|asset| {
+            let mut doubts = asset.iter().flat_map(|one| &one.doubts);
+            doubts.any(|doubt| matches!(doubt, Doubt::Missing(_)))
+        })
+    };
+    let look = move || asset.with(|asset| asset.as_ref().is_some_and(|one| !one.doubts.is_empty()));
+    let off = move || {
+        if one.get().is_some() {
+            return false;
+        }
+        match beside.with(|beside| beside.as_ref().map(|beside| beside.contains(&number))) {
+            Some(beside) => !beside,
+            None => !asset.with(|asset| asset.as_ref().is_some_and(|asset| screen.wanted(asset))),
+        }
+    };
+    let named = Memo::new(move |_| {
+        big.get()
+            || spot.with(|spot| {
+                let name = |spot: &map::Spot| {
+                    asset.with(|one| Some(width(one.as_ref()?.called()) < spot.room))
+                };
+                spot.as_ref().and_then(name).unwrap_or(false)
+            })
+            || screen.over.get() == Some(number)
+            || beside.with(|beside| {
+                let few = |beside: &&HashSet<i64>| beside.len() <= NAMED;
+                beside
+                    .as_ref()
+                    .filter(few)
+                    .is_some_and(|beside| beside.contains(&number))
+            })
+    });
+    let direct = move || near.with(|near| near.direct.contains(&number));
+    let fails = move || {
+        screen.failed.get()
+            && (one.get() == Some(number)
+                || near
+                    .with(|near| near.direct.contains(&number) || near.further.contains(&number)))
+    };
+    let name = Memo::new(move |_| {
+        asset.with(|asset| {
+            asset
+                .as_ref()
+                .map(|one| one.called().to_owned())
+                .unwrap_or_default()
+        })
+    });
+    let text = move || {
+        named.get().then(|| {
+            let away = move || radius() + 9.0;
+            view! {
+                <text class="t" class:start=move || side.get() == Side::Left class:end=move || side.get() == Side::Right
+                    x=move || match side.get() { Side::Below => 0.0, Side::Left => -away(), Side::Right => away() }
+                    y=move || if side.get() == Side::Below { radius() + 17.0 } else { 5.0 }>
+                    {move || if side.get() == Side::Below { map::label(&name.get()) } else { short(&name.get(), LONG) }}
+                </text>
+            }
+        })
+    };
+    view! {
+        <g class="as" role="button" tabindex="-1" aria-label=name
+            class:off=off class:none=move || !inside.get() class:on=move || one.get() == Some(number)
+            class:look=look class:missing=missing class:fails=fails class:late=move || fails() && !direct()
+            style:transform=move || { let (x, y) = at(); format!("translate({x:.1}px,{y:.1}px)") }
+            on:mouseenter=move |_| screen.over.set(Some(number))
+            on:mouseleave=move |_| screen.over.set(None)
+            on:click=move |_| shared.asset.update(|open| *open = (*open != Some(number)).then_some(number))>
+            <circle class="hit" r=move || radius() + 6.0/>
+            <circle class="o" class:dot=move || !big.get() r=radius/>
+            <Show when=move || big.get()>
+                <path class="st" transform=move || { let k = radius() / 21.0; format!("scale({k:.2}) translate(-12 -12)") }
+                    d=move || asset.with(|asset| asset.as_ref().map(|one| names::kind(one.kind).1))/>
+            </Show>
+            {move || level.get().filter(|_| big.get()).map(|level| view! {
+                <circle class=format!("lv{level} lev") r="4.5" cx=move || radius() * 0.74 cy=move || radius() * -0.74/>
+            })}
+            {text}
+        </g>
+    }
+}
+
+/// A bar for how much something is of the most.
+#[component]
+fn Bar(part: f64) -> impl IntoView {
+    view! { <i class="ba"><i style:width=format!("{:.1}%", (part * 100.0).clamp(2.0, 100.0))></i></i> }
+}
+
+/// The sources, and the assets that matter most.
+#[component]
+fn Overall(screen: Screen) -> impl IntoView {
+    let shared = expect_context::<Shared>();
+    let sources = Memo::new(move |_| screen.all.with(|all| (all.total, all.sources.clone())));
+    let assets = Memo::new(move |_| screen.all.with(|all| all.assets.clone()));
+    let source = move |total: usize, one: api::AssetSource| {
+        let (name, icon) = shared.connector(&one.connector);
+        let only = Only::Source(one.connector);
+        let press = only.clone();
+        view! {
+            <button aria-pressed=move || screen.pressed(&only) on:click=move |_| screen.press(press.clone())>
+                <Icon path=icon/><span>{name}</span>
+                {one.silent.then(|| view! { <em class="bad" title="수신 멈춤"><Icon path=names::OFFLINE/></em> })}
+                <Bar part=one.assets as f64 / total.max(1) as f64/><b>{number(one.assets as i64)}</b>
+            </button>
+        }
+    };
+    let row = move |asset: &Asset, rest: AnyView| {
+        let at = asset.number;
+        view! {
+            <button on:mouseenter=move |_| screen.over.set(Some(at)) on:mouseleave=move |_| screen.over.set(None)
+                on:click=move |_| shared.asset.set(Some(at))>
+                <Icon path=names::kind(asset.kind).1/><span>{asset.called().to_owned()}</span>{rest}
+            </button>
+        }
+    };
+    let used = move || {
+        let mut most = assets.get();
+        most.retain(|one| one.affected.is_some_and(|count| count > 0));
+        most.sort_by_key(|one| (std::cmp::Reverse(one.affected), one.number));
+        most.truncate(FEW);
+        let top = most.first().and_then(|one| one.affected).unwrap_or(1) as f64;
+        if most.is_empty() {
+            return view! { <p class="no">"없음"</p> }.into_any();
+        }
+        let count = |one: &Asset| one.affected.unwrap_or(0);
+        most.iter()
+            .map(|one| {
+                let count = count(one);
+                row(
+                    one,
+                    view! { <Bar part=count as f64 / top/><b>{number(count as i64)}</b> }
+                        .into_any(),
+                )
+            })
+            .collect_view()
+            .into_any()
+    };
+    let involved = move || {
+        let mut most = assets.get();
+        most.retain(|one| !one.incidents.is_empty());
+        most.sort_by_cached_key(|one| {
+            (
+                worst(one).0,
+                std::cmp::Reverse(one.incidents.len()),
+                one.number,
+            )
+        });
+        most.truncate(FEW);
+        if most.is_empty() {
+            return view! { <p class="no">"없음"</p> }.into_any();
+        }
+        most.iter()
+            .map(|one| {
+                let id = one.severity.clone().unwrap_or_default();
+                row(
+                    one,
+                    view! { <Severity id/><b>{number(one.incidents.len() as i64)}</b> }.into_any(),
+                )
+            })
+            .collect_view()
+            .into_any()
+    };
+    view! {
+        <footer>
+            <div>
+                <h3>"소스별 자산"</h3>
+                <div class="rk">
+                    {move || match sources.get() {
+                        (_, sources) if sources.is_empty() => view! { <p class="no">"연결된 소스 없음"</p> }.into_any(),
+                        (total, sources) => sources.into_iter().map(|one| source(total, one)).collect_view().into_any(),
+                    }}
+                </div>
+            </div>
+            <div><h3>"멈추면 영향이 큰 자산"</h3><div class="rk">{used}</div></div>
+            <div><h3>"진행 중인 인시던트"</h3><div class="rk">{involved}</div></div>
+        </footer>
+    }
+}
+
+/// What each source says of the open asset, and its incidents.
+#[component]
+fn One(screen: Screen) -> impl IntoView {
+    let shared = expect_context::<Shared>();
+    let story = Memo::new(move |_| screen.story.get());
+    let events = move |_| {
+        if let Some(name) =
+            story.with_untracked(|one| one.as_ref().map(|one| one.asset.name.clone()))
+        {
+            shared.show_events(None, None);
+            shared.in_events.set(name);
+        }
+    };
+    let incident = move |one: Incident| {
+        let (at, rule) = (one.number, one.rule().to_owned());
+        view! {
+            <button on:click=move |_| shared.show_incident(at)>
+                <span class="state"><i class=names::state(one.state).1></i></span>
+                <span>{move || shared.rule(&rule)}</span><Severity id=one.severity.clone()/><time>{time(one.last_at)}</time>
+            </button>
+        }
+    };
+    view! {
+        <footer>
+            <div class="wide"><h3>"소스별 값"</h3>{move || story.get().map(|one| view! { <Values story=one/> })}</div>
+            <div>
+                <h3>"인시던트"<button class="to" on:click=events>"이벤트 보기"</button></h3>
+                <div class="rk">
+                    {move || story.get().map(|one| match one.incidents.is_empty() {
+                        true => view! { <p class="no">"없음"</p> }.into_any(),
+                        false => one.incidents.into_iter().map(incident).collect_view().into_any(),
+                    })}
+                </div>
+            </div>
+        </footer>
+    }
+}
+
+/// A column for each source, a row for each value.
+#[component]
+fn Values(story: AssetStory) -> impl IntoView {
+    let shared = expect_context::<Shared>();
+    let differ = story.asset.doubts.contains(&Doubt::NamesDiffer);
+    let records = story.records;
+    let columns = format!("72px repeat({}, minmax(130px, 1fr))", records.len());
+    let list = |values: &[String]| match values {
+        [] => "-".to_owned(),
+        values => values.join(", "),
+    };
+    let row = |name: &'static str, bad: bool, value: &dyn Fn(&AssetRecord) -> String| {
+        // An event only has the name.
+        let cells = records.iter().map(|one| {
+            let text = value(one);
+            view! { <span class:bad=bad && !one.connector.is_empty() title=text.clone()>{text.clone()}</span> }
+        });
+        view! { <span class="u">{name}</span>{cells.collect_view()} }
+    };
+    let heads = records.iter().map(|one| {
+        let (name, icon) = match one.connector.is_empty() {
+            true => ("이벤트".to_owned(), names::LIST),
+            false => shared.connector(&one.connector),
+        };
+        view! { <b><Icon path=icon/>{name}</b> }
+    });
+    view! {
+        <div class="vs" style:grid-template-columns=columns>
+            <span></span>{heads.collect_view()}
+            {row("이름", differ, &|one| one.name.clone())}
+            {row("IP", false, &|one| list(&one.ips))}
+            {row("MAC", false, &|one| list(&one.macs))}
+            {row("담당", false, &|one| one.team.clone().unwrap_or_else(|| "-".to_owned()))}
+            {row("마지막", false, &|one| time(one.last_at))}
+        </div>
+    }
+}

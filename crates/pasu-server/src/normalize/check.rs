@@ -57,12 +57,21 @@ pub(super) fn is_fixed(name: &str) -> bool {
 }
 
 pub(super) fn check(config: &Config, specs: &Specs) -> Result<Checked, String> {
-    let (Some(parser), Some(_), Some(resp)) = (&config.parser, &config.mapper, specs.resp()) else {
+    let checked = check_common(config, specs, is_fixed)?;
+    check_schema(&checked.schema)?;
+    Ok(checked)
+}
+
+/// What events and assets have in common. A field that `is_fixed` can have no
+/// value without a warning.
+pub(super) fn check_common(
+    config: &Config,
+    specs: &Specs,
+    is_fixed: impl Fn(&str) -> bool,
+) -> Result<Checked, String> {
+    let (Some(_), Some(_), Some(resp)) = (&config.parser, &config.mapper, specs.resp()) else {
         return Err("parser, mapper and resp are required".to_owned());
     };
-    if parser.header {
-        return Err("parser.header is not supported: a request has no header record".to_owned());
-    }
     // Over the limit a rule does not apply, and no response says so.
     if config
         .limits
@@ -71,7 +80,6 @@ pub(super) fn check(config: &Config, specs: &Specs) -> Result<Checked, String> {
     {
         return Err("limits.backtrack_steps is not supported".to_owned());
     }
-    check_schema(resp.schema())?;
     let warnings = specs.report().diagnostics().iter().filter(|diagnostic| {
         !matches!(diagnostic.kind(), DiagnosticKind::AbsentField(name) if is_fixed(name))
     });

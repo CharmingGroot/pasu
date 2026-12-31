@@ -21,6 +21,16 @@ pub struct Source {
     pub actions: Option<Endpoint>,
 }
 
+impl Source {
+    /// Whether nothing arrived for longer than the configuration allows, or
+    /// since the start of the server if that is later.
+    #[must_use]
+    pub fn is_silent(&self, last: Option<Millis>, started_at: Millis, now: Millis) -> bool {
+        let quiet = now.saturating_sub(last.unwrap_or(started_at).max(started_at));
+        self.silent_after.is_some_and(|limit| quiet > limit)
+    }
+}
+
 #[derive(Debug)]
 pub enum Refusal {
     /// The body cannot be divided into records. Sending it again is no use.
@@ -52,7 +62,7 @@ pub fn store(
     let raws: Vec<_> = records
         .into_iter()
         .map(|(position, record)| Raw {
-            id: record_id(connector, &record, &request, position),
+            id: record_id(connector, &record, &request, position, received_at),
             connector: connector.name().to_owned(),
             received_at,
             body: record,
@@ -64,8 +74,20 @@ pub fn store(
 /// Without an id of the source, the content of the request and the position
 /// identify a record. Equal lines of one request stay apart, and a request
 /// that is sent again adds nothing.
-fn record_id(connector: &Connector, record: &str, request: &str, position: usize) -> String {
+///
+/// What a source says of an asset counts again each time: that it is the same
+/// as before tells that the asset is still there.
+fn record_id(
+    connector: &Connector,
+    record: &str,
+    request: &str,
+    position: usize,
+    received_at: Millis,
+) -> String {
     let name = connector.name();
+    if connector.assets().is_some() {
+        return format!("{name}:asset:{received_at}:{request}:{position}");
+    }
     match connector.source_id(record) {
         Some(id) if id.len() <= MAX_SOURCE_ID => format!("{name}:id:{id}"),
         Some(id) => format!("{name}:hash:{}", hex(&Sha256::digest(id))),

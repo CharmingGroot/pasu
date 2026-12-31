@@ -16,7 +16,7 @@ h3 { font-size: 12.5px; font-weight: 500; color: var(--dim); margin-bottom: 10px
 p.no { padding: 12px; }
 .gone { display: none; }
 /* What is chosen looks the same everywhere: a fuller ground and a mark at the start. */
-.tr.on, .fa[aria-pressed=true], .wn[aria-pressed=true], .tl .on, #rail [aria-current] { background: linear-gradient(var(--text), var(--text)) 0 50% / 3px calc(100% - 12px) no-repeat var(--sel) !important; color: var(--text); }
+.tr.on, .ck > button:not(.b)[aria-pressed=true], .rk [aria-pressed=true], .fa[aria-pressed=true], .wn[aria-pressed=true], .tl .on, #rail [aria-current] { background: linear-gradient(var(--text), var(--text)) 0 50% / 3px calc(100% - 12px) no-repeat var(--sel) !important; color: var(--text); }
 .b { padding: 6px 13px; border-radius: 7px; font-weight: 600; background: var(--hov); white-space: nowrap; }
 .b:hover { box-shadow: inset 0 0 0 1px var(--dim); }
 .b.p { background: var(--text); color: var(--bg); }
@@ -289,6 +289,84 @@ h3 small { margin-left: 10px; font-weight: 400; color: var(--sub); }
 .nd circle { fill: var(--bg); stroke: var(--sub); stroke-width: 1.6; }
 .nd:hover circle { stroke: var(--text); stroke-width: 2.4; }
 
+/* Assets */
+#assets > section { grid-template-rows: 56px minmax(0, 1fr) 208px; }
+#assets > header > .i { width: 22px; height: 22px; margin-right: -14px; color: var(--sub); }
+#assets > header h1 { overflow: hidden; text-overflow: ellipsis; }
+#assets > header .u { color: var(--sub); }
+.fa.as > span:first-of-type { line-height: 1.3; }
+.fa.as small { display: block; overflow: hidden; text-overflow: ellipsis; font-weight: 400; }
+.in { margin-left: 14px; }
+.ck { display: flex; align-items: center; gap: 4px; padding: 0 20px 8px 12px; white-space: nowrap; overflow: hidden; }
+.ck > button:not(.b) { min-width: 0; flex: 0 1 auto; display: flex; align-items: baseline; gap: 9px; padding: 6px 16px; border-radius: 7px; color: var(--sub); }
+.ck > button:not(.b):hover { background: var(--hov); color: var(--text); }
+.ck button span { overflow: hidden; text-overflow: ellipsis; }
+.ck b { font-size: 20px; font-weight: 400; color: var(--text); }
+.ck .u { color: var(--sub); }
+.ck .b { margin-left: 8px; }
+.ck .b[aria-pressed=true] { background: var(--s4); color: var(--bg); }
+.hit { display: flex; align-items: baseline; gap: 10px; margin-left: 14px; color: var(--sub); }
+.hit b { color: var(--s4); }
+.map { position: relative; min-width: 0; min-height: 0; overflow: hidden; }
+.map > svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+.map > .no { position: absolute; inset: 0; display: grid; place-items: center; }
+.map text { text-anchor: middle; paint-order: stroke; stroke: var(--bg); stroke-width: 4px; stroke-linejoin: round; }
+.map .t { font-size: 12.5px; font-weight: 500; }
+.map .start { text-anchor: end; }
+.map .end { text-anchor: start; }
+.map .tm { fill: var(--dim); font-size: 12.5px; text-anchor: start; }
+.map .tm.mid { text-anchor: middle; }
+.tms, .map .ed { transition: opacity .2s; }
+.map .ed { stroke-width: 1.1; stroke-opacity: .7; }
+.map .seen { stroke-dasharray: 3 4; }
+.map .faint { opacity: .25; }
+.map .lit { stroke: var(--text); stroke-width: 1.6; stroke-opacity: .9; }
+.map .lit.bad { stroke: var(--s4); animation: come .35s backwards; }
+.map .lit.late { animation-delay: .4s; }
+#to path { fill: var(--text); }
+#failed path { fill: var(--s4); }
+.fresh { animation: come .3s backwards; }
+.go .fresh { animation-delay: .45s; }
+@keyframes come { from { opacity: 0; } }
+.map g.as { cursor: pointer; transition: opacity .2s; outline: 0; }
+.map .go g.as { transition: transform .55s cubic-bezier(.65, 0, .35, 1), opacity .3s; }
+.map g.none { opacity: 0; pointer-events: none; }
+.map .hit { fill: transparent; }
+.map .o { fill: var(--bg); stroke: var(--sub); stroke-width: 1.5; transition: stroke .25s, fill .25s; }
+.map .o.dot { fill: var(--dim); stroke: none; }
+.map .look .o { stroke: var(--g0); stroke-width: 2; }
+.map .look .o.dot { fill: var(--g0); stroke: none; }
+.map .missing .o { stroke-dasharray: 4 3.5; }
+.map g.as:hover .o { stroke: var(--text); stroke-width: 2.4; }
+.map .on .o { fill: var(--text); stroke: var(--text); }
+.map .on .st { color: var(--bg); }
+.map .fails .o { stroke: var(--s4); stroke-width: 2.2; }
+.map .fails.on .o { fill: var(--s4); }
+.map .late .o { transition-delay: .4s; }
+.lev { stroke: var(--bg); stroke-width: 2; fill: var(--dim); }
+.lv2 { fill: var(--g0); }
+.lv3 { fill: var(--s3); }
+.lv4 { fill: var(--s4); }
+.rk { display: grid; gap: 1px; margin: 0 -10px; }
+.rk button { display: flex; align-items: center; gap: 10px; width: 100%; min-width: 0; padding: 4px 10px; border-radius: 7px; white-space: nowrap; }
+.rk button:hover { background: var(--hov); }
+.rk .i { width: 17px; height: 17px; color: var(--sub); }
+.rk span:not(.sv):not(.state) { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.rk .ba { flex: none; width: 30%; }
+.ba i { display: block; height: 5px; border-radius: 2px; background: var(--sub); }
+.rk em { display: flex; }
+.rk b { font-weight: 600; min-width: 22px; text-align: right; }
+.rk time { color: var(--dim); font-size: 12.5px; }
+.rk p.no { padding: 0 10px; }
+footer h3 .to { float: right; font-size: 12.5px; color: var(--sub); }
+#assets footer > div { padding: 16px 28px 6px; }
+#assets footer .wide { flex-grow: 1.7; }
+.vs { display: grid; gap: 4px 18px; white-space: nowrap; user-select: text; }
+.vs > * { overflow: hidden; text-overflow: ellipsis; }
+.vs b { display: flex; align-items: center; gap: 7px; font-weight: 600; }
+.vs b .i { width: 15px; height: 15px; color: var(--sub); }
+.vs .u { color: var(--dim); }
+
 @media (max-width: 1180px) {
   .page:not(#incident) { grid-template-columns: 224px minmax(0, 1fr); }
   .page .tr { gap: 0 14px; }
@@ -296,10 +374,17 @@ h3 small { margin-left: 10px; font-weight: 400; color: var(--sub); }
   #incidents .cases .tr { grid-template-columns: minmax(236px, 1.2fr) minmax(170px, 1.1fr) 54px minmax(80px, .6fr) 70px; }
   #incident { grid-template-columns: 280px minmax(0, 1fr) 300px; }
   .find { width: 240px; }
+  .ck { gap: 0; }
+  .ck > button:not(.b) { padding: 6px 11px; gap: 7px; }
 }
 @media (max-height: 760px) {
   main:not(.page) { grid-template-rows: 60px minmax(0, 1fr) 168px; }
   footer > div { padding-top: 14px; }
+  #assets > section { grid-template-rows: 48px minmax(0, 1fr) 176px; }
+  #assets footer > div { padding: 10px 24px 4px; }
+  #assets footer h3 { margin-bottom: 4px; }
+  .rk button { padding-block: 2px; }
+  .vs { gap: 2px 18px; }
   .me b { font-size: 24px; margin-bottom: 6px; }
 }
 @media (prefers-reduced-motion: reduce) {

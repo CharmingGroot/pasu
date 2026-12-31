@@ -1,0 +1,38 @@
+schemas:
+  - name: asset
+    version: 1
+    fields:
+      - {name: id, type: string, required: true}
+      # host, user or agent, and host if there is none.
+      - {name: kind, type: string}
+      - {name: name, type: string, required: true}
+      - {name: mac, type: string, list: true}
+      - {name: ip, type: ip, list: true}
+      - {name: team, type: string}
+      # What the asset needs to work: names or addresses of other ones.
+      - {name: uses, type: string, list: true}
+
+parser:
+  format: delimited
+  delimiter: ","
+  header: true
+  empty_as_none: true
+  columns: [id, kind, name, mac, ip, team, uses]
+  fields: {id: id, kind: kind, name: name, mac: mac, ip: ip, team: team, uses: uses}
+
+# Several values in one column have a semicolon between them.
+mapper:
+  schema: {name: asset, version: 1}
+  rules:
+    - target: mac
+      from: mac
+      via: [{split: {separator: ";"}}]
+    - target: ip
+      from: ip
+      via: [{split: {separator: ";"}}]
+    - target: uses
+      from: uses
+      via: [{split: {separator: ";"}}]
+
+resp:
+  schema: {name: asset, version: 1}

@@ -4,10 +4,11 @@ use tauri::menu::{AboutMetadata, Menu, MenuItem, PredefinedMenuItem as Known, Su
 use tauri::{AppHandle, Manager, Wry};
 
 /// What the page does itself: the word it is sent, the name and the keys.
-const PAGES: [(&str, &str, &str); 3] = [
+const PAGES: [(&str, &str, &str); 4] = [
     ("status", "현황", "Cmd+1"),
     ("incidents", "인시던트", "Cmd+2"),
-    ("events", "이벤트", "Cmd+3"),
+    ("assets", "자산", "Cmd+3"),
+    ("events", "이벤트", "Cmd+4"),
 ];
 // Shift and Cmd with a digit takes a picture of the display.
 const PERIODS: [(&str, &str, &str); 3] = [

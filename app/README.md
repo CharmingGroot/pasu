@@ -51,7 +51,7 @@ and only the keys in the lists work.
 
 | Keys | What they do |
 |---|---|
-| ⌘1, ⌘2, ⌘3 | 현황, 인시던트, 이벤트 |
+| ⌘1, ⌘2, ⌘3, ⌘4 | 현황, 인시던트, 자산, 이벤트 |
 | ⌥⌘1, ⌥⌘2, ⌥⌘3 | the last hour, day or week |
 | ⌘[ or Esc | close what is open, or go back |
 | ⌘R | ask the server at once |

@@ -1,5 +1,6 @@
 //! The frame of all screens: the menu, the connection and shared parts.
 
+mod assets;
 mod events;
 mod flows;
 mod handling;
@@ -27,6 +28,7 @@ const THEME: &str = "theme";
 pub enum Page {
     Status,
     Incidents,
+    Assets,
     Events,
 }
 
@@ -50,12 +52,15 @@ pub struct Shared {
     /// The words that the lists are searched for. Empty for everything.
     pub in_events: RwSignal<String>,
     pub in_incidents: RwSignal<String>,
+    pub in_assets: RwSignal<String>,
     /// The state that the list of incidents shows.
     pub state: RwSignal<State>,
     /// The incident that is open.
     pub incident: RwSignal<Option<i64>>,
     /// The incident that was left, whose row the keys go on from.
     pub left: RwSignal<Option<i64>>,
+    /// The asset that is open.
+    pub asset: RwSignal<Option<i64>>,
 }
 
 impl Shared {
@@ -81,9 +86,11 @@ impl Shared {
             kind: RwSignal::new(None),
             in_events: RwSignal::new(String::new()),
             in_incidents: RwSignal::new(String::new()),
+            in_assets: RwSignal::new(String::new()),
             state: RwSignal::new(State::Waiting),
             incident: RwSignal::new(None),
             left: RwSignal::new(None),
+            asset: RwSignal::new(None),
         }
     }
 
@@ -114,6 +121,7 @@ impl Shared {
     /// Opens a page as the menu does: without what was open on it.
     pub fn show(self, page: Page) {
         self.incident.set(None);
+        self.asset.set(None);
         self.page.set(page);
     }
 
@@ -259,6 +267,7 @@ fn Screens(address: RwSignal<String>, connected: RwSignal<Option<bool>>) -> impl
             if answer.is_ok() {
                 shared.overview.set(None);
                 shared.incident.set(None);
+                shared.asset.set(None);
                 connected.set(Some(false));
             }
             shared.problem.set(answer.err());
@@ -277,6 +286,7 @@ fn Screens(address: RwSignal<String>, connected: RwSignal<Option<bool>>) -> impl
             <parts::Mark size=30/>
             {menu(Page::Status, "현황", names::FLOW)}
             {menu(Page::Incidents, "인시던트", names::CASE)}
+            {menu(Page::Assets, "자산", names::ASSETS)}
             {menu(Page::Events, "이벤트", names::LIST)}
             <button class="end" aria-expanded=move || popup.get().to_string()
                 on:click=move |event| { event.stop_propagation(); popup.update(|open| *open = !*open) }>
@@ -298,6 +308,7 @@ fn Screens(address: RwSignal<String>, connected: RwSignal<Option<bool>>) -> impl
         {move || match shared.page.get() {
             Page::Status => view! { <status::Status/> }.into_any(),
             Page::Incidents => view! { <incidents::Incidents/> }.into_any(),
+            Page::Assets => view! { <assets::Assets/> }.into_any(),
             Page::Events => view! { <events::Events/> }.into_any(),
         }}
     }

@@ -1,0 +1,8 @@
+# The list that an organization keeps of its assets, as CSV with these columns:
+# id,kind,name,mac,ip,team,uses
+name: asset-list
+version: "1"
+group: external
+records: lines
+assets:
+  covers: [host]

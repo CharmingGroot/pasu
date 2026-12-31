@@ -18,6 +18,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use tokio::sync::{Notify, Semaphore};
 
+use crate::asset::{AssetSource, Inventory};
 use crate::bus::{lock, Bus, PublishError};
 use crate::correlate::Correlation;
 use crate::event::{Event, Millis};
@@ -43,6 +44,16 @@ const MAX_FINDING_EVENTS: usize = 200;
 const MAX_CHANGES: usize = 200;
 /// Runs that the answer for one incident has.
 const MAX_RUNS: usize = 20;
+/// Assets that one answer has.
+const MAX_ASSETS: usize = 2000;
+/// How many assets the list says for what fails with them.
+const MAX_COUNTED: usize = 50;
+/// Open incidents that the answer for one asset has.
+const MAX_ASSET_INCIDENTS: usize = 20;
+const MAX_CONTACTS: usize = 20_000;
+const MAX_INVOLVED: usize = 20_000;
+/// How long a device or a contact counts that only events have shown.
+const SEEN_WITHIN: Millis = 7 * 24 * 60 * 60 * 1000;
 const RETRY_AFTER_SECONDS: &str = "5";
 
 pub struct App {
@@ -83,6 +94,8 @@ pub fn router(app: Arc<App>) -> Router {
             "/v1/incidents/{number}/runs/{run}/steps/{step}",
             patch(decide_step),
         )
+        .route("/v1/assets", get(assets))
+        .route("/v1/assets/{number}", get(one_asset))
         .route("/v1/automation", get(automation).patch(switch_automation))
         .route("/v1/candidates", get(candidates))
         .fallback(|| async { Failure(StatusCode::NOT_FOUND, "no such resource") })
@@ -691,6 +704,99 @@ async fn switch_automation(
     let switch = stored(&app, move |store| store.set_switch(stopped, log::now())).await?;
     log::info("automatic playbooks", json!({"stopped": stopped}));
     Ok(Json(Automation::new(&app, switch)).into_response())
+}
+
+/// The assets as they are now.
+async fn inventory(app: &Arc<App>) -> Result<Inventory, Failure> {
+    let now = log::now();
+    let since = now.saturating_sub(SEEN_WITHIN);
+    let (records, contacts, involved, last) = stored(app, move |store| {
+        Ok((
+            store.asset_records(since)?,
+            store.contacts(since, MAX_CONTACTS)?,
+            store.involved(MAX_INVOLVED)?,
+            store.receptions()?,
+        ))
+    })
+    .await?;
+    let sources = app.sources.iter().filter_map(|(name, source)| {
+        let last = last.get(name).copied();
+        Some(AssetSource {
+            connector: name.clone(),
+            covers: source.connector.assets()?.covers.clone(),
+            last_received_at: last,
+            silent: source.is_silent(last, app.started_at, now),
+            assets: 0,
+        })
+    });
+    let sources = sources.collect();
+    blocking(move || Inventory::new(records, sources, &contacts, &involved)).await
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Wish {
+    q: Option<String>,
+}
+
+/// The assets that matter most, with what links them, in one answer.
+async fn assets(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    Query(wish): Query<Wish>,
+) -> Result<Response, Failure> {
+    authorize(&app, &headers)?;
+    let search = search(&app, wish.q.as_deref())?;
+    let mut all = inventory(&app).await?;
+    let (all, total) = blocking(move || {
+        all.count_affected(MAX_COUNTED);
+        if let Some(search) = search {
+            all.keep(&search);
+        }
+        let total = all.first(MAX_ASSETS);
+        (all, total)
+    })
+    .await?;
+    Ok(Json(json!({
+        "total": total,
+        "sources": all.sources,
+        "assets": all.assets,
+        "links": all.links,
+        "incomplete": all.incomplete,
+    }))
+    .into_response())
+}
+
+/// One asset with what each source says of it and what fails with it.
+async fn one_asset(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    Path(number): Path<String>,
+) -> Result<Response, Failure> {
+    const UNKNOWN: Failure = Failure(StatusCode::NOT_FOUND, "no such asset");
+    authorize(&app, &headers)?;
+    let number: i64 = number.parse().map_err(|_| UNKNOWN)?;
+    let all = inventory(&app).await?;
+    let (asset, records) = all.asset(number).ok_or(UNKNOWN)?;
+    let mut newest = asset.incidents.clone();
+    newest.sort_unstable_by(|a, b| b.cmp(a));
+    newest.truncate(MAX_ASSET_INCIDENTS);
+    let incidents = stored(&app, move |store| {
+        let found = newest.into_iter().map(|one| store.incident(one));
+        Ok(found
+            .collect::<Result<Vec<_>, _>>()?
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>())
+    })
+    .await?;
+    Ok(Json(json!({
+        "asset": asset,
+        "records": records,
+        "affected": all.affected(number),
+        "incidents": incidents,
+    }))
+    .into_response())
 }
 
 const NO_STEP: Failure = Failure(StatusCode::NOT_FOUND, "no such step");

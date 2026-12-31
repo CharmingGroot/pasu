@@ -9,7 +9,7 @@ use super::{Page, Shared};
 use crate::api::Period;
 
 /// The rows of a list that can be opened.
-const ROWS: &str = ".tw button.tr";
+const ROWS: &str = ".tw button.tr, #assets aside button";
 
 pub fn listen(shared: Shared) {
     let chosen = window_event_listener_untyped("menu", move |event| {
@@ -18,6 +18,7 @@ pub fn listen(shared: Shared) {
         match word.as_deref() {
             Some("status") => shared.show(Page::Status),
             Some("incidents") => shared.show(Page::Incidents),
+            Some("assets") => shared.show(Page::Assets),
             Some("events") => shared.show(Page::Events),
             Some("hour") => shared.period.set(Period::Hour),
             Some("day") => shared.period.set(Period::Day),
