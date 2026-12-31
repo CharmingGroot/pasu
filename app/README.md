@@ -44,6 +44,21 @@ Names and icons of connectors, kinds and rules come from the `names.yaml` of
 the connector bundles, with the overview. Without a name the id is shown.
 `src/names.rs` has the icons that a bundle can choose from.
 
+## Shortcuts
+
+The menu bar of macOS shows them. On Windows and Linux there is no menu yet,
+and only the keys in the lists work.
+
+| Keys | What they do |
+|---|---|
+| ⌘1, ⌘2, ⌘3 | 현황, 인시던트, 이벤트 |
+| ⌥⌘1, ⌥⌘2, ⌥⌘3 | the last hour, day or week |
+| ⌘[ or Esc | close what is open, or go back |
+| ⌘R | ask the server at once |
+| ↑, ↓, Enter | choose a row of a list and open it |
+
+No shortcut changes the state of an incident.
+
 ## Build
 
 Needs the target `wasm32-unknown-unknown`, `trunk`, `tauri-cli` and the

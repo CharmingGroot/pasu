@@ -80,6 +80,8 @@ All notable changes to pasu are documented here. The format follows
 
 ### Added
 
+- **The desktop app has a menu bar and shortcuts on macOS.** Pages, periods,
+  back and refresh have keys, and the arrow keys choose a row of a list.
 - **`pasu-server` keeps incidents.** Results of the rules about one entity
   within an hour, or with an event in common, are one incident, which waits,
   runs or is resolved with a verdict. `GET /v1/incidents` lists them and

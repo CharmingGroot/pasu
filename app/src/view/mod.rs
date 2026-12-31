@@ -2,6 +2,7 @@
 
 mod events;
 mod incidents;
+mod keys;
 mod moving;
 mod parts;
 mod status;
@@ -49,6 +50,8 @@ pub struct Shared {
     pub state: RwSignal<State>,
     /// The incident that is open.
     pub incident: RwSignal<Option<i64>>,
+    /// The incident that was left, whose row the keys go on from.
+    pub left: RwSignal<Option<i64>>,
 }
 
 impl Shared {
@@ -74,6 +77,7 @@ impl Shared {
             kind: RwSignal::new(None),
             state: RwSignal::new(State::Waiting),
             incident: RwSignal::new(None),
+            left: RwSignal::new(None),
         }
     }
 
@@ -87,6 +91,16 @@ impl Shared {
 
     pub fn rule(self, id: &str) -> String {
         self.names.with(|names| names.rule(id))
+    }
+
+    pub fn refresh(self) {
+        self.tick.update(|tick| *tick = tick.wrapping_add(1));
+    }
+
+    /// Opens a page as the menu does: without what was open on it.
+    pub fn show(self, page: Page) {
+        self.incident.set(None);
+        self.page.set(page);
     }
 
     pub fn show_events(self, connector: Option<String>, kind: Option<String>) {
@@ -133,7 +147,7 @@ pub fn App() -> impl IntoView {
     set_interval(
         move || {
             if shared.live.get_untracked() {
-                shared.tick.update(|tick| *tick = tick.wrapping_add(1));
+                shared.refresh();
             }
         },
         EVERY,
@@ -141,7 +155,7 @@ pub fn App() -> impl IntoView {
     // A window that was covered got no answers meanwhile.
     let seen = window_event_listener(ev::visibilitychange, move |_| {
         if !document().hidden() && shared.live.get_untracked() {
-            shared.tick.update(|tick| *tick = tick.wrapping_add(1));
+            shared.refresh();
         }
     });
     on_cleanup(move || seen.remove());
@@ -218,6 +232,7 @@ fn Screens(address: RwSignal<String>, connected: RwSignal<Option<bool>>) -> impl
             shared.overview.set(Some(now));
         },
     );
+    keys::listen(shared);
     let light = RwSignal::new(stored_theme().as_deref() == Some("light"));
     let popup = RwSignal::new(false);
     let closed = window_event_listener(ev::click, move |_| popup.set(false));
@@ -236,10 +251,7 @@ fn Screens(address: RwSignal<String>, connected: RwSignal<Option<bool>>) -> impl
     let menu = move |page: Page, name: &'static str, icon: &'static str| {
         view! {
             <button aria-current=move || (shared.page.get() == page).then_some("page")
-                on:click=move |_| {
-                    shared.incident.set(None);
-                    shared.page.set(page);
-                }>
+                on:click=move |_| shared.show(page)>
                 <Icon path=icon/>{name}
             </button>
         }
