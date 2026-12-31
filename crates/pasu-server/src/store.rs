@@ -23,6 +23,7 @@ const MIGRATIONS: &[&str] = &["
         connector TEXT NOT NULL,
         received_at INTEGER NOT NULL,
         body TEXT NOT NULL);
+    CREATE INDEX raw_by_connector ON raw(connector);
     CREATE TABLE event(
         seq INTEGER PRIMARY KEY REFERENCES raw(seq),
         id TEXT NOT NULL UNIQUE,
@@ -30,6 +31,7 @@ const MIGRATIONS: &[&str] = &["
         kind TEXT,
         body TEXT NOT NULL);
     CREATE INDEX event_by_kind ON event(kind, occurred_at);
+    CREATE INDEX event_by_kind_and_seq ON event(kind);
     CREATE TABLE quarantine(
         seq INTEGER PRIMARY KEY REFERENCES raw(seq),
         reason TEXT NOT NULL);
@@ -193,6 +195,62 @@ pub struct Counts {
     pub oldest_pending: Option<Millis>,
 }
 
+/// A part of a list, by the number that each row got when it was stored.
+#[derive(Clone, Copy, Debug)]
+pub enum Page {
+    /// Rows after a number, oldest first.
+    After(i64, usize),
+    /// Rows before a number, or the last ones, newest first.
+    Before(Option<i64>, usize),
+}
+
+impl Page {
+    /// The condition and the order for a column, with two values to bind.
+    fn sql(self, column: &str) -> String {
+        match self {
+            Self::After(..) => format!("{column}>?1 ORDER BY {column} LIMIT ?2"),
+            Self::Before(..) => format!("{column}<?1 ORDER BY {column} DESC LIMIT ?2"),
+        }
+    }
+
+    fn bind(self, statement: &mut Statement<'_>) -> Result<(), Error> {
+        let (from, limit) = match self {
+            Self::After(number, limit) => (number, limit),
+            Self::Before(number, limit) => (number.unwrap_or(i64::MAX), limit),
+        };
+        statement.bind((1, from))?;
+        statement.bind((2, count(limit)))?;
+        Ok(())
+    }
+}
+
+/// Which events a list has. Without a value, all of them.
+#[derive(Clone, Debug, Default)]
+pub struct Filter {
+    pub connector: Option<String>,
+    /// Empty for events that no classification rule applied to.
+    pub kind: Option<String>,
+}
+
+/// Equal parts of a period, to show how a number changed.
+#[derive(Clone, Copy, Debug)]
+pub struct Bars {
+    pub since: Millis,
+    pub width: Millis,
+    pub count: usize,
+}
+
+impl Bars {
+    fn empty(self) -> Vec<i64> {
+        vec![0; self.count]
+    }
+
+    /// The part a time belongs to. A sender can give a time after the period.
+    fn index(self, part: i64) -> usize {
+        usize::try_from(part).unwrap_or(0).min(self.count - 1)
+    }
+}
+
 /// Events of one connector and kind.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 pub struct Flow {
@@ -200,6 +258,8 @@ pub struct Flow {
     /// `None` for events that no classification rule applied to.
     pub kind: Option<String>,
     pub events: i64,
+    /// The same events, by part of the period.
+    pub bars: Vec<i64>,
 }
 
 /// What was received and found since a time.
@@ -208,8 +268,8 @@ pub struct Totals {
     pub flows: Vec<Flow>,
     /// Records that could not be read, by connector.
     pub quarantined: BTreeMap<String, i64>,
-    /// Findings with an event since then, by rule.
-    pub findings: BTreeMap<String, i64>,
+    /// Findings with an event since then, by rule and part of the period.
+    pub findings: BTreeMap<String, Vec<i64>>,
     /// The last receipt of each connector, however long ago.
     pub last_received: BTreeMap<String, Millis>,
 }
@@ -475,30 +535,43 @@ impl Store {
         Ok((events.len() <= limit).then_some(events))
     }
 
-    /// Events after `seq`, for a client that pages through them.
-    pub fn events(&self, after: i64, limit: usize) -> Result<Vec<(i64, Event)>, Error> {
-        let mut rows = self
-            .db
-            .prepare("SELECT seq,body FROM event WHERE seq>? ORDER BY seq LIMIT ?")?;
-        rows.bind((1, after))?;
-        rows.bind((2, count(limit)))?;
-        let mut events = Vec::new();
-        while rows.next()? == State::Row {
-            events.push((
-                rows.read(0)?,
-                serde_json::from_str(&rows.read::<String, _>(1)?)?,
-            ));
+    /// Events with their numbers, for a client that pages through them.
+    pub fn events(&self, page: Page, filter: &Filter) -> Result<Vec<(i64, Event)>, Error> {
+        let mut sql = "SELECT event.seq,event.body FROM event".to_owned();
+        if filter.connector.is_some() {
+            sql += " JOIN raw ON raw.seq=event.seq AND raw.connector=?3";
         }
-        Ok(events)
+        sql += " WHERE ";
+        match filter.kind.as_deref() {
+            None => {}
+            Some("") => sql += "event.kind IS NULL AND ",
+            Some(_) => sql += "event.kind=?4 AND ",
+        }
+        // Read in the order of the number that both tables have, whichever
+        // of them the filter narrows.
+        sql += &page.sql(if filter.connector.is_some() {
+            "raw.seq"
+        } else {
+            "event.seq"
+        });
+        let mut rows = self.db.prepare(sql)?;
+        page.bind(&mut rows)?;
+        if let Some(connector) = &filter.connector {
+            rows.bind((3, connector.as_str()))?;
+        }
+        if let Some(kind) = filter.kind.as_deref().filter(|kind| !kind.is_empty()) {
+            rows.bind((4, kind))?;
+        }
+        numbered(&mut rows)
     }
 
-    pub fn quarantined(&self, after: i64, limit: usize) -> Result<Vec<Quarantined>, Error> {
-        let mut rows = self.db.prepare(
-            "SELECT seq,connector,received_at,reason FROM quarantine JOIN raw USING(seq)
-             WHERE seq>? ORDER BY seq LIMIT ?",
-        )?;
-        rows.bind((1, after))?;
-        rows.bind((2, count(limit)))?;
+    pub fn quarantined(&self, page: Page) -> Result<Vec<Quarantined>, Error> {
+        let mut rows = self.db.prepare(format!(
+            "SELECT raw.seq,connector,received_at,reason FROM quarantine JOIN raw USING(seq)
+             WHERE {}",
+            page.sql("raw.seq")
+        ))?;
+        page.bind(&mut rows)?;
         let mut records = Vec::new();
         while rows.next()? == State::Row {
             records.push(Quarantined {
@@ -571,15 +644,26 @@ impl Store {
         Ok(findings)
     }
 
-    /// Findings after `number`, each with its first events.
-    pub fn findings(&self, after: i64, limit: usize) -> Result<Vec<Finding>, Error> {
+    /// The events of a finding, in the order they occurred.
+    pub fn finding_events(&self, number: i64, limit: usize) -> Result<Vec<(i64, Event)>, Error> {
         let mut rows = self.db.prepare(
+            "SELECT seq,body FROM finding_event JOIN event ON seq=event
+             WHERE finding=? ORDER BY occurred_at,seq LIMIT ?",
+        )?;
+        rows.bind((1, number))?;
+        rows.bind((2, count(limit)))?;
+        numbered(&mut rows)
+    }
+
+    /// Findings, each with its first events.
+    pub fn findings(&self, page: Page) -> Result<Vec<Finding>, Error> {
+        let mut rows = self.db.prepare(format!(
             "SELECT number,rule,rule_version,kind,entity,first_at,last_at,merged_into,
                  (SELECT count(*) FROM finding_event WHERE finding=number)
-             FROM finding WHERE number>? ORDER BY number LIMIT ?",
-        )?;
-        rows.bind((1, after))?;
-        rows.bind((2, count(limit)))?;
+             FROM finding WHERE {}",
+            page.sql("number")
+        ))?;
+        page.bind(&mut rows)?;
         let mut events = self.db.prepare(
             "SELECT id FROM finding_event JOIN event ON seq=event
              WHERE finding=? ORDER BY occurred_at,seq LIMIT ?",
@@ -713,37 +797,55 @@ impl Store {
         })
     }
 
-    /// Receipts of the periods from the one that contains `since`, and findings
-    /// from `since`. The effort depends on the number of periods, connectors
+    /// Receipts and findings from the start of `bars`. The effort depends on the number of periods, connectors
     /// and kinds, not on the number of events.
-    pub fn totals(&self, since: Millis) -> Result<Totals, Error> {
+    pub fn totals(&self, bars: Bars) -> Result<Totals, Error> {
         let mut totals = Totals::default();
         let mut rows = self.db.prepare(
-            "SELECT connector,kind,sum(events),sum(quarantined) FROM tally
-             WHERE at>=? GROUP BY connector,kind ORDER BY connector,kind",
+            "SELECT connector,kind,(at-?1)/?2 AS part,sum(events),sum(quarantined) FROM tally
+             WHERE at>=?1 GROUP BY connector,kind,part ORDER BY connector,kind",
         )?;
-        rows.bind((1, since - since.rem_euclid(TALLY_PERIOD)))?;
+        rows.bind((1, bars.since))?;
+        rows.bind((2, bars.width))?;
         while rows.next()? == State::Row {
             let (connector, kind): (String, String) = (rows.read(0)?, rows.read(1)?);
-            let (events, quarantined): (i64, i64) = (rows.read(2)?, rows.read(3)?);
+            let (events, quarantined): (i64, i64) = (rows.read(3)?, rows.read(4)?);
             if quarantined > 0 {
-                totals.quarantined.insert(connector.clone(), quarantined);
+                *totals.quarantined.entry(connector.clone()).or_default() += quarantined;
             }
-            if events > 0 {
+            if events == 0 {
+                continue;
+            }
+            let kind = (!kind.is_empty()).then_some(kind);
+            let known = totals
+                .flows
+                .last()
+                .is_some_and(|flow| flow.connector == connector && flow.kind == kind);
+            if !known {
                 totals.flows.push(Flow {
                     connector,
-                    kind: (!kind.is_empty()).then_some(kind),
-                    events,
+                    kind,
+                    events: 0,
+                    bars: bars.empty(),
                 });
+            }
+            if let Some(flow) = totals.flows.last_mut() {
+                flow.events += events;
+                flow.bars[bars.index(rows.read(2)?)] += events;
             }
         }
         let mut rows = self.db.prepare(
-            "SELECT rule,count(*) FROM finding
-             WHERE last_at>=? AND merged_into IS NULL GROUP BY rule",
+            "SELECT rule,(last_at-?1)/?2 AS part,count(*) FROM finding
+             WHERE last_at>=?1 AND merged_into IS NULL GROUP BY rule,part",
         )?;
-        rows.bind((1, since))?;
+        rows.bind((1, bars.since))?;
+        rows.bind((2, bars.width))?;
         while rows.next()? == State::Row {
-            totals.findings.insert(rows.read(0)?, rows.read(1)?);
+            let parts = totals
+                .findings
+                .entry(rows.read(0)?)
+                .or_insert_with(|| bars.empty());
+            parts[bars.index(rows.read(1)?)] += rows.read::<i64, _>(2)?;
         }
         let mut rows = self.db.prepare("SELECT connector,last_at FROM reception")?;
         while rows.next()? == State::Row {
@@ -822,6 +924,18 @@ fn decode(rows: &mut Statement<'_>) -> Result<Vec<Event>, Error> {
     let mut events = Vec::new();
     while rows.next()? == State::Row {
         events.push(serde_json::from_str(&rows.read::<String, _>(0)?)?);
+    }
+    Ok(events)
+}
+
+/// Rows of a number and an event.
+fn numbered(rows: &mut Statement<'_>) -> Result<Vec<(i64, Event)>, Error> {
+    let mut events = Vec::new();
+    while rows.next()? == State::Row {
+        events.push((
+            rows.read(0)?,
+            serde_json::from_str(&rows.read::<String, _>(1)?)?,
+        ));
     }
     Ok(events)
 }

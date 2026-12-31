@@ -13,7 +13,7 @@ use pasu_server::event::Raw;
 use pasu_server::ingest::Source;
 use pasu_server::log;
 use pasu_server::normalize::Connector;
-use pasu_server::overview::Overview;
+use pasu_server::overview::{Overview, Period};
 use pasu_server::store::{Store, Totals};
 use pasu_server::token::Token;
 use pasu_server::worker::step;
@@ -81,6 +81,11 @@ impl Server {
     fn normalize(&self) -> usize {
         step(&self.app.bus, &self.app.sources).unwrap()
     }
+}
+
+fn alert_from(id: &str, address: &str) -> String {
+    json!({"id": id, "time": "2026-01-05T10:00:00Z", "message": "Failed login", "source_ip": address})
+        .to_string()
 }
 
 fn alert(id: &str, message: &str) -> String {
@@ -160,11 +165,13 @@ async fn the_overview_joins_what_arrived_with_what_is_configured() {
 
     let (status, overview) = server.send("/v1/overview?period=hour", API, None).await;
     assert_eq!(status, StatusCode::OK);
+    let last = |events: i64| [vec![0; 12], vec![events]].concat();
+    assert_eq!(overview["bar_width"], 5 * 60 * 1000);
     assert_eq!(
         overview["flows"],
         json!([
-            {"connector": "generic-alert", "kind": null, "events": 1},
-            {"connector": "generic-alert", "kind": "login_failed", "events": 2},
+            {"connector": "generic-alert", "kind": null, "events": 1, "bars": last(1)},
+            {"connector": "generic-alert", "kind": "login_failed", "events": 2, "bars": last(2)},
         ])
     );
     let connector = &overview["connectors"][0];
@@ -193,11 +200,39 @@ async fn the_overview_joins_what_arrived_with_what_is_configured() {
             "reads": ["login_failed"],
             "creates": "repeated_login_failures",
             "findings": 0,
+            "bars": vec![0; 13],
             "waiting": 1,
             "candidates": 0,
             "skipped": null,
         })
     );
+}
+
+#[tokio::test]
+async fn a_finding_is_read_with_its_events() {
+    let server = Server::new(100);
+    for id in ["1", "2", "3", "4", "5"] {
+        server
+            .send(ALERT, SENDER, Some(&alert_from(id, "10.0.0.9")))
+            .await;
+    }
+    server.normalize();
+    let at = 1_767_607_200_000 + 120_000; // two minutes after the alerts
+    server.app.correlation.step(&server.app.store, at).unwrap();
+
+    let (_, findings) = server.send("/v1/findings?order=newest", API, None).await;
+    let number = findings[0]["number"].as_i64().unwrap();
+    let path = format!("/v1/findings/{number}");
+    let (status, answer) = server.send(&path, API, None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(answer["finding"], findings[0]);
+    let events = answer["events"].as_array().unwrap();
+    assert_eq!(events.len(), 5);
+    assert_eq!(events[0]["event"]["subject"]["src_ip"], "10.0.0.9");
+
+    let (status, answer) = server.send("/v1/findings/999", API, None).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(answer["error"], "no such finding");
 }
 
 #[tokio::test]
@@ -212,7 +247,14 @@ async fn a_connector_is_silent_after_its_limit_and_not_right_after_a_start() {
                 .collect(),
             ..Totals::default()
         };
-        let overview = Overview::new(&app.sources, &app.correlation, totals, 0, now, started_at);
+        let overview = Overview::new(
+            &app.sources,
+            &app.correlation,
+            totals,
+            Period::Hour.bars(now),
+            now,
+            started_at,
+        );
         overview.connectors[0].silent
     };
     assert!(!silent(0, None, 60_000));
@@ -262,6 +304,7 @@ async fn a_token_opens_its_own_part_only() {
         ("/v1/events", SENDER, None),
         ("/v1/status", SENDER, None),
         ("/v1/overview", SENDER, None),
+        ("/v1/findings/1", SENDER, None),
         ("/v1/quarantine", SENDER, None),
         ("/v1/findings", "", None),
         ("/v1/candidates", SENDER, None),
@@ -299,6 +342,13 @@ async fn every_error_has_the_same_form() {
     let server = Server::new(1);
     for (path, body, expected) in [
         ("/v1/overview?period=year", None, StatusCode::BAD_REQUEST),
+        ("/v1/events?before=9", None, StatusCode::BAD_REQUEST),
+        (
+            "/v1/events?order=newest&after=1",
+            None,
+            StatusCode::BAD_REQUEST,
+        ),
+        ("/v1/findings/x", None, StatusCode::NOT_FOUND),
         ("/v1/events?after=x", None, StatusCode::BAD_REQUEST),
         ("/v1/nothing", None, StatusCode::NOT_FOUND),
         ("/v1/events", Some("x"), StatusCode::METHOD_NOT_ALLOWED),

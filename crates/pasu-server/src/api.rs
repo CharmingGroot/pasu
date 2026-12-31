@@ -14,24 +14,26 @@ use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use serde_json::json;
 use tokio::sync::Semaphore;
 
 use crate::bus::{lock, Bus, PublishError};
 use crate::correlate::Correlation;
-use crate::event::Millis;
+use crate::event::{Event, Millis};
 use crate::ingest::{self, accept, Refusal, Source};
 use crate::log;
 use crate::otlp::{self, Encoding, Signal, Unusable};
 use crate::overview::{Overview, Period};
-use crate::store::{Error, Store};
+use crate::store::{Error, Filter, Page, Store};
 use crate::token::Token;
 
 /// Raised when an older client can no longer read the answers.
 pub const API_VERSION: u32 = 1;
 const MAX_BODY: usize = 4 * 1024 * 1024;
 const MAX_PAGE: usize = 500;
+/// Events that the answer for one finding has.
+const MAX_FINDING_EVENTS: usize = 200;
 const RETRY_AFTER_SECONDS: &str = "5";
 
 pub struct App {
@@ -56,6 +58,7 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/v1/events", get(events))
         .route("/v1/quarantine", get(quarantine))
         .route("/v1/findings", get(findings))
+        .route("/v1/findings/{number}", get(finding))
         .route("/v1/candidates", get(candidates))
         .fallback(|| async { Failure(StatusCode::NOT_FOUND, "no such resource") })
         .method_not_allowed_fallback(|| async {
@@ -108,16 +111,38 @@ where
     }
 }
 
-#[derive(Deserialize)]
-struct Page {
-    #[serde(default)]
-    after: i64,
-    limit: Option<usize>,
+#[derive(Default, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Order {
+    #[default]
+    Oldest,
+    Newest,
 }
 
-impl Page {
-    fn limit(&self) -> usize {
-        self.limit.unwrap_or(MAX_PAGE).clamp(1, MAX_PAGE)
+/// A list continues after the last number of a page, or before it when the
+/// newest come first.
+#[derive(Deserialize)]
+struct List {
+    #[serde(default)]
+    order: Order,
+    after: Option<i64>,
+    before: Option<i64>,
+    limit: Option<usize>,
+    connector: Option<String>,
+    kind: Option<String>,
+}
+
+impl List {
+    fn page(&self) -> Result<Page, Failure> {
+        let limit = self.limit.unwrap_or(MAX_PAGE).clamp(1, MAX_PAGE);
+        match (&self.order, self.after, self.before) {
+            (Order::Oldest, after, None) => Ok(Page::After(after.unwrap_or(0), limit)),
+            (Order::Newest, None, before) => Ok(Page::Before(before, limit)),
+            _ => Err(Failure(
+                StatusCode::BAD_REQUEST,
+                "`after` is for the oldest first, `before` for the newest first",
+            )),
+        }
     }
 }
 
@@ -305,13 +330,13 @@ async fn overview(
 ) -> Result<Response, Failure> {
     authorize(&app, &headers)?;
     let now = log::now();
-    let since = since.period.start(now);
-    let totals = read(&app, move |store| store.totals(since)).await?;
+    let bars = since.period.bars(now);
+    let totals = read(&app, move |store| store.totals(bars)).await?;
     let overview = Overview::new(
         &app.sources,
         &app.correlation,
         totals,
-        since,
+        bars,
         now,
         app.started_at,
     );
@@ -329,44 +354,63 @@ async fn candidates(State(app): State<Arc<App>>, headers: HeaderMap) -> Result<R
 async fn events(
     State(app): State<Arc<App>>,
     headers: HeaderMap,
-    Query(page): Query<Page>,
+    Query(list): Query<List>,
 ) -> Result<Response, Failure> {
     authorize(&app, &headers)?;
-    let rows = read(&app, move |store| store.events(page.after, page.limit())).await?;
-    let rows: Vec<_> = rows
-        .into_iter()
+    let page = list.page()?;
+    let filter = Filter {
+        connector: list.connector,
+        kind: list.kind,
+    };
+    let rows = read(&app, move |store| store.events(page, &filter)).await?;
+    Ok(Json(numbered(&rows)).into_response())
+}
+
+fn numbered(rows: &[(i64, Event)]) -> Vec<serde_json::Value> {
+    rows.iter()
         .map(|(seq, event)| json!({"seq": seq, "event": event}))
-        .collect();
-    Ok(Json(rows).into_response())
+        .collect()
 }
 
 async fn quarantine(
     State(app): State<Arc<App>>,
     headers: HeaderMap,
-    Query(page): Query<Page>,
+    Query(list): Query<List>,
 ) -> Result<Response, Failure> {
     authorize(&app, &headers)?;
-    list(&app, move |store| {
-        store.quarantined(page.after, page.limit())
-    })
-    .await
+    let page = list.page()?;
+    let rows = read(&app, move |store| store.quarantined(page)).await?;
+    Ok(Json(rows).into_response())
 }
 
 async fn findings(
     State(app): State<Arc<App>>,
     headers: HeaderMap,
-    Query(page): Query<Page>,
+    Query(list): Query<List>,
 ) -> Result<Response, Failure> {
     authorize(&app, &headers)?;
-    list(&app, move |store| store.findings(page.after, page.limit())).await
+    let page = list.page()?;
+    let rows = read(&app, move |store| store.findings(page)).await?;
+    Ok(Json(rows).into_response())
 }
 
-async fn list<T, F>(app: &Arc<App>, work: F) -> Result<Response, Failure>
-where
-    T: Serialize + Send + 'static,
-    F: FnOnce(&Store) -> Result<Vec<T>, Error> + Send + 'static,
-{
-    Ok(Json(read(app, work).await?).into_response())
+/// One finding with its first events.
+async fn finding(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    Path(number): Path<String>,
+) -> Result<Response, Failure> {
+    const UNKNOWN: Failure = Failure(StatusCode::NOT_FOUND, "no such finding");
+    authorize(&app, &headers)?;
+    let number: i64 = number.parse().map_err(|_| UNKNOWN)?;
+    let (finding, events) = read(&app, move |store| {
+        let one = store.findings(Page::After(number.saturating_sub(1), 1))?;
+        let one = one.into_iter().find(|one| one.number == number);
+        Ok((one, store.finding_events(number, MAX_FINDING_EVENTS)?))
+    })
+    .await?;
+    let finding = finding.ok_or(UNKNOWN)?;
+    Ok(Json(json!({"finding": finding, "events": numbered(&events)})).into_response())
 }
 
 fn authorize(app: &App, headers: &HeaderMap) -> Result<(), Failure> {

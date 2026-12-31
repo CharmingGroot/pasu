@@ -6,7 +6,9 @@ use std::sync::{Arc, Mutex};
 
 use pasu_server::bus::{Bus, PublishError};
 use pasu_server::event::{Class, Event, Outcome, Raw, Severity, Subject};
-use pasu_server::store::{restore, verify, Appended, Error, Flow, Store, TALLY_PERIOD};
+use pasu_server::store::{
+    restore, verify, Appended, Bars, Error, Filter, Flow, Page, Store, TALLY_PERIOD,
+};
 
 fn raw(id: &str, body: &str) -> Raw {
     Raw {
@@ -14,6 +16,14 @@ fn raw(id: &str, body: &str) -> Raw {
         connector: "c".into(),
         received_at: 10,
         body: body.into(),
+    }
+}
+
+fn bars(since: i64) -> Bars {
+    Bars {
+        since,
+        width: TALLY_PERIOD,
+        count: 3,
     }
 }
 
@@ -103,7 +113,10 @@ fn a_failed_finish_stores_nothing_and_keeps_the_progress() {
     let outcomes = [(1, event("1", None, 5)), (2, event("1", None, 5))];
     assert!(store.finish("n", &outcomes).is_err());
     assert_eq!(store.progress("n").unwrap(), 0);
-    assert!(store.events(0, 9).unwrap().is_empty());
+    assert!(store
+        .events(Page::After(0, 9), &Filter::default())
+        .unwrap()
+        .is_empty());
 
     store.finish("n", &[(1, event("1", None, 5))]).unwrap();
     assert!(matches!(
@@ -255,28 +268,64 @@ fn receipts_are_counted_by_period_connector_and_kind() {
         .finish("normalize", &[(5, event("5", Some("k"), 5))])
         .unwrap();
 
-    let flow = |connector: &str, kind: Option<&str>, events| Flow {
+    let flow = |connector: &str, kind: Option<&str>, bars: [i64; 3]| Flow {
         connector: connector.into(),
         kind: kind.map(Into::into),
-        events,
+        events: bars.iter().sum(),
+        bars: bars.into(),
     };
-    let later = store.totals(TALLY_PERIOD + 9).unwrap();
+    let later = store.totals(bars(TALLY_PERIOD)).unwrap();
     let expected = [
-        flow("a", None, 1),
-        flow("a", Some("k"), 1),
-        flow("b", Some("k"), 1),
+        flow("a", None, [1, 0, 0]),
+        flow("a", Some("k"), [1, 0, 0]),
+        flow("b", Some("k"), [0, 1, 0]),
     ];
     assert_eq!(later.flows, expected);
     assert_eq!(later.quarantined, [("a".to_owned(), 1)].into());
-    let all = store.totals(0).unwrap();
-    assert_eq!(all.flows[1], flow("a", Some("k"), 2));
+    let all = store.totals(bars(0)).unwrap();
+    assert_eq!(all.flows[1], flow("a", Some("k"), [1, 1, 0]));
 
     // A redelivery adds no event but shows that the connector works.
     store.append(&[at("1", "a", 9 * TALLY_PERIOD)]).unwrap();
     store.append(&[at("6", "a", 8 * TALLY_PERIOD)]).unwrap();
-    let totals = store.totals(0).unwrap();
+    let totals = store.totals(bars(0)).unwrap();
     assert_eq!(totals.flows, all.flows);
     assert_eq!(totals.last_received["a"], 9 * TALLY_PERIOD);
+}
+
+#[test]
+fn a_list_is_read_from_either_end_and_narrowed() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = open(&dir.path().join("db"));
+    let of = |id: &str, connector: &str| Raw {
+        connector: connector.into(),
+        ..raw(id, "x")
+    };
+    store
+        .append(&[of("1", "a"), of("2", "b"), of("3", "a"), of("4", "a")])
+        .unwrap();
+    let outcomes = [
+        (1, event("1", Some("k"), 9)),
+        (2, event("2", Some("k"), 8)),
+        (3, event("3", None, 7)),
+        (4, event("4", Some("k"), 6)),
+    ];
+    store.finish("normalize", &outcomes).unwrap();
+
+    let list = |page, connector: Option<&str>, kind: Option<&str>| -> Vec<i64> {
+        let filter = Filter {
+            connector: connector.map(Into::into),
+            kind: kind.map(Into::into),
+        };
+        let events = store.events(page, &filter).unwrap();
+        events.into_iter().map(|(seq, _)| seq).collect()
+    };
+    assert_eq!(list(Page::After(1, 2), None, None), [2, 3]);
+    assert_eq!(list(Page::Before(None, 2), None, None), [4, 3]);
+    assert_eq!(list(Page::Before(Some(3), 2), None, None), [2, 1]);
+    assert_eq!(list(Page::Before(None, 9), Some("a"), None), [4, 3, 1]);
+    assert_eq!(list(Page::Before(None, 9), Some("a"), Some("k")), [4, 1]);
+    assert_eq!(list(Page::After(0, 9), None, Some("")), [3]);
 }
 
 #[test]
@@ -308,7 +357,13 @@ fn time_of_the_totals() {
         let mut times: Vec<_> = (0..21)
             .map(|_| {
                 let started = std::time::Instant::now();
-                store.totals((PERIODS - periods) * TALLY_PERIOD).unwrap();
+                store
+                    .totals(Bars {
+                        since: (PERIODS - periods) * TALLY_PERIOD,
+                        width: TALLY_PERIOD * periods / 12,
+                        count: 13,
+                    })
+                    .unwrap();
                 started.elapsed()
             })
             .collect();

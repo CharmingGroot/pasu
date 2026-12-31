@@ -5,7 +5,7 @@ use std::sync::Mutex;
 use pasu_server::correlate::Correlation;
 use pasu_server::detect::Detector;
 use pasu_server::event::{Class, Event, Millis, Outcome, Raw, Severity, Subject};
-use pasu_server::store::{Finding, Store};
+use pasu_server::store::{Finding, Page, Store};
 
 const RULES: &str = "
 rules:
@@ -83,7 +83,11 @@ impl Server {
     }
 
     fn findings(&self) -> Vec<Finding> {
-        self.store.lock().unwrap().findings(0, 100).unwrap()
+        self.store
+            .lock()
+            .unwrap()
+            .findings(Page::After(0, 100))
+            .unwrap()
     }
 }
 
