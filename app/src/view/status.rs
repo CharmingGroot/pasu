@@ -1,23 +1,30 @@
 //! The main screen: what arrives, what it is and what the rules make of it.
 
+use std::time::Duration;
+
 use leptos::ev;
 use leptos::prelude::*;
 
+use super::moving::{calm, on_leave, rolling, Moving};
 use super::parts::{Bars, Icon, Live, Periods, Recent};
 use super::wide::{Region, Wide};
 use super::{Page, Shared};
 use crate::api::{self, Finding, Overview, Resource};
 use crate::data::{sum, Model};
 use crate::layout::{columns, Frame, Key, Layout, Row, REST_KINDS, REST_RULES};
+use crate::motion::{ease, Moment, Ribbon};
 use crate::names;
-use crate::text::{entity, number, short, time};
+use crate::text::{self, entity, number, short, time};
 
 /// Heights of the parts above and below the lists, as in the styles.
 const AROUND: f64 = 72.0 + 208.0;
 const AROUND_LOW: f64 = 60.0 + 168.0;
 const LOW: f64 = 760.0;
 const MAX_ICONS: usize = 3;
+const TAIL: usize = 7;
 const RAIL: f64 = 64.0;
+/// How long a region takes to open. The same as in the styles.
+const TURN: Duration = Duration::from_millis(480);
 const STATES: [&str; 3] = ["대기", "실행 중", "해결"];
 
 #[derive(Clone, Copy)]
@@ -26,6 +33,7 @@ struct Act {
     open: RwSignal<Option<Key>>,
     frame: RwSignal<Frame>,
     layout: Memo<Layout>,
+    moment: RwSignal<Moment>,
 }
 
 #[component]
@@ -65,12 +73,61 @@ pub fn Status() -> impl IntoView {
         escaped.remove();
     });
 
-    let layout = Memo::new(move |_| model.with(|model| Layout::new(model, frame.get())));
+    let target = Memo::new(move |_| model.with(|model| Layout::new(model, frame.get())));
+    let still = Signal::derive(move || wide.get().is_some());
+    let Moving { moment, layout } = Moving::new(target, frame, still);
     let act = Act {
         hover,
         open,
         frame,
         layout,
+        moment,
+    };
+    on_leave(move || hover.set(None));
+    // While a region opens or closes, the lines and the table are both there.
+    let shown = RwSignal::new(None::<Region>);
+    let turning = RwSignal::new(None::<bool>);
+    let turn = StoredValue::new(0_u32);
+    Effect::new(move |before: Option<Option<Region>>| {
+        let now = wide.get();
+        let Some(before) = before else { return now };
+        if before == now {
+            return now;
+        }
+        hover.set(None);
+        if now.is_some() {
+            shown.set(now);
+        }
+        if calm() {
+            shown.set(now);
+            return now;
+        }
+        turning.set(Some(now.is_some()));
+        turn.update_value(|turn| *turn = turn.wrapping_add(1));
+        let mine = turn.get_value();
+        set_timeout(
+            move || {
+                if turn.try_get_value() == Some(mine) {
+                    turning.set(None);
+                    shown.set(wide.get_untracked());
+                }
+            },
+            TURN,
+        );
+        now
+    });
+    let lines = Memo::new(move |_| shown.get().is_none() || turning.get().is_some());
+    // Where the region is among the others, for the table that grows out of it.
+    let side = move |right: bool| {
+        let (width, cols) = (frame.get().width, columns(frame.get().width));
+        let (from, to) = match shown.get() {
+            None => (0.0, width),
+            Some(Region::Connectors) => (0.0, cols.ribbon),
+            Some(Region::Kinds) => (cols.kinds - 14.0, cols.kinds_end),
+            Some(Region::Rules) => (cols.kinds_end, cols.incidents),
+            Some(Region::Incidents) => (cols.incidents, width),
+        };
+        format!("{:.0}px", if right { width - to } else { from })
     };
     let drawer = Memo::new(move |_| match open.get() {
         Some(Key::Connector(at)) => {
@@ -91,11 +148,10 @@ pub fn Status() -> impl IntoView {
                 <Periods/>
                 <Live/>
             </header>
-            <div class="flow">
-                {move || match wide.get() {
-                    None => view! { <Flows act wide/> }.into_any(),
-                    Some(region) => view! { <Wide region open/> }.into_any(),
-                }}
+            <div class="flow" class:grow=move || turning.get() == Some(true) class:shrink=move || turning.get() == Some(false)
+                style=("--l", move || side(false)) style=("--r", move || side(true))>
+                {move || lines.get().then(|| view! { <Flows act wide/> })}
+                {move || shown.get().map(|region| view! { <div class="table"><Wide region open/></div> })}
             </div>
             <footer on:click=|event| event.stop_propagation()>
                 {move || match open.get() {
@@ -122,6 +178,7 @@ fn Flows(act: Act, wide: RwSignal<Option<Region>>) -> impl IntoView {
         open,
         frame,
         layout,
+        moment,
     } = act;
     let related = Memo::new(move |_| {
         let key = hover.get().or(open.get())?;
@@ -137,11 +194,15 @@ fn Flows(act: Act, wide: RwSignal<Option<Region>>) -> impl IntoView {
     let cols = move || columns(frame.get().width);
     let ends = move |at: usize| 100.0 + at as f64 * ((frame.get().height - 160.0) / 2.0).min(150.0);
     // Until the server keeps incidents, every result waits.
-    let waiting = move || {
-        shared
-            .model
-            .with(|model| model.rules.iter().map(|rule| rule.findings).sum::<u64>() as i64)
+    let findings = move || {
+        let model = shared.model;
+        model.with(|model| model.rules.iter().map(|rule| rule.findings).sum::<u64>() as i64)
     };
+    // A new result counts when it has reached the incidents.
+    let waiting = Memo::new(move |before: Option<&i64>| match before {
+        Some(before) if !moment.get().risen() => *before,
+        _ => findings(),
+    });
     let widen = move |region: Region, x: Signal<f64>| {
         view! {
             <g class="k" role="button" tabindex="0" aria-label=format!("{} 넓게 보기", region.name())
@@ -184,26 +245,17 @@ fn Flows(act: Act, wide: RwSignal<Option<Region>>) -> impl IntoView {
                     let band = Memo::new(move |_| layout.with(|layout| layout.bands.get(&key).cloned()));
                     let plain = key.1 == Key::Unclassified;
                     view! {
-                        <path d=move || band.get().map(|band| band.path)
+                        <path d=move || band.with(|band| band.as_ref().map(|band| band.shape.path()))
                             fill=move || match key.0 {
                                 Key::Connector(at) if silent(at) => "url(#hatch)".to_owned(),
                                 _ => format!("var(--g{})", band.with(|band| band.as_ref().map_or(0, |band| band.group))),
                             }
                             fill-opacity=if plain { ".3" } else { ".85" }
                             class:fade=move || faded(&[key.0, key.1])/>
-                        <Show when=move || band.with(|band| band.as_ref().is_some_and(|band| band.grew))>
-                            // A new element restarts the animation.
-                            {move || {
-                                shared.model.track();
-                                view! {
-                                    <path class="run" pathLength="1"
-                                        d=layout.with_untracked(|layout| layout.bands.get(&key).map(|band| band.line.clone()))/>
-                                }
-                            }}
-                        </Show>
                     }
                 }
             </For>
+            <Moves act/>
             <For each=move || layout.with(|layout| layout.left.clone()) key=|key| *key let:key>
                 <Item key act faded=Signal::derive(move || faded(&[key])) x=Signal::derive(|| 26.0)
                     width=Signal::derive(move || cols().ribbon - 26.0)/>
@@ -231,10 +283,141 @@ fn Flows(act: Act, wide: RwSignal<Option<Region>>) -> impl IntoView {
                     <circle r="6.5" stroke-width="2" stroke=if at == 2 { "var(--ok)" } else { "var(--text)" }
                         fill=["var(--text)", "none", "var(--ok)"][at]/>
                     <text class="s" x="28" y="-14">{name}</text>
-                    <text class="big" x="26" y="24">{move || number(if at == 0 { waiting() } else { 0 })}</text>
+                    // A new element slides in.
+                    {move || {
+                        let count = if at == 0 { waiting.get() } else { 0 };
+                        view! { <text class="big" x="26" y="24">{number(count)}</text> }
+                    }}
                 </g>
             }).collect_view()}
         </svg>
+    }
+}
+
+/// What passes over the lines when something new arrived, and the lines from
+/// kinds to the rule under the pointer.
+#[component]
+fn Moves(act: Act) -> impl IntoView {
+    let Act {
+        hover,
+        open,
+        frame,
+        layout,
+        moment,
+    } = act;
+    let link = move |layout: &Layout, kind: Key, rule: Key| {
+        let cols = columns(frame.get_untracked().width);
+        Some(Ribbon {
+            x: (cols.kinds_end - 8.0, cols.rules - 5.0),
+            y: (layout.rows.get(&kind)?.y, layout.rows.get(&rule)?.y),
+            wide: (1.4, 1.4),
+        })
+    };
+    // Three pieces of different length make soft ends.
+    let new = move |classified: bool, part: usize| {
+        let k = moment.get().travel().map(ease)?;
+        let (middle, half) = (k * 1.4 - 0.2, 0.06 * (part + 1) as f64);
+        Some(layout.with(|layout| {
+            let bands = layout
+                .bands
+                .iter()
+                .filter(|(key, band)| band.grew && (key.1 != Key::Unclassified) == classified);
+            bands
+                .map(|(_, band)| band.shape.piece(middle - half, middle + half, 1.6))
+                .collect::<String>()
+        }))
+    };
+    // The rows that got something: kinds first, the rules when lines reach them.
+    let flash = move || {
+        let k = moment.get().flash()?;
+        Some(layout.with(|layout| {
+            let cols = columns(frame.get_untracked().width);
+            let kinds = layout.kinds.iter().filter_map(|key| layout.rows.get(key));
+            kinds
+                .filter(|row| row.grew)
+                .map(|row| {
+                    let (x, width) = (cols.kinds - 10.0, cols.kinds_end - cols.kinds + 6.0);
+                    let (y, height) = (row.y - row.h / 2.0 + 1.0, row.h - 2.0);
+                    format!("M{x:.1} {y:.1}h{width:.1}v{height:.1}h-{width:.1}Z")
+                })
+                .collect::<String>()
+        }))
+        .map(|path| (path, 0.07 * (1.0 - k)))
+    };
+    let found = move || {
+        let (drawn, visible) = moment.get().link()?;
+        Some(layout.with(|layout| {
+            let links = layout.links.iter();
+            links
+                .filter(|(_, rule)| layout.rows.get(rule).is_some_and(|row| row.grew))
+                .filter_map(|(kind, rule)| link(layout, *kind, *rule))
+                .map(|line| line.piece(0.0, drawn, 0.0))
+                .collect::<String>()
+        }))
+        .map(|path| (path, 0.7 * visible))
+    };
+    // A result leaves the rule with a short tail.
+    let rising = move |part: usize| {
+        let k = moment.get().rise()?;
+        Some(layout.with(|layout| {
+            let cols = columns(frame.get_untracked().width);
+            let end = cols.incidents + 24.0;
+            let rows = layout.rules.iter().filter_map(|key| layout.rows.get(key));
+            rows.filter(|row| row.grew)
+                .map(|row| {
+                    let icons = row.icons.len().min(MAX_ICONS) as f64 * 20.0;
+                    let name = text::width(&row.name);
+                    let from = (cols.rules + 24.0 + icons + name + 14.0).min(end - 68.0);
+                    let level = Ribbon {
+                        x: (from, end - 50.0),
+                        y: (row.y, row.y),
+                        wide: (3.4, 3.4),
+                    };
+                    let down = Ribbon {
+                        x: (end - 50.0, end),
+                        y: (row.y, 100.0),
+                        ..level
+                    };
+                    let turn = (end - 50.0 - from) / (end - 50.0 - from + 90.0);
+                    let at = |behind: usize| ease(k - 0.03 * behind as f64);
+                    let (tail, head) = (at(part + 1), at(part));
+                    level.piece(tail / turn, head / turn, 0.0)
+                        + &down.piece(
+                            (tail - turn) / (1.0 - turn),
+                            (head - turn) / (1.0 - turn),
+                            0.0,
+                        )
+                })
+                .collect::<String>()
+        }))
+    };
+    let looked = Memo::new(move |_| {
+        let key = hover.get().or(open.get())?;
+        layout.with(|layout| {
+            let links = layout.links.iter().copied();
+            Some(
+                links
+                    .filter(|(kind, rule)| *kind == key || *rule == key)
+                    .collect::<Vec<_>>(),
+            )
+        })
+    });
+    view! {
+        <g class="moves" class:dim=move || hover.get().or(open.get()).is_some()>
+            {(0..3).map(|part| view! {
+                <path d=move || new(false, part) fill="var(--text)" opacity=".05"/>
+                <path d=move || new(true, part) fill="var(--text)" opacity=".22"/>
+            }).collect_view()}
+            <path d=move || flash().map(|one| one.0) opacity=move || flash().map(|one| format!("{:.3}", one.1)) fill="var(--text)"/>
+            <path d=move || found().map(|one| one.0) opacity=move || found().map(|one| format!("{:.2}", one.1)) fill="var(--text)"/>
+            {(0..TAIL).map(|part| view! {
+                <path d=move || rising(part) fill="var(--text)" opacity=format!("{:.2}", 0.95 - part as f64 / TAIL as f64)/>
+            }).collect_view()}
+        </g>
+        <For each=move || looked.get().unwrap_or_default() key=|key| *key let:key>
+            <path class="link" pathLength="1"
+                d=move || layout.with(|layout| link(layout, key.0, key.1).map(|line| line.line()))/>
+        </For>
     }
 }
 
@@ -378,10 +561,13 @@ fn Sums() -> impl IntoView {
     });
     let found = bars(|one| sum(one.rules.iter().map(|rule| &rule.bars)));
     let one = move |name: &'static str, values: Memo<Vec<i64>>, color: &'static str| {
+        let total = rolling(Signal::derive(move || {
+            values.with(|values| values.iter().sum())
+        }));
         view! {
             <div class="me">
                 <span>{name}</span>
-                <b>{move || number(values.with(|values| values.iter().sum()))}</b>
+                <b>{move || number(total.get())}</b>
                 <Bars values color/>
             </div>
         }

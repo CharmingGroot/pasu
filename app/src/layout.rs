@@ -3,6 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::data::Model;
+use crate::motion::Ribbon;
 use crate::names;
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
@@ -30,13 +31,14 @@ pub struct Row {
     pub icons: Vec<&'static str>,
     pub group: usize,
     pub silent: bool,
+    /// It got something since the last answer.
+    pub grew: bool,
 }
 
 #[derive(Clone, PartialEq, Debug)]
 pub struct Band {
     pub key: (Key, Key),
-    pub path: String,
-    pub line: String,
+    pub shape: Ribbon,
     pub group: usize,
     pub grew: bool,
     pub count: u64,
@@ -54,7 +56,8 @@ pub struct Layout {
     /// Rows a list can still move, by list.
     pub hidden: [usize; 5],
     slots: BTreeMap<Key, Key>,
-    links: BTreeSet<(Key, Key)>,
+    /// Kinds and the rules that read them.
+    pub links: BTreeSet<(Key, Key)>,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -125,6 +128,7 @@ impl Layout {
                     },
                     group: g,
                     silent: ids.len() == 1 && one.silent,
+                    grew: false,
                 });
                 out.left.push(key);
                 y += step;
@@ -150,6 +154,7 @@ impl Layout {
                 },
                 group: 3,
                 silent: false,
+                grew: false,
             });
             out.kinds.push(key);
         }
@@ -162,6 +167,7 @@ impl Layout {
             icons: vec![names::DOTS],
             group: 3,
             silent: false,
+            grew: false,
         });
         out.kinds.push(Key::Unclassified);
 
@@ -189,6 +195,7 @@ impl Layout {
                 },
                 group: 3,
                 silent: false,
+                grew: ids.iter().any(|i| model.rules[*i].grew),
             });
             out.rules.push(key);
             for kind in ids.iter().flat_map(|i| &model.rules[*i].kinds) {
@@ -316,7 +323,7 @@ impl Layout {
             .map(|(key, sum)| (*key, self.rows[key].y - sum * scale * narrow(key) / 2.0))
             .collect();
         let (x0, x1) = (columns(width).ribbon, columns(width).kinds - 6.0);
-        let mid = (x0 + x1) / 2.0;
+        let mut got = Vec::new();
         for (key, (count, grew)) in bands {
             let a = (count as f64).sqrt() * scale;
             let b = a * narrow(&key.1);
@@ -327,21 +334,28 @@ impl Layout {
             let (y0, y1) = (*top, *end);
             *top += a;
             *end += b;
-            let (y2, y3) = (y1 + b.max(1.2), y0 + a.max(1.2));
-            let (c0, c1) = (y0 + a / 2.0, y1 + b / 2.0);
+            let shape = Ribbon {
+                x: (x0, x1),
+                y: (y0 + a / 2.0, y1 + b / 2.0),
+                wide: (a, b),
+            };
+            // Events without a kind arrive too, but nothing is made of them.
+            if grew && key.1 != Key::Unclassified {
+                got.push(key.1);
+            }
             self.bands.insert(
                 key,
                 Band {
                     key,
-                    path: format!(
-                        "M{x0:.1} {y0:.1}C{mid:.1} {y0:.1} {mid:.1} {y1:.1} {x1:.1} {y1:.1}V{y2:.1}C{mid:.1} {y2:.1} {mid:.1} {y3:.1} {x0:.1} {y3:.1}Z"
-                    ),
-                    line: format!("M{x0:.1} {c0:.1}C{mid:.1} {c0:.1} {mid:.1} {c1:.1} {x1:.1} {c1:.1}"),
+                    shape,
                     group: self.rows[&key.0].group,
                     grew,
                     count,
                 },
             );
+        }
+        for key in got {
+            self.rows.get_mut(&key).unwrap().grew = true;
         }
     }
 }
