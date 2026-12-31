@@ -80,6 +80,8 @@ pub enum Resource {
         /// Empty for events without a kind.
         kind: Option<String>,
         period: Period,
+        /// Several with a comma between them.
+        severity: Option<String>,
         /// Words to find.
         q: Option<String>,
         before: Option<i64>,
@@ -87,15 +89,22 @@ pub enum Resource {
     },
     Incidents {
         state: Option<State>,
+        /// Several with a comma between them, as in the next three.
+        severity: Option<String>,
+        kind: Option<String>,
+        /// States of the last playbook, or `none`.
+        run: Option<String>,
+        verdict: Option<String>,
         /// Words to find.
         q: Option<String>,
         before: Option<i64>,
         limit: u32,
     },
-    /// How many events of a period have the words.
+    /// How many events of a period are found.
     Flows {
         period: Period,
-        q: String,
+        severity: Option<String>,
+        q: Option<String>,
     },
     Incident {
         number: i64,
@@ -107,6 +116,22 @@ pub enum Resource {
     Asset {
         number: i64,
     },
+}
+
+impl Resource {
+    /// The newest incidents, of one state or of all.
+    pub fn incidents(state: Option<State>, limit: u32) -> Self {
+        Self::Incidents {
+            state,
+            severity: None,
+            kind: None,
+            run: None,
+            verdict: None,
+            q: None,
+            before: None,
+            limit,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]

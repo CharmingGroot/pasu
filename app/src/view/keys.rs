@@ -10,6 +10,8 @@ use crate::api::Period;
 
 /// The rows of a list that can be opened.
 const ROWS: &str = ".tw button.tr, #assets aside button";
+/// The values of a filter, while they are open.
+const CHOICES: &str = ".flt .pop button";
 
 pub fn listen(shared: Shared) {
     let chosen = window_event_listener_untyped("menu", move |event| {
@@ -26,6 +28,7 @@ pub fn listen(shared: Shared) {
             Some("refresh") => shared.refresh(),
             Some("back") => escape(),
             Some("find") => find(),
+            Some("filter") => filter(),
             _ => {}
         }
     });
@@ -48,7 +51,9 @@ pub fn listen(shared: Shared) {
 
 /// Moves the focus to the next row, and from outside the list to the first.
 fn go(down: bool) -> bool {
-    let Ok(rows) = document().query_selector_all(ROWS) else {
+    let all = |rows: &str| document().query_selector_all(rows).ok();
+    let open = all(CHOICES).filter(|choices| choices.length() > 0);
+    let Some(rows) = open.or_else(|| all(ROWS)) else {
         return false;
     };
     let focused = document().active_element();
@@ -76,6 +81,14 @@ fn find() {
     {
         let _ = field.focus();
         field.select();
+    }
+}
+
+/// Opens the values to choose from, on a page that has them.
+fn filter() {
+    let button = document().query_selector(".flt > button").ok().flatten();
+    if let Some(button) = button.and_then(|one| one.dyn_into::<web_sys::HtmlElement>().ok()) {
+        button.click();
     }
 }
 

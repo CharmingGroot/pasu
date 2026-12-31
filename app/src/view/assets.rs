@@ -1,13 +1,14 @@
 //! All assets as one picture, and one of them with what it needs and what
 //! needs it.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use leptos::ev;
 use leptos::prelude::*;
 
 use super::events::Severity;
-use super::parts::{wanted, Find, Icon, Live};
+use super::parts::{Icon, Live};
+use super::search::{Choice, Field, Search, Sign};
 use super::Shared;
 use crate::api::{
     self, Asset, AssetKind, AssetRecord, AssetStory, Doubt, Incident, Inventory, Link, Resource,
@@ -69,8 +70,8 @@ struct Screen {
     known: Memo<HashMap<i64, Asset>>,
     story: RwSignal<Option<AssetStory>>,
     only: RwSignal<Option<Only>>,
-    /// What the words are found in.
-    found: RwSignal<Option<Vec<Asset>>>,
+    /// What is searched for, by number. `None` without a search.
+    found: Memo<Option<HashMap<i64, Asset>>>,
     /// The asset under the pointer.
     over: RwSignal<Option<i64>>,
     /// Shows what would fail with the open asset.
@@ -87,8 +88,8 @@ impl Screen {
         self.only
             .with(|only| only.as_ref().is_none_or(|only| only.has(asset)))
             && self.found.with(|found| {
-                let has = |found: &Vec<Asset>| found.iter().any(|one| one.number == asset.number);
-                found.as_ref().is_none_or(has)
+                let found = found.as_ref();
+                found.is_none_or(|found| found.contains_key(&asset.number))
             })
     }
 
@@ -107,6 +108,14 @@ fn doubt(shared: Shared, doubt: &Doubt) -> String {
         Doubt::Missing(source) => format!("{}에 없음", shared.connector(source).0),
         Doubt::NamesDiffer => "이름이 다름".to_owned(),
         Doubt::SameName => "이름이 같음".to_owned(),
+    }
+}
+
+fn doubt_id(doubt: &Doubt) -> String {
+    match doubt {
+        Doubt::Missing(source) => format!("missing:{source}"),
+        Doubt::NamesDiffer => "names_differ".to_owned(),
+        Doubt::SameName => "same_name".to_owned(),
     }
 }
 
@@ -129,6 +138,24 @@ pub fn Assets() -> impl IntoView {
     let all = RwSignal::new(Inventory::default());
     let story = RwSignal::new(None::<AssetStory>);
     let answered = RwSignal::new(false);
+    let sought = shared.in_assets;
+    // Those that have the words.
+    let named = RwSignal::new(None::<Vec<Asset>>);
+    let found = Memo::new(move |_| {
+        if !sought.any() {
+            return None;
+        }
+        let mut found = named
+            .get()
+            .unwrap_or_else(|| all.with(|all| all.assets.clone()));
+        found.retain(|one| {
+            let doubts: Vec<_> = one.doubts.iter().map(doubt_id).collect();
+            sought.has("team", [one.team.as_deref().unwrap_or("")].into_iter())
+                && sought.has("doubt", doubts.iter().map(String::as_str))
+                && sought.has("severity", one.severity.as_deref().into_iter())
+        });
+        Some(found.into_iter().map(|one| (one.number, one)).collect())
+    });
     let screen = Screen {
         all,
         known: Memo::new(move |_| {
@@ -146,7 +173,7 @@ pub fn Assets() -> impl IntoView {
         }),
         story,
         only: RwSignal::new(None),
-        found: RwSignal::new(None),
+        found,
         over: RwSignal::new(None),
         failed: RwSignal::new(false),
     };
@@ -162,10 +189,10 @@ pub fn Assets() -> impl IntoView {
     api::poll(
         move || {
             Some(Resource::Assets {
-                q: Some(wanted(shared.in_assets)?),
+                q: Some(sought.words()?),
             })
         },
-        move |now: Inventory| screen.found.set(Some(now.assets)),
+        move |now: Inventory| named.set(Some(now.assets)),
     );
     api::poll(
         move || {
@@ -176,8 +203,8 @@ pub fn Assets() -> impl IntoView {
         move |now: AssetStory| story.set(Some(now)),
     );
     Effect::new(move |_| {
-        if wanted(shared.in_assets).is_none() {
-            screen.found.set(None);
+        if sought.words().is_none() {
+            named.set(None);
         }
     });
     Effect::new(move |_| {
@@ -189,7 +216,8 @@ pub fn Assets() -> impl IntoView {
         }
     });
     let escaped = window_event_listener(ev::keydown, move |event| {
-        if event.key() != "Escape" {
+        // This runs before the filter closes itself.
+        if event.key() != "Escape" || shared.filtering.get_untracked() {
             return;
         }
         if screen.failed.get_untracked() {
@@ -202,6 +230,41 @@ pub fn Assets() -> impl IntoView {
     });
     on_cleanup(move || escaped.remove());
     let open = Memo::new(move |_| shared.asset.get().and_then(|number| screen.asset(number)));
+    let fields = Memo::new(move |_| {
+        let (teams, doubts) = all.with(|all| {
+            let teams = all.assets.iter().map(|one| one.team.clone());
+            let doubts = all.assets.iter().flat_map(|one| one.doubts.clone());
+            (
+                teams.collect::<BTreeSet<_>>(),
+                doubts.collect::<BTreeSet<_>>(),
+            )
+        });
+        let plain = |id: String, name: String| Choice {
+            id,
+            name,
+            sign: Sign::None,
+        };
+        let team = |team: Option<String>| match team {
+            Some(team) => plain(team.clone(), team),
+            None => plain(String::new(), "담당 없음".to_owned()),
+        };
+        vec![
+            Field {
+                id: "team",
+                name: "담당",
+                choices: teams.into_iter().map(team).collect(),
+            },
+            Field {
+                id: "doubt",
+                name: "점검 결과",
+                choices: doubts
+                    .iter()
+                    .map(|one| plain(doubt_id(one), doubt(shared, one)))
+                    .collect(),
+            },
+            Field::severity("진행 중인 인시던트"),
+        ]
+    });
     let empty = move || answered.get() && all.with(|all| all.assets.is_empty());
     view! {
         <main class="page" id="assets">
@@ -215,7 +278,7 @@ pub fn Assets() -> impl IntoView {
                         {one.team.clone().map(|team| view! { <span class="u">{team}</span> })}
                     }.into_any(),
                 }}
-                <Find words=shared.in_assets/><Live/>
+                <Search sought fields/><Live/>
             </header>
             <aside><Listed screen/></aside>
             <section>
@@ -300,7 +363,7 @@ fn Listed(screen: Screen) -> impl IntoView {
         {move || match screen.found.get() {
             Some(found) => view! {
                 <h3>"검색 결과 "{number(found.len() as i64)}</h3>
-                {rows(screen, found)}
+                {rows(screen, found.into_values().collect())}
             }.into_any(),
             None => view! {
                 <Show when=move || look.with(|look| !look.is_empty())>
@@ -911,7 +974,7 @@ fn One(screen: Screen) -> impl IntoView {
             story.with_untracked(|one| one.as_ref().map(|one| one.asset.name.clone()))
         {
             shared.show_events(None, None);
-            shared.in_events.set(name);
+            shared.in_events.find(name);
         }
     };
     let incident = move |one: Incident| {

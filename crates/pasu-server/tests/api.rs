@@ -375,6 +375,9 @@ async fn a_search_finds_values_and_the_names_on_the_screen() {
     assert_eq!(recent, json!([]));
     for path in [
         "/v1/events?q=a",
+        "/v1/events?severity=high",
+        "/v1/events?order=newest&severity=worst",
+        "/v1/flows?severity=worst",
         "/v1/events?order=newest&q=a+b+c+d+e+f+g+h+i",
     ] {
         let (status, _) = server.send(path, API, None).await;
@@ -398,6 +401,19 @@ async fn a_search_counts_what_it_finds() {
     assert_eq!(found[0]["connector"], "generic-alert");
     let bars = found[0]["bars"].as_array().unwrap();
     assert_eq!(bars.iter().filter_map(Value::as_i64).sum::<i64>(), 2);
+    for (filter, expected) in [
+        ("severity=medium", Some(3)),
+        ("severity=medium,low&q=0.9", Some(2)),
+        ("severity=high", None),
+    ] {
+        let path = format!("/v1/flows?period=hour&{filter}");
+        let (_, found) = server.send(&path, API, None).await;
+        assert_eq!(found[0]["events"].as_i64(), expected, "{filter}: {found}");
+        let path = format!("/v1/events?order=newest&period=hour&{filter}");
+        let (_, found) = server.send(&path, API, None).await;
+        let count = i64::try_from(found.as_array().unwrap().len()).unwrap();
+        assert_eq!(count, expected.unwrap_or(0), "{filter}");
+    }
     let (status, _) = server.send("/v1/flows?q=a", SENDER, None).await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
 }
@@ -424,6 +440,30 @@ async fn an_incident_is_found_by_its_entity_rule_and_events() {
         let (status, found) = server.send(&path, API, None).await;
         assert_eq!(status, StatusCode::OK, "{words}: {found}");
         assert_eq!(found.as_array().unwrap().len(), expected, "{words}");
+    }
+    for (filter, expected) in [
+        ("severity=medium", 1),
+        ("severity=high,medium", 1),
+        ("severity=high", 0),
+        ("kind=login_succeeded,login_failed", 1),
+        ("kind=login_succeeded", 0),
+        ("run=none", 1),
+        ("run=finished,running", 0),
+        // Not resolved, so nobody judged it.
+        ("verdict=true_positive", 0),
+        ("severity=medium&kind=login_failed&run=none&q=10.0.0.9", 1),
+        ("severity=medium&kind=login_failed&run=none&q=10.0.0.7", 0),
+        ("severity=&kind=", 1),
+    ] {
+        let path = format!("/v1/incidents?order=newest&{filter}");
+        let (status, found) = server.send(&path, API, None).await;
+        assert_eq!(status, StatusCode::OK, "{filter}: {found}");
+        assert_eq!(found.as_array().unwrap().len(), expected, "{filter}");
+    }
+    for filter in ["severity=worst", "run=done", "verdict=maybe"] {
+        let path = format!("/v1/incidents?order=newest&{filter}");
+        let (status, _) = server.send(&path, API, None).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{filter}");
     }
 }
 

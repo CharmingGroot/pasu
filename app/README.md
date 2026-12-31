@@ -55,6 +55,7 @@ and only the keys in the lists work.
 | ⌥⌘1, ⌥⌘2, ⌥⌘3 | the last hour, day or week |
 | ⌘[ or Esc | close what is open, or go back |
 | ⌘R | ask the server at once |
+| ⌘F, ⇧⌘F | search a list, open its filter |
 | ↑, ↓, Enter | choose a row of a list and open it |
 
 No shortcut changes the state of an incident.

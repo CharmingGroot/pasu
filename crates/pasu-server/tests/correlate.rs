@@ -6,7 +6,7 @@ use pasu_server::correlate::Correlation;
 use pasu_server::detect::Detector;
 use pasu_server::event::{Class, Event, Millis, Outcome, Raw, Severity, Subject};
 use pasu_server::incident::{Actor, Incident, State, Step, Verdict};
-use pasu_server::store::{Finding, Page, Stepped, Store};
+use pasu_server::store::{Finding, IncidentFilter, Page, Stepped, Store};
 
 const RULES: &str = "
 rules:
@@ -100,7 +100,9 @@ impl Server {
 
     fn incidents(&self) -> Vec<Incident> {
         let store = self.store.lock().unwrap();
-        store.incidents(Page::After(0, 100), None, None).unwrap()
+        store
+            .incidents(Page::After(0, 100), &IncidentFilter::default())
+            .unwrap()
     }
 
     fn resolve(&self, number: i64, minute: Millis) -> Incident {

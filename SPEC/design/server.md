@@ -27,11 +27,11 @@
 | `/v1/connectors/{이름}/records` | `POST` | 커넥터가 받은 원본 추가. 커넥터의 토큰 사용 | 구현 |
 | `/v1/connectors/{이름}/otlp/v1/logs`, `/v1/connectors/{이름}/otlp/v1/traces` | `POST` | OTLP/HTTP로 보낸 로그와 스팬 추가. 커넥터의 토큰 사용 | 구현 |
 | `/v1/overview?period=hour\|day\|week` | `GET` | 현황의 집계 | 구현 |
-| `/v1/events`, `/v1/findings`, `/v1/candidates`, `/v1/quarantine` | `GET` | 이벤트, 상관분석 결과, 기다리는 결과, 격리 목록. 이벤트는 `connector`, `kind`, `period`, `q`로 좁힐 수 있고, 빈 `kind`는 분류되지 않은 이벤트임([검색](#검색)) | 구현 |
-| `/v1/flows?period=hour\|day\|week&q=` | `GET` | 검색한 이벤트의 커넥터별, 유형별 건수와 추이 | 구현 |
+| `/v1/events`, `/v1/findings`, `/v1/candidates`, `/v1/quarantine` | `GET` | 이벤트, 상관분석 결과, 기다리는 결과, 격리 목록. 이벤트는 `connector`, `kind`, `severity`, `period`, `q`로 좁힐 수 있고, 빈 `kind`는 분류되지 않은 이벤트임([검색](#검색)) | 구현 |
+| `/v1/flows?period=hour\|day\|week&severity=&q=` | `GET` | 검색한 이벤트의 커넥터별, 유형별 건수와 추이 | 구현 |
 | `/v1/findings/{번호}` | `GET` | 상관분석 결과 하나와 근거 이벤트(최대 200건) | 구현 |
 | `/v1/status`, `/v1/version` | `GET` | 서버 상태, API 버전 | 구현 |
-| `/v1/incidents` | `GET` | 인시던트 목록. `state`와 `q`로 좁힐 수 있음([검색](#검색)) | 구현 |
+| `/v1/incidents` | `GET` | 인시던트 목록. `state`, `severity`, `kind`, `run`, `verdict`, `q`로 좁힐 수 있음([검색](#검색)) | 구현 |
 | `/v1/incidents/{번호}` | `GET`, `PATCH` | 인시던트 하나와 근거 이벤트(최대 200건), 처리 기록, 조건이 맞는 플레이북(`plans`)과 실행한 플레이북(`runs`), 자동 실행을 하지 않은 이유(`held`), 되돌릴 수 있는 실행(`undos`). 상태와 판정 변경([인시던트 저장](#인시던트-저장)) | 구현 |
 | `/v1/incidents/{번호}/runs` | `POST` | 플레이북 승인과 실행. `{"playbook": …, "plan": …}`. 실행 되돌리기는 `{"undoes": 실행 번호, "plan": …}` | 구현 |
 | `/v1/incidents/{번호}/runs/{번호}/steps/{번호}` | `PATCH` | 사람이 정하는 단계의 상태. `{"from": "pending", "state": "done"}` | 구현 |
@@ -45,7 +45,9 @@
 - 이벤트에서는 대상과 추출한 값, 커넥터와 유형의 id와 표시 이름을 봄. 필드 이름은 보지 않음
 - 자산에서는 모든 소스의 이름, MAC, IP, 담당과 소스의 id와 표시 이름을 봄
 - 인시던트에서는 대상, 룰의 id와 표시 이름, 묶인 이벤트를 봄. IP 주소 하나로 관련 인시던트를 찾을 수 있음
-- `q`와 `period`는 최신순(`order=newest`)에서만 사용함. 최근 이벤트 20만 건까지만 읽음. 읽는 동안 저장이 기다리기 때문임
+- `severity`, `run`, `verdict`와 인시던트의 `kind`는 쉼표로 여러 값을 받음. 하나라도 맞으면 포함하고, 조건끼리는 모두 맞아야 함. 정해진 값이 아니면 400임
+- `run`은 마지막으로 실행한 플레이북의 상태(`running`, `watching`, `stopped`, `recurred`, `finished`)이며, 실행한 적이 없으면 `none`임
+- `q`, `period`, `severity`는 최신순(`order=newest`)에서만 사용함. 최근 이벤트 20만 건까지만 읽음. 읽는 동안 저장이 기다리기 때문임
 - 색인을 두지 않음. 20만 건보다 오래된 이벤트의 검색이 필요해지면 전문 검색 색인을 검토함
 
 ### OTLP 수신

@@ -204,6 +204,19 @@ impl Server {
         (status, body.unwrap_or(Value::Null))
     }
 
+    /// How many incidents have a last run in one of the states.
+    async fn with_run(&self, states: &str) -> usize {
+        let request = Request::builder()
+            .uri(format!("/v1/incidents?run={states}"))
+            .header(header::AUTHORIZATION, format!("Bearer {API}"))
+            .body(Body::empty())
+            .unwrap();
+        let response = router(Arc::clone(&self.app)).oneshot(request).await;
+        let bytes = axum::body::to_bytes(response.unwrap().into_body(), usize::MAX);
+        let found: Vec<Value> = serde_json::from_slice(&bytes.await.unwrap()).unwrap();
+        found.len()
+    }
+
     async fn incident(&self) -> Value {
         self.call("GET", "1", Value::Null).await.1
     }
@@ -277,6 +290,10 @@ async fn an_approved_playbook_runs_to_the_end() {
     // Approved twice.
     let (status, _) = server.call("POST", "1/runs", body).await;
     assert_eq!(status, StatusCode::CONFLICT);
+
+    assert_eq!(server.with_run("none,running").await, 1);
+    assert_eq!(server.with_run("none").await, 0);
+    assert_eq!(server.with_run("running").await, 1);
 
     let incident = server.work(2, "done").await;
     assert_eq!(incident["incident"]["state"], "running");

@@ -51,7 +51,22 @@ header { display: flex; align-items: center; padding: 0 32px; gap: 26px; white-s
 .pd button { color: var(--dim); padding: 4px 0; border-bottom: 2px solid transparent; }
 .pd button:hover { color: var(--text); }
 .pd [aria-pressed=true] { color: var(--text); font-weight: 600; border-color: var(--text); }
-.find { margin-left: auto; width: 300px; height: 34px; min-width: 150px; display: flex; align-items: center; gap: 9px; padding: 0 10px; border-radius: 8px; background: var(--rail); border: 1px solid var(--line); color: var(--dim); }
+.sr { position: relative; margin-left: auto; min-width: 0; display: flex; align-items: center; gap: 10px; }
+.sr + .lv { margin-left: 0; }
+.flt { min-width: 0; display: flex; height: 34px; border-radius: 8px; color: var(--sub); }
+.flt > button { display: flex; align-items: center; gap: 8px; min-width: 0; max-width: 260px; padding: 0 11px; border-radius: 8px; }
+.flt > button:hover, .flt > [aria-expanded=true] { background: var(--hov); color: var(--text); }
+.flt > button > .i { flex: none; width: 17px; height: 17px; }
+.flt > button > span { overflow: hidden; text-overflow: ellipsis; }
+.flt.on { background: var(--sel); color: var(--text); font-weight: 600; }
+.flt.on > button + button { padding: 0 9px 0 3px; }
+.flt.on > button + button .i { width: 15px; height: 15px; }
+.flt .pop { width: max-content; top: 42px; right: 0; left: auto; bottom: auto; position: absolute; align-items: start; gap: 8px; padding: 14px 10px; max-height: calc(100vh - 90px); max-width: calc(100vw - 260px); overflow: auto; font-weight: 400; }
+.flt h3 { margin: 0 12px 6px; }
+.ch { display: grid; grid-auto-flow: column; grid-template-rows: repeat(10, auto); grid-auto-columns: minmax(96px, max-content); }
+.ch .fa { grid-template-columns: auto auto; justify-content: start; max-width: 220px; }
+.ch.plain .fa { grid-template-columns: minmax(0, auto); }
+.find { width: 300px; height: 34px; min-width: 150px; display: flex; align-items: center; gap: 9px; padding: 0 10px; border-radius: 8px; background: var(--rail); border: 1px solid var(--line); color: var(--dim); }
 .find:hover { border-color: var(--dim); }
 .find:focus-within { border-color: var(--text); color: var(--text); }
 .find .i { width: 17px; height: 17px; }
@@ -60,7 +75,6 @@ header { display: flex; align-items: center; padding: 0 32px; gap: 26px; white-s
 .find button { display: flex; color: var(--sub); }
 .find button:hover { color: var(--text); }
 .find button .i { width: 15px; height: 15px; }
-.find + .lv { margin-left: 0; }
 .lv { margin-left: auto; display: flex; align-items: center; gap: 8px; color: var(--sub); }
 .lv:hover { color: var(--text); }
 .lv .i { width: 17px; height: 17px; }
