@@ -77,7 +77,10 @@ fn bundle(dir: &Path, playbooks: &[&str]) -> Connector {
     write(
         "connector.yaml",
         "name: box\nversion: '1'\ngroup: external\nrecords: one\nevent_id: /id
-actions: {block: {target: src_ip}, lock: {target: user}}\n",
+actions:
+  block: {target: src_ip}
+  lock: {target: user, undo: unlock}
+  unlock: {target: user}\n",
     );
     write(
         "rules/burst.yaml",
@@ -579,5 +582,164 @@ async fn the_switch_stops_all_automatic_playbooks() {
         let body: Value = serde_json::from_slice(&bytes.await.unwrap()).unwrap();
         assert_eq!(body["stopped"], true);
         assert_eq!(body["playbooks"], json!(["box-auto"]));
+    }
+}
+
+const LOCKS: &str = "
+name: box-locks
+when: {rules: {any: [box-burst]}}
+steps: [{run: box.lock}, {run: box.block}, {manual: 확인}, {run: box.lock}]
+";
+
+impl Server {
+    /// Lets the server work until the last run of an incident has a state.
+    async fn until(&self, incident: i64, state: &str) -> Value {
+        self.while_working(incident, |run| run["state"] == state)
+            .await
+    }
+
+    async fn until_step(&self, incident: i64, state: &str) -> Value {
+        self.while_working(incident, |run| run["steps"][0]["state"] == state)
+            .await
+    }
+
+    async fn while_working(&self, incident: i64, over: impl Fn(&Value) -> bool) -> Value {
+        let (stop, stopped) = watch::channel(false);
+        let wake = Arc::clone(&self.app.respond);
+        let working = tokio::spawn(respond::run(Arc::clone(&self.responder), wake, stopped));
+        let mut one = Value::Null;
+        for _ in 0..200 {
+            one = self.of(incident).await;
+            if one["runs"].as_array().unwrap().last().is_some_and(&over) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        stop.send(true).unwrap();
+        working.await.unwrap();
+        assert!(
+            one["runs"].as_array().unwrap().last().is_some_and(&over),
+            "{one}"
+        );
+        one
+    }
+
+    async fn undo(&self, incident: i64) -> (StatusCode, Value) {
+        let undo = self.of(incident).await["undos"][0].clone();
+        let body = json!({"undoes": undo["run"], "plan": undo["id"]});
+        self.call("POST", &format!("{incident}/runs"), body).await
+    }
+}
+
+#[tokio::test]
+async fn what_a_run_did_is_taken_back_after_the_incident_is_resolved() {
+    let server = Server::with(&[LOCKS], &[]).await;
+    server.failures(&["1", "2", "3"], 0);
+    let plan = server.incident().await["plans"][0]["id"].clone();
+    let body = json!({"playbook": "box-locks", "plan": plan});
+    server.call("POST", "1/runs", body).await;
+    let one = server.work(2, "done").await;
+    // Not while it is at work.
+    assert_eq!(one["undos"], json!([]));
+    server.decide(3, "pending", "done").await;
+    let one = server.work(4, "done").await;
+    assert_eq!(one["incident"]["state"], "resolved");
+
+    let undo = &one["undos"][0];
+    let steps = undo["steps"].as_array().unwrap();
+    let numbers: Vec<_> = steps.iter().map(|step| &step["step"]).collect();
+    assert_eq!(numbers, [&json!(4), &json!(1)]);
+    assert_eq!(steps[0]["action"], "box.unlock");
+    assert_eq!(undo["kept"][0]["action"], "box.block");
+    let old = json!({"undoes": 1, "plan": "0"});
+    let (status, _) = server.call("POST", "1/runs", old).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    let both = json!({"undoes": 1, "playbook": "box-locks", "plan": undo["id"]});
+    let (status, _) = server.call("POST", "1/runs", both).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    // The first answer is a refusal: a person sends it again.
+    server.receiver.lock().unwrap().answers = [500].into();
+    let (status, run) = server.undo(1).await;
+    assert_eq!((status, &run["undoes"]), (StatusCode::CREATED, &json!(1)));
+    let wait = |state: &'static str| server.until(1, state);
+    let one = wait("stopped").await;
+    assert_eq!(one["incident"]["state"], "resolved");
+    assert_eq!(one["undos"], json!([]));
+    let again = json!({"from": "failed", "state": "pending"});
+    let (status, _) = server.call("PATCH", "1/runs/2/steps/1", again).await;
+    assert_eq!(status, StatusCode::OK);
+    let one = wait("finished").await;
+    assert_eq!(one["incident"]["state"], "resolved");
+    assert_eq!(one["incident"]["run"]["undo"], true);
+    assert_eq!((&one["undos"], &one["plans"]), (&json!([]), &json!([])));
+    assert_eq!(one["changes"].as_array().unwrap().len(), 3);
+
+    let requests = server.requests();
+    assert_eq!(requests.len(), 6);
+    let id = |at: usize| requests[at].0["webhook-id"].to_str().unwrap().to_owned();
+    for (sent, undone) in [(4, 2), (5, 0)] {
+        assert_eq!(requests[sent].1["type"], "box.unlock");
+        assert_eq!(requests[sent].1["data"]["undoes"], id(undone));
+    }
+}
+
+#[tokio::test]
+async fn an_undo_names_the_others_and_leaves_the_incident_as_it_is() {
+    let text = LOCKS.replace(
+        "steps: [{run: box.lock}, {run: box.block}",
+        "steps: [{run: box.lock}",
+    );
+    let server = Server::with(&[&text], &[]).await;
+    server.failures(&["1", "2", "3"], 0);
+    server.failures_of("web-02", &["11", "12", "13"], 0);
+    for number in ["1", "2"] {
+        let plan = server.of(number.parse().unwrap()).await["plans"][0]["id"].clone();
+        let body = json!({"playbook": "box-locks", "plan": plan});
+        server.call("POST", &format!("{number}/runs"), body).await;
+    }
+    server.work(1, "done").await;
+    server.until_step(2, "done").await;
+    let back = json!({"from": "running", "state": "waiting"});
+    server.call("PATCH", "1", back).await;
+    let one = server.incident().await;
+    assert_eq!(one["undos"][0]["steps"][0]["also"], json!([2]));
+    assert_eq!(server.undo(1).await.0, StatusCode::CREATED);
+    // Nothing else starts now, and a change of the incident does not stop it.
+    let one = server.incident().await;
+    assert_eq!((&one["plans"], &one["undos"]), (&json!([]), &json!([])));
+    let on = json!({"from": "waiting", "state": "running"});
+    server.call("PATCH", "1", on).await;
+    let one = server.until(1, "finished").await;
+    assert_eq!(one["incident"]["state"], "running");
+    // The run that was taken back cannot go on.
+    assert_eq!(
+        server.decide(2, "pending", "pending").await,
+        StatusCode::CONFLICT
+    );
+    // Taken back here, so it is no longer named there.
+    let back = json!({"from": "running", "state": "waiting"});
+    server.call("PATCH", "2", back).await;
+    let two = server.of(2).await;
+    assert_eq!(two["undos"][0]["steps"][0]["also"], json!([]));
+}
+
+#[test]
+fn an_undo_is_an_action_with_the_same_target() {
+    for (undo, usable) in [
+        ("open", true),
+        ("shut", false),
+        ("wide", false),
+        ("gone", false),
+    ] {
+        let text = format!(
+            "name: box\nversion: '1'\ngroup: external\nrecords: one\nevent_id: /id
+actions: {{shut: {{target: user, undo: {undo}}}, open: {{target: user}}, wide: {{target: host}}}}\n"
+        );
+        let dir = tempfile::tempdir().unwrap();
+        bundle(dir.path(), &[]);
+        std::fs::write(dir.path().join("box/connector.yaml"), text).unwrap();
+        let loaded = Connector::load(&dir.path().join("box"));
+        assert_eq!(loaded.is_ok(), usable, "{undo}");
     }
 }

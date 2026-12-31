@@ -10,6 +10,7 @@ use crate::detect::RuleInfo;
 use crate::event::Millis;
 use crate::incident::Incident;
 use crate::normalize::Connector;
+use crate::run::{Run, RunState, RunStep, StepState};
 
 const MAX_STEPS: usize = 20;
 const MAX_TEXT: usize = 200;
@@ -47,10 +48,12 @@ impl Target {
 }
 
 /// Something that a connector can be asked to do.
-#[derive(Clone, Copy, Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Action {
     pub target: Target,
+    /// The action of the same connector that takes it back.
+    pub undo: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -186,6 +189,46 @@ impl Plan {
     }
 }
 
+/// What a run had connectors do, to take back in the opposite order. A person
+/// approves exactly this.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Undo {
+    pub id: String,
+    pub run: i64,
+    pub playbook: String,
+    pub steps: Vec<UndoStep>,
+    /// What no action of the connector takes back.
+    pub kept: Vec<Task>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct UndoStep {
+    #[serde(flatten)]
+    pub task: Task,
+    /// The number of the step in the run.
+    pub step: i64,
+    #[serde(skip)]
+    pub undone: String,
+    /// Other incidents that had the same done to one of these targets.
+    pub also: Vec<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub problem: Option<Problem>,
+}
+
+impl Undo {
+    #[must_use]
+    pub fn is_ready(&self) -> bool {
+        self.steps.iter().all(|step| step.problem.is_none())
+    }
+
+    #[must_use]
+    pub fn sealed(mut self) -> Self {
+        self.id = String::new();
+        self.id = hash(&serde_json::json!(self).to_string());
+        self
+    }
+}
+
 /// What an incident has that playbooks look at.
 #[derive(Clone, Debug, Default)]
 pub struct Facts {
@@ -214,7 +257,7 @@ impl Playbooks {
         for (connector, usable) in connectors {
             for (action, about) in connector.actions() {
                 let name = format!("{}.{action}", connector.name());
-                out.actions.insert(name, (*about, *usable));
+                out.actions.insert(name, (about.clone(), *usable));
             }
         }
         let rule_names: BTreeSet<&str> = rules.iter().map(|rule| rule.name.as_str()).collect();
@@ -333,8 +376,59 @@ impl Playbooks {
         plan
     }
 
+    /// `None` for a run that is at work, or that has nothing to take back. A
+    /// step that may have been carried out is taken back too.
+    #[must_use]
+    pub fn undo(&self, run: &Run) -> Option<Undo> {
+        let at_work = matches!(run.state, RunState::Running | RunState::Watching);
+        let sending = |step: &RunStep| step.state == StepState::Sending;
+        if at_work || run.undoes.is_some() || run.steps.iter().any(sending) {
+            return None;
+        }
+        let (mut steps, mut kept) = (Vec::new(), Vec::new());
+        for step in run.steps.iter().rev() {
+            let Task::Action {
+                action: undone,
+                target,
+                values,
+            } = &step.task
+            else {
+                continue;
+            };
+            if !matches!(step.state, StepState::Done | StepState::Unknown) {
+                continue;
+            }
+            let known = self.actions.get(undone);
+            let known = known.filter(|(action, _)| action.target == *target);
+            let undo = known.and_then(|(action, usable)| Some((action.undo.as_ref()?, usable)));
+            let (Some((undo, usable)), Some((connector, _))) = (undo, undone.split_once('.'))
+            else {
+                kept.push(step.task.clone());
+                continue;
+            };
+            steps.push(UndoStep {
+                task: Task::Action {
+                    action: format!("{connector}.{undo}"),
+                    target: *target,
+                    values: values.clone(),
+                },
+                step: step.number,
+                undone: undone.clone(),
+                also: Vec::new(),
+                problem: (!usable).then_some(Problem::NoAddress),
+            });
+        }
+        (!steps.is_empty()).then(|| Undo {
+            id: String::new(),
+            run: run.number,
+            playbook: run.playbook.clone(),
+            steps,
+            kept,
+        })
+    }
+
     fn action(&self, name: &str, facts: &Facts) -> (Task, Option<Problem>) {
-        let (action, usable) = self.actions[name];
+        let (action, usable) = &self.actions[name];
         let mut values = facts
             .targets
             .get(&action.target)

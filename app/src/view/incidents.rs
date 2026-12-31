@@ -286,8 +286,11 @@ fn Played(run: Option<Progress>) -> impl IntoView {
         return view! { <span>"-"</span> }.into_any();
     };
     let state = match run.state {
+        RunState::Running if run.undo => format!("되돌리기 {}/{}", run.done, run.steps),
         RunState::Running => format!("{}/{}", run.done, run.steps),
+        RunState::Finished if run.undo => "되돌림".to_owned(),
         RunState::Finished => String::new(),
+        RunState::Stopped if run.undo => "되돌리기 멈춤".to_owned(),
         state => names::run(state).to_owned(),
     };
     let bad = matches!(run.state, RunState::Stopped | RunState::Recurred);
@@ -555,7 +558,7 @@ fn About(one: IncidentStory) -> impl IntoView {
             true => ("자동 실행", names::who("playbook")),
             false => ("승인", names::who("person")),
         };
-        let name = shared.playbook(&run.playbook);
+        let name = handling::title(shared, &run.playbook, run.undoes.is_some());
         log.push((run.started_at, format!("{name} {what}"), who));
         for one in &run.changes {
             let step = run.steps.iter().find(|step| step.number == one.step);

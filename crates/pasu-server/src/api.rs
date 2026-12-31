@@ -541,6 +541,7 @@ async fn one_incident(
             "plans": plans(&playbooks, store, &incident)?,
             "runs": store.runs(number, MAX_RUNS)?,
             "held": store.held(number)?,
+            "undos": store.undos(number, &playbooks, MAX_RUNS)?,
             "incident": incident,
         })))
     })
@@ -564,12 +565,17 @@ fn plans(playbooks: &Playbooks, store: &Store, incident: &Incident) -> Result<Ve
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Approval {
-    playbook: String,
+    /// The playbook to start, or the run to take back. One of the two.
+    playbook: Option<String>,
+    undoes: Option<i64>,
     /// The id of the plan that the person saw.
     plan: String,
 }
 
-/// Starts a playbook if its plan is still the one that was approved.
+const NOT_READY: Failure = Failure(StatusCode::CONFLICT, "one of the steps cannot be done");
+
+/// Starts a playbook, or takes back a run, if the plan is still the one that
+/// was approved.
 async fn start_run(
     State(app): State<Arc<App>>,
     headers: HeaderMap,
@@ -585,18 +591,37 @@ async fn start_run(
         let Some(incident) = store.incident(number)? else {
             return Ok(Err(NO_INCIDENT));
         };
-        let plans = plans(&playbooks, store, &incident)?;
-        let plan = plans.iter().find(|plan| plan.playbook == approval.playbook);
-        let Some(plan) = plan.filter(|plan| plan.id == approval.plan) else {
-            return Ok(Err(CHANGED));
+        let handled = match (approval.playbook, approval.undoes) {
+            (Some(playbook), None) => {
+                let plans = plans(&playbooks, store, &incident)?;
+                let plan = plans.iter().find(|plan| plan.playbook == playbook);
+                let Some(plan) = plan.filter(|plan| plan.id == approval.plan) else {
+                    return Ok(Err(CHANGED));
+                };
+                if !plan.is_ready() {
+                    return Ok(Err(NOT_READY));
+                }
+                store.start_run(number, plan, log::now())?
+            }
+            (None, Some(run)) => {
+                let undos = store.undos(number, &playbooks, MAX_RUNS)?;
+                let undo = undos.iter().find(|undo| undo.run == run);
+                let Some(undo) = undo.filter(|undo| undo.id == approval.plan) else {
+                    return Ok(Err(CHANGED));
+                };
+                if !undo.is_ready() {
+                    return Ok(Err(NOT_READY));
+                }
+                store.start_undo(number, undo, log::now())?;
+                Handled::Done
+            }
+            _ => {
+                return Ok(Err(Failure(
+                    StatusCode::BAD_REQUEST,
+                    "name either a playbook or a run to undo",
+                )))
+            }
         };
-        if !plan.is_ready() {
-            return Ok(Err(Failure(
-                StatusCode::CONFLICT,
-                "a step of the playbook cannot be done",
-            )));
-        }
-        let handled = store.start_run(number, plan, log::now())?;
         let run = store.runs(number, 1)?.pop();
         Ok(done(handled).map(|()| run))
     })
