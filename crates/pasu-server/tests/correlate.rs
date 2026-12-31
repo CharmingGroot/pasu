@@ -337,6 +337,17 @@ fn results_with_the_same_events_are_one_incident_whatever_they_name() {
     };
     assert_eq!((one.entity.as_str(), one.event_count), ("host:a", 4));
     assert_eq!(one.rules, ["burst", "entered"]);
+    // Events that both rules name count once.
+    let kinds = one
+        .kinds
+        .iter()
+        .map(|(kind, count)| (kind.as_str(), *count));
+    assert_eq!(kinds.collect::<Vec<_>>(), [("failure", 3), ("login", 1)]);
+    let targets = one.targets.iter().map(|(field, named)| {
+        assert_eq!(named.count, 1);
+        (field.as_str(), named.values[0].as_str())
+    });
+    assert_eq!(targets.collect::<Vec<_>>(), [("host", "a"), ("user", "u")]);
 }
 
 #[test]

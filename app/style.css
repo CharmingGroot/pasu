@@ -177,9 +177,17 @@ footer h2 { display: flex; align-items: center; gap: 9px; word-break: keep-all; 
 .ics { display: flex; align-items: center; gap: 9px; }
 .ics .i { width: 17px; height: 17px; }
 .ics em { display: flex; }
-.cases .tr { grid-template-columns: minmax(270px, 1.6fr) minmax(120px, 1fr) 70px minmax(150px, 1fr) 60px 130px; min-height: 56px; }
-.cases.all .tr { grid-template-columns: minmax(270px, 1.6fr) minmax(110px, 1fr) 70px 86px minmax(150px, 1fr) 60px 120px; }
-.pb { display: flex; align-items: baseline; gap: 8px; }
+.cases .tr { grid-template-columns: minmax(250px, 1fr) minmax(300px, 1.7fr) 62px minmax(110px, .6fr) 110px; min-height: 62px; }
+.cases.all .tr { grid-template-columns: minmax(250px, 1fr) minmax(300px, 1.7fr) 62px 80px minmax(110px, .6fr) 110px; }
+.sj { display: grid; gap: 3px; }
+.sj { padding: 9px 0; }
+.sj > * { display: flex; flex-wrap: wrap; gap: 2px 16px; }
+.sj > small { display: block; overflow: hidden; text-overflow: ellipsis; color: var(--sub); }
+.sj > span > span { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.sj em { font-style: normal; overflow: hidden; text-overflow: ellipsis; }
+.sj .i { width: 14px; height: 14px; flex: none; color: var(--sub); }
+.sj span small { flex: none; color: var(--sub); }
+.pb { display: grid; gap: 3px; }
 .pb span { overflow: hidden; text-overflow: ellipsis; }
 .pb small { color: var(--sub); flex: none; }
 .cases .th { min-height: 36px; }
@@ -280,8 +288,7 @@ footer h2 { display: flex; align-items: center; gap: 9px; word-break: keep-all; 
   .page:not(#incident) { grid-template-columns: 224px minmax(0, 1fr); }
   .page .tr { gap: 0 14px; }
   #events .tr { grid-template-columns: 76px minmax(110px, 1fr) minmax(104px, 1fr) minmax(130px, 1.5fr) 58px; }
-  #incidents .cases .tr { grid-template-columns: minmax(220px, 1.6fr) minmax(90px, .8fr) 66px minmax(110px, 1fr) 92px; }
-  .page .cases .n { display: none; }
+  #incidents .cases .tr { grid-template-columns: minmax(236px, 1.2fr) minmax(170px, 1.1fr) 54px minmax(80px, .6fr) 70px; }
   #incident { grid-template-columns: 280px minmax(0, 1fr) 300px; }
   .find { width: 240px; }
 }

@@ -11,13 +11,16 @@ use super::handling::{self, Handling, Pointed};
 use super::parts::{wanted, Find, Icon, Live, Periods};
 use super::Shared;
 use crate::api::{
-    self, Incident, IncidentStory, Numbered, Progress, Resource, Run, RunState, State, Verdict,
+    self, Incident, IncidentStory, Named, Numbered, Progress, Resource, Run, RunState, State,
+    Verdict,
 };
 use crate::graph::{Graph, HEIGHT, WIDTH};
 use crate::names::{self, STATES, SUBJECTS, VERDICTS};
 use crate::text::{actor, entity, length, number, short, target, time};
 
 const LIMIT: u32 = 200;
+/// Subjects that a list shows. A process or a run is not an asset.
+const ASSETS: [&str; 4] = ["host", "user", "src_ip", "dst_ip"];
 
 #[component]
 pub fn Incidents() -> impl IntoView {
@@ -146,7 +149,7 @@ fn Table(list: Asked, state: Signal<Option<State>>) -> impl IntoView {
             <div class="tr th">
                 <span>"인시던트"</span><span>"대상"</span><span>"심각도"</span>
                 {move || state.get().is_none().then(|| view! { <span>"상태"</span> })}
-                <span>"플레이북"</span><span class="n">"이벤트"</span><span>"마지막 이벤트"</span>
+                <span>"플레이북"</span><span>"마지막 이벤트"</span>
             </div>
             // A row that did not change stays, with the focus on it.
             <For each=shown key=Incident::clone let:one>
@@ -189,14 +192,47 @@ fn Row(one: Incident, any: bool) -> impl IntoView {
     view! {
         <button class="tr" node_ref=node on:click=move |_| shared.show_incident(at)>
             <span class="ics"><em class="bundle">{icons}</em><b>{name}</b></span>
-            <span>{entity(&one.entity).to_owned()}</span>
+            <Subjects targets=one.targets.clone() kinds=one.kinds.clone()/>
             <Severity id=one.severity.clone()/>
             {any.then(|| view! { <Mark state=one.state/> })}
             <Played run=one.run.clone()/>
-            <span class="n">{number(one.event_count)}</span>
             <span class="u">{time(one.last_at)}</span>
         </button>
     }
+}
+
+/// The accounts, hosts and addresses, and below them what happened.
+#[component]
+fn Subjects(targets: BTreeMap<String, Named>, kinds: BTreeMap<String, i64>) -> impl IntoView {
+    let shared = expect_context::<Shared>();
+    let known = |id: &&str| targets.contains_key(*id);
+    let mut shown: Vec<_> = ASSETS.iter().copied().filter(known).collect();
+    if shown.is_empty() {
+        shown = SUBJECTS.iter().map(|one| one.0).filter(known).collect();
+    }
+    let targets = shown.into_iter().filter_map(|id| {
+        let (_, field, icon) = SUBJECTS.into_iter().find(|one| one.0 == id)?;
+        let named = targets.get(id)?;
+        let first = named.values.first()?.clone();
+        let title = format!("{field} {}", named.values.join(", "));
+        let mark = match id {
+            "dst_ip" => view! { <small>"→"</small> }.into_any(),
+            _ => view! { <Icon path=icon/> }.into_any(),
+        };
+        let more =
+            (named.count > 1).then(|| view! { <small>"외 "{number(named.count - 1)}</small> });
+        Some(view! { <span title=title>{mark}<em>{first}</em>{more}</span> })
+    });
+    let targets = targets.collect_view();
+    let mut kinds: Vec<_> = kinds.into_iter().collect();
+    kinds.sort_by_key(|(_, count)| std::cmp::Reverse(*count));
+    let kinds = move || {
+        let names = kinds
+            .iter()
+            .map(|(id, count)| format!("{} {}", shared.kind(id).0, number(*count)));
+        names.collect::<Vec<_>>().join(", ")
+    };
+    view! { <span class="sj"><span>{targets}</span><small>{kinds}</small></span> }
 }
 
 /// The last playbook, and how far it is.

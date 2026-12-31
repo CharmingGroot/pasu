@@ -1,6 +1,8 @@
 //! What a person works on: results of the rules about one entity, close in
 //! time, with a state.
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 
 use crate::event::{Millis, Severity};
@@ -9,6 +11,8 @@ use crate::run::Progress;
 /// A result joins an open incident of its entity when at most this much time
 /// is between them.
 pub const JOIN_WITHIN: Millis = 60 * 60 * 1000;
+/// Values of one field that an incident names. A list has no room for more.
+pub const NAMED: usize = 3;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -81,8 +85,21 @@ pub struct Incident {
     /// The rules that found it, in the order they did.
     pub rules: Vec<String>,
     pub event_count: i64,
+    /// What its events are about, by the field that names it.
+    pub targets: BTreeMap<String, Named>,
+    /// How many events of each kind it has.
+    pub kinds: BTreeMap<String, i64>,
     /// The last run of a playbook.
     pub run: Option<Progress>,
+}
+
+/// The values of one field, those of the most events first.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct Named {
+    /// At most [`NAMED`] of them.
+    pub values: Vec<String>,
+    /// How many there are.
+    pub count: i64,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]

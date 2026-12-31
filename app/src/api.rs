@@ -232,9 +232,22 @@ pub struct Incident {
     pub previous: Option<i64>,
     pub rules: Vec<String>,
     pub event_count: i64,
+    /// What its events are about, by the field that names it.
+    #[serde(default)]
+    pub targets: BTreeMap<String, Named>,
+    /// How many events of each kind it has.
+    #[serde(default)]
+    pub kinds: BTreeMap<String, i64>,
     /// The last run of a playbook.
     #[serde(default)]
     pub run: Option<Progress>,
+}
+
+/// The first values of a field, and how many there are.
+#[derive(Clone, PartialEq, Eq, Hash, Deserialize)]
+pub struct Named {
+    pub values: Vec<String>,
+    pub count: i64,
 }
 
 impl Incident {

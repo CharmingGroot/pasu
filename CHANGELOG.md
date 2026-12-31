@@ -80,6 +80,10 @@ All notable changes to pasu are documented here. The format follows
 
 ### Added
 
+- **The incident list names what an incident is about.** The hosts, accounts
+  and addresses of its events, and how many events of each kind, instead of the
+  one entity that the rule compared. `GET /v1/incidents` has them as `targets`
+  and `kinds`. The database moves to schema 4.
 - **Playbooks.** A connector bundle can have `playbooks/*.yaml`: when one
   fits, and its steps, for a connector or for a person. A person approves the
   steps with their targets on the page of the incident, and `pasu-server` runs
