@@ -96,47 +96,109 @@ fn closing(bytes: &[u8], start: usize, quote: u8) -> usize {
 /// changed.
 const COMPARED: usize = 600;
 
+/// In which of two texts a line is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Side {
+    Both,
+    Before,
+    After,
+}
+
+/// All lines of both, in one order.
+fn compare<'a>(before: &[&'a str], after: &[&'a str]) -> Vec<(Side, &'a str)> {
+    let pairs = before.iter().zip(after);
+    let start = pairs.take_while(|(old, new)| old == new).count();
+    let pairs = before[start..]
+        .iter()
+        .rev()
+        .zip(after[start..].iter().rev());
+    let end = pairs.take_while(|(old, new)| old == new).count();
+    let old = &before[start..before.len() - end];
+    let new = &after[start..after.len() - end];
+    let all = |side, lines: &[&'a str]| lines.iter().map(|line| (side, *line)).collect::<Vec<_>>();
+    let mut found = all(Side::Both, &after[..start]);
+    if old.len().max(new.len()) > COMPARED {
+        found.extend(all(Side::Before, old));
+        found.extend(all(Side::After, new));
+    } else {
+        // The length of the longest common rest from each pair of lines on.
+        let width = new.len() + 1;
+        let mut common = vec![0_u16; (old.len() + 1) * width];
+        for (i, one) in old.iter().enumerate().rev() {
+            for (j, other) in new.iter().enumerate().rev() {
+                common[i * width + j] = if one == other {
+                    common[(i + 1) * width + j + 1] + 1
+                } else {
+                    common[(i + 1) * width + j].max(common[i * width + j + 1])
+                };
+            }
+        }
+        let (mut i, mut j) = (0, 0);
+        while i < old.len() || j < new.len() {
+            if i < old.len() && j < new.len() && old[i] == new[j] {
+                found.push((Side::Both, new[j]));
+                (i, j) = (i + 1, j + 1);
+            } else if j == new.len()
+                || i < old.len() && common[(i + 1) * width + j] >= common[i * width + j + 1]
+            {
+                found.push((Side::Before, old[i]));
+                i += 1;
+            } else {
+                found.push((Side::After, new[j]));
+                j += 1;
+            }
+        }
+    }
+    found.extend(all(Side::Both, &after[after.len() - end..]));
+    found
+}
+
 /// The lines of `after` that are not in `before`, by their index.
 pub fn changed(before: &str, after: &str) -> Vec<bool> {
     let (old, new): (Vec<_>, Vec<_>) = (before.split('\n').collect(), after.split('\n').collect());
-    let pairs = old.iter().zip(&new);
-    let start = pairs.take_while(|(old, new)| old == new).count();
-    let pairs = old[start..].iter().rev().zip(new[start..].iter().rev());
-    let end = pairs.take_while(|(old, new)| old == new).count();
-    let (old, middle) = (&old[start..old.len() - end], &new[start..new.len() - end]);
-    let mut marks = vec![false; new.len()];
-    let marked = &mut marks[start..start + middle.len()];
-    if old.len().max(middle.len()) > COMPARED {
-        marked.fill(true);
-        return marks;
-    }
-    // The length of the longest common rest from each pair of lines on.
-    let width = middle.len() + 1;
-    let mut common = vec![0_u16; (old.len() + 1) * width];
-    for (i, one) in old.iter().enumerate().rev() {
-        for (j, other) in middle.iter().enumerate().rev() {
-            common[i * width + j] = if one == other {
-                common[(i + 1) * width + j + 1] + 1
-            } else {
-                common[(i + 1) * width + j].max(common[i * width + j + 1])
-            };
+    let lines = compare(&old, &new).into_iter();
+    lines
+        .filter(|(side, _)| *side != Side::Before)
+        .map(|(side, _)| side == Side::After)
+        .collect()
+}
+
+/// A line with its number in the text that it is in, counted from 1. One that
+/// is in both has the number of the later text.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Line<'a> {
+    pub side: Side,
+    pub number: usize,
+    pub text: &'a str,
+}
+
+/// What is different, in parts with `around` lines that are the same before
+/// and after.
+pub fn differences<'a>(before: &'a str, after: &'a str, around: usize) -> Vec<Vec<Line<'a>>> {
+    let (old, new): (Vec<_>, Vec<_>) = (before.lines().collect(), after.lines().collect());
+    let (mut left, mut right) = (0, 0);
+    let lines = compare(&old, &new).into_iter().map(|(side, text)| {
+        left += usize::from(side != Side::After);
+        right += usize::from(side != Side::Before);
+        let number = if side == Side::Before { left } else { right };
+        Line { side, number, text }
+    });
+    let lines: Vec<_> = lines.collect();
+    let spots = lines.iter().enumerate();
+    let spots = spots.filter(|(_, line)| line.side != Side::Both);
+    let mut parts: Vec<(usize, usize)> = Vec::new();
+    for (at, _) in spots {
+        let (from, to) = (
+            at.saturating_sub(around),
+            (at + around + 1).min(lines.len()),
+        );
+        match parts.last_mut() {
+            Some((_, end)) if from <= *end => *end = to,
+            _ => parts.push((from, to)),
         }
     }
-    let (mut i, mut j) = (0, 0);
-    while j < middle.len() {
-        if i == old.len() {
-            marked[j] = true;
-            j += 1;
-        } else if old[i] == middle[j] {
-            (i, j) = (i + 1, j + 1);
-        } else if common[(i + 1) * width + j] >= common[i * width + j + 1] {
-            i += 1;
-        } else {
-            marked[j] = true;
-            j += 1;
-        }
-    }
-    marks
+    let parts = parts.into_iter();
+    parts.map(|(from, to)| lines[from..to].to_vec()).collect()
 }
 
 /// The first line that gives `key` this value, counted from 1.
@@ -207,6 +269,32 @@ mod tests {
         assert_eq!(changed("a\nb\nc", "a\nc"), [false, false]);
         assert_eq!(changed("", "a\nb"), [true, true]);
         assert_eq!(changed("a\na", "a\na\na"), [false, false, true]);
+    }
+
+    #[test]
+    fn a_difference_has_both_texts_and_the_lines_around_it() {
+        let show = |before, after| {
+            let parts = differences(before, after, 1).into_iter();
+            let line = |line: &Line| {
+                let sign = match line.side {
+                    Side::Both => ' ',
+                    Side::Before => '-',
+                    Side::After => '+',
+                };
+                format!("{sign}{}{}", line.number, line.text)
+            };
+            parts
+                .map(|part| part.iter().map(line).collect::<Vec<_>>().join(" "))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            show("a\nb\nc\nd\ne\nf\n", "a\nx\nc\nd\ne\ng\nf\n"),
+            [" 1a -2b +2x  3c", " 5e +6g  7f"]
+        );
+        assert_eq!(show("a\nb\nc\n", "a\nc\n"), [" 1a -2b  2c"]);
+        assert_eq!(show("", "a\nb\n"), ["+1a +2b"]);
+        assert_eq!(show("a\n", ""), ["-1a"]);
+        assert!(show("a\nb", "a\nb\n").is_empty());
     }
 
     #[test]

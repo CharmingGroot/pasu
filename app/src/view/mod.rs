@@ -10,6 +10,7 @@ mod incidents;
 mod keys;
 mod moving;
 mod parts;
+mod review;
 mod search;
 mod setup;
 mod status;

@@ -233,6 +233,73 @@ async fn a_changed_classifier_reads_the_next_events() {
     assert!(!kinds.contains(&json!("login_failed")));
 }
 
+fn effects(check: &Value) -> Vec<String> {
+    let effects = check["effects"].as_array().unwrap().iter();
+    let text = |value: &Value| value.as_str().unwrap().to_owned();
+    effects
+        .map(|one| [&one["part"], &one["how"], &one["id"]].map(text).join(" "))
+        .collect()
+}
+
+#[tokio::test]
+async fn a_check_names_what_a_change_reaches() {
+    let place = Place::new();
+    let server = place.server();
+    let failures = "generic-alert-repeated-login-failures";
+    let after = "rule reached generic-alert-login-after-failures";
+    let playbook = "playbook reached generic-alert-check-login";
+
+    let rule = server
+        .changed("rules/logins.yaml", "gte: 5", "gte: 3")
+        .await;
+    let changed = format!("rule changed {failures}");
+    assert_eq!(
+        effects(&server.check(&rule).await),
+        [&changed, after, playbook]
+    );
+    // A comment and a name change nothing of a rule.
+    let comment = server
+        .changed("rules/logins.yaml", "rules:", "# Logins\nrules:")
+        .await;
+    assert!(effects(&server.check(&comment).await).is_empty());
+    let name = server.changed("names.yaml", "외부 경고", "가").await;
+    assert!(effects(&server.check(&name).await).is_empty());
+
+    let step = server
+        .changed("playbooks/login.yaml", "quiet_for: 1h", "quiet_for: 2h")
+        .await;
+    assert_eq!(
+        effects(&server.check(&step).await),
+        ["playbook changed generic-alert-check-login"]
+    );
+    let mut gone = server.changed("names.yaml", "외부 경고", "가").await;
+    let files = gone["files"].as_object_mut().unwrap();
+    files.remove("playbooks/login.yaml");
+    assert_eq!(
+        effects(&server.check(&gone).await),
+        ["playbook removed generic-alert-check-login"]
+    );
+}
+
+#[tokio::test]
+async fn a_field_that_is_read_otherwise_reaches_the_rules_of_its_kind() {
+    let place = Place::new();
+    let server = place.server();
+    server.receive("1", "Failed login");
+    let mut changed = server
+        .changed("normalize.yaml", "src_ip: /source_ip", "src_ip: /address")
+        .await;
+    let text = changed["files"]["examples.yaml"].as_str().unwrap();
+    changed["files"]["examples.yaml"] = text.replace("source_ip", "address").into();
+    let check = server.check(&changed).await;
+    assert_eq!(check["problems"], json!([]));
+    assert_eq!(check["trial"]["kinds"], json!([]));
+    assert_eq!(check["trial"]["fields"], 1);
+    let effects = effects(&check);
+    assert_eq!(effects[0], "kind changed login_failed");
+    assert!(effects.contains(&"rule reached generic-alert-repeated-login-failures".to_owned()));
+}
+
 #[tokio::test]
 async fn a_changed_rule_finds_what_is_already_stored() {
     let place = Place::new();

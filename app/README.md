@@ -42,8 +42,9 @@ pasu-app --address http://127.0.0.1:8787 --token-file ./api.token
 - **관리**: the files of every connector bundle, found by connector, kind, rule
   or playbook, with what is before and after each. A changed bundle is checked
   after a pause: problems name the file and the line, and the last records show
-  how many events would get another kind. Nothing is in use before 적용. A
-  playbook that would start without a person has to be confirmed by name.
+  how many events would get another kind. 변경 확인 then shows the lines that
+  differ, the kinds, rules and playbooks that the change reaches, and those
+  playbooks that would start without a person. Nothing is in use before 적용.
   Earlier versions open as a change of the current one.
 
 Names and icons of connectors, kinds and rules come from the `names.yaml` of
