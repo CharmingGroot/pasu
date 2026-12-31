@@ -23,7 +23,7 @@ use pasu_server::ingest::Source;
 use pasu_server::log;
 use pasu_server::normalize::Connector;
 use pasu_server::otlp::{self, Encoding, Signal};
-use pasu_server::store::Store;
+use pasu_server::store::{Filter, Page, Store};
 use pasu_server::token::Token;
 use pasu_server::worker::step;
 use prost::Message;
@@ -203,7 +203,13 @@ async fn spans_become_events_in_every_form_and_only_once() {
         assert_eq!(server.pending(), 2);
     }
     step(&server.0.bus, &server.0.sources).unwrap();
-    let events = server.0.store.lock().unwrap().events(0, 10).unwrap();
+    let events = server
+        .0
+        .store
+        .lock()
+        .unwrap()
+        .events(Page::After(0, 10), &Filter::default())
+        .unwrap();
     let kinds: Vec<_> = events
         .iter()
         .map(|(_, event)| event.class.as_ref().unwrap().kind.as_str())

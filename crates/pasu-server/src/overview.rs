@@ -8,9 +8,10 @@ use crate::correlate::Correlation;
 use crate::event::Millis;
 use crate::ingest::Source;
 use crate::normalize::Group;
-use crate::store::{Flow, Totals, TALLY_PERIOD};
+use crate::store::{Bars, Flow, Totals, TALLY_PERIOD};
 
-const HOUR: Millis = 60 * 60 * 1000;
+const MINUTE: Millis = 60 * 1000;
+const HOUR: Millis = 60 * MINUTE;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -22,16 +23,21 @@ pub enum Period {
 }
 
 impl Period {
-    /// The start of the period, moved back to the start of a counted one.
+    /// The period in parts. It starts where a counted one starts, so the last
+    /// part can be shorter than the others.
     #[must_use]
-    pub fn start(self, now: Millis) -> Millis {
-        let length = match self {
-            Self::Hour => HOUR,
-            Self::Day => 24 * HOUR,
-            Self::Week => 7 * 24 * HOUR,
+    pub fn bars(self, now: Millis) -> Bars {
+        let (length, width) = match self {
+            Self::Hour => (HOUR, TALLY_PERIOD),
+            Self::Day => (24 * HOUR, 30 * MINUTE),
+            Self::Week => (7 * 24 * HOUR, 3 * HOUR),
         };
-        let start = now.saturating_sub(length);
-        start - start.rem_euclid(TALLY_PERIOD)
+        let since = now.saturating_sub(length);
+        Bars {
+            since: since - since.rem_euclid(TALLY_PERIOD),
+            width,
+            count: usize::try_from(length / width).unwrap_or(0) + 1,
+        }
     }
 }
 
@@ -40,6 +46,8 @@ pub struct Overview {
     /// Events are counted by receipt from this time.
     pub since: Millis,
     pub now: Millis,
+    /// The time that one of the `bars` covers. The first starts at `since`.
+    pub bar_width: Millis,
     /// Every connector that `flows` names.
     pub connectors: Vec<ConnectorTotal>,
     pub flows: Vec<Flow>,
@@ -73,6 +81,8 @@ pub struct RuleTotal {
     pub creates: Option<String>,
     /// Findings with an event since the start of the period.
     pub findings: i64,
+    /// The same findings, by the time of their last event.
+    pub bars: Vec<i64>,
     /// Entities with an event that a match can still use.
     pub waiting: usize,
     /// Matches that a later event can still prevent.
@@ -87,7 +97,7 @@ impl Overview {
         sources: &BTreeMap<String, Source>,
         correlation: &Correlation,
         mut totals: Totals,
-        since: Millis,
+        bars: Bars,
         now: Millis,
         started_at: Millis,
     ) -> Self {
@@ -127,8 +137,10 @@ impl Overview {
         let rules = correlation
             .rules()
             .into_iter()
-            .map(|rule| RuleTotal {
-                findings: totals.findings.remove(&rule.name).unwrap_or(0),
+            .map(|rule| (totals.findings.remove(&rule.name), rule))
+            .map(|(findings, rule)| RuleTotal {
+                findings: findings.iter().flatten().sum(),
+                bars: findings.unwrap_or_else(|| vec![0; bars.count]),
                 waiting: status.waiting.get(&rule.name).copied().unwrap_or(0),
                 candidates: status
                     .candidates
@@ -142,8 +154,9 @@ impl Overview {
             })
             .collect();
         Self {
-            since,
+            since: bars.since,
             now,
+            bar_width: bars.width,
             connectors: connectors.into_values().collect(),
             flows: totals.flows,
             rules,
