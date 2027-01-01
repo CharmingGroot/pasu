@@ -170,7 +170,7 @@ pub(super) async fn sign_in(State(app): State<Arc<App>>, body: Bytes) -> Result<
         return Err(Failure(StatusCode::CONFLICT, "there is no account yet"));
     }
     // Neither can be right, and a long one would take long.
-    let (Ok(name), Ok(())) = (account::name(&name), check_password(&password)) else {
+    let (Ok(name), true) = (account::name(&name), account::possible(&password)) else {
         return Err(WRONG);
     };
     let (account, hash) = match known(&app, name, password).await? {

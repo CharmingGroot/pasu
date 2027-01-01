@@ -17,6 +17,8 @@ use crate::names;
 /// The app and the server have the same limits.
 const MIN_PASSWORD: &str = "12";
 const MAX_PASSWORD: &str = "128";
+/// The account that a new server has.
+const FIRST: &str = "admin";
 const NEW: &str = "새 비밀번호 (12자 이상)";
 const AGAIN: &str = "새 비밀번호 확인";
 
@@ -34,8 +36,7 @@ pub fn SignIn(
 ) -> impl IntoView {
     let shared = expect_context::<Shared>();
     let before = known.get_untracked();
-    let returns = before.name.is_some();
-    let name = RwSignal::new(before.name.unwrap_or_default());
+    let name = RwSignal::new(before.name.unwrap_or_else(|| FIRST.to_owned()));
     let password = RwSignal::new(String::new());
     let again = RwSignal::new(String::new());
     let token = RwSignal::new(String::new());
@@ -43,7 +44,7 @@ pub fn SignIn(
     let busy = RwSignal::new(false);
     let differs = RwSignal::new(false);
     let leaves = RwSignal::new(false);
-    let (at_name, at_password) = (NodeRef::<html::Input>::new(), NodeRef::<html::Input>::new());
+    let at_password = NodeRef::<html::Input>::new();
     let turn = move |to: Mode| {
         mode.set(to);
         differs.set(false);
@@ -92,10 +93,8 @@ pub fn SignIn(
             }
         });
     };
-    // The first field that has nothing yet.
     Effect::new(move |_| {
-        let first = if returns { at_password } else { at_name };
-        if let Some(field) = first.get() {
+        if let Some(field) = at_password.get() {
             let _ = field.focus();
         }
     });
@@ -122,7 +121,7 @@ pub fn SignIn(
             </Show>
             <label>"이름"
                 <input readonly=busy type="text" required maxlength="64" spellcheck="false" autocomplete="off"
-                    node_ref=at_name bind:value=name/>
+                    bind:value=name/>
             </label>
             <Secret name=Signal::derive(move || if mode.get().is_some() { NEW } else { "비밀번호" })
                 value=password busy at=at_password minimum=Signal::derive(minimum)/>
