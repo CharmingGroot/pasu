@@ -46,7 +46,10 @@ pub fn Periods() -> impl IntoView {
 
 /// Sends a form. While that takes, a ring turns in place of the text.
 #[component]
-pub fn Send(#[prop(into)] name: Signal<&'static str>, busy: RwSignal<bool>) -> impl IntoView {
+pub fn Send(
+    #[prop(into)] name: Signal<&'static str>,
+    #[prop(into)] busy: Signal<bool>,
+) -> impl IntoView {
     view! {
         <button class="b p send" aria-busy=move || busy.get().to_string()>
             <span>{name}</span>
