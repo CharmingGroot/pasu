@@ -111,6 +111,14 @@ All notable changes to pasu are documented here. The format follows
   `heartbeat` in the configuration, `pasu-server` sends a request to an address
   at an interval while all of them go on, so that a service outside can tell
   someone when the requests end. The desktop app shows what stopped.
+- **The server says when a person is needed.** An incident that waits for an
+  approval or is severe, a playbook that cannot go on, a connector that went
+  silent, work that stopped and a disk that fills up are alerts under
+  `GET /v1/alerts`. Each is one alert for as long as it lasts, also after a
+  restart. With `alerts` in the configuration, `pasu-server` sends them in
+  signed webhooks that have the kind, the severity and the number of the
+  incident, gathers those of one minute and tries again until they arrive. The
+  database moves to schema 13.
 - **Settings in the desktop app.** The page 관리 edits every file of a connector
   bundle. It checks a change before it is used, shows the file and the line of
   a problem and how the last records would be classified, and opens earlier

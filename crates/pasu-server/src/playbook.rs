@@ -364,12 +364,22 @@ impl Playbooks {
             .collect()
     }
 
+    /// Whether a playbook fits an incident of these rules and kinds and has an
+    /// address for each of its actions.
+    #[must_use]
+    pub fn can_start(&self, rules: &[String], kinds: &BTreeSet<String>) -> bool {
+        self.playbooks.iter().any(|one| {
+            let mut actions = one.steps.iter().filter_map(|step| step.run.as_ref());
+            one.when.fits(rules, kinds) && actions.all(|action| self.actions[action].1)
+        })
+    }
+
     /// The playbooks that fit an incident, with whom their steps would reach.
     #[must_use]
     pub fn plans(&self, incident: &Incident, facts: &Facts) -> Vec<Plan> {
         self.playbooks
             .iter()
-            .filter(|playbook| playbook.when.fits(incident, facts))
+            .filter(|playbook| playbook.when.fits(&incident.rules, &facts.kinds))
             .map(|playbook| self.plan(playbook, incident.number, facts))
             .collect()
     }
@@ -569,12 +579,10 @@ impl When {
         kinds.flat_map(|kinds| kinds.any.iter().chain(&kinds.all).flatten())
     }
 
-    fn fits(&self, incident: &Incident, facts: &Facts) -> bool {
-        let rules = self
-            .rules
-            .as_ref()
-            .map(|rules| rules.any.iter().any(|rule| incident.rules.contains(rule)));
-        let has = |kind: &String| facts.kinds.contains(kind);
+    fn fits(&self, rules: &[String], kinds: &BTreeSet<String>) -> bool {
+        let found = |wanted: &Rules| wanted.any.iter().any(|rule| rules.contains(rule));
+        let rules = self.rules.as_ref().map(found);
+        let has = |kind: &String| kinds.contains(kind);
         let kinds = self.kinds.as_ref().map(|kinds| {
             kinds.any.iter().flatten().any(has)
                 || matches!(&kinds.all, Some(all) if !all.is_empty() && all.iter().all(has))

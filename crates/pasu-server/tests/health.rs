@@ -8,10 +8,11 @@ use std::time::{Duration, Instant};
 use axum::body::{to_bytes, Body};
 use axum::http::{header, Request, StatusCode};
 use pasu_server::account::Gate;
+use pasu_server::alert::{self, Alerter};
 use pasu_server::api::{router, App};
 use pasu_server::bus::Bus;
 use pasu_server::event::Raw;
-use pasu_server::health::{self, Health, Heartbeat, Work};
+use pasu_server::health::{self, Health, Heartbeat, Outside, Work};
 use pasu_server::ingest::Source;
 use pasu_server::normalize::Connector;
 use pasu_server::respond::{self, Responder};
@@ -107,7 +108,17 @@ impl Server {
             client: webhook::client().unwrap(),
             health: health(),
         };
+        let alerter = Alerter {
+            store: store(),
+            current: current(),
+            space: Arc::clone(app.bus.space()),
+            health: health(),
+            endpoint: None,
+            client: webhook::client().unwrap(),
+            started_at: app.started_at,
+        };
         self.work = vec![
+            tokio::spawn(alert::run(Arc::new(alerter), stop())),
             tokio::spawn(worker::normalize(
                 app.bus.clone(),
                 current(),
@@ -217,8 +228,11 @@ async fn correlation_that_fails_is_the_only_one_that_stops() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn playbooks_that_fail_are_the_only_ones_that_stop() {
-    Server::start("ALTER TABLE run_step RENAME TO gone")
-        .stops_and_goes_on(Work::Playbooks, "ALTER TABLE gone RENAME TO run_step")
+    Server::start("ALTER TABLE run RENAME COLUMN quiet_for TO gone")
+        .stops_and_goes_on(
+            Work::Playbooks,
+            "ALTER TABLE run RENAME COLUMN gone TO quiet_for",
+        )
         .await;
 }
 
@@ -273,6 +287,7 @@ async fn signals_end_while_work_is_stopped() {
         Work::Correlation,
         Work::Playbooks,
         Work::Retention,
+        Work::Alerts,
     ];
     let (address, count) = receiver(true).await;
     let health = Arc::new(Health::new(Duration::from_millis(200)));
@@ -286,7 +301,7 @@ async fn signals_end_while_work_is_stopped() {
 
     health.done(all[0], HOUR);
     until(|| count.load(Ordering::Relaxed) > 2).await;
-    until(|| health.signal().unwrap().sent_at.is_some()).await;
+    until(|| health.signal(Outside::Heartbeat).unwrap().sent_at.is_some()).await;
 
     health.begin(all[0]);
     until(|| health.stalled() == [all[0]]).await;
@@ -327,7 +342,12 @@ async fn an_address_that_refuses_is_told_without_its_secret() {
     let mut server = Server::start("SELECT 1");
     let signals = signals(&server.app.health, &address, &server.stop);
     let health = Arc::clone(&server.app.health);
-    until(|| health.signal().is_some_and(|one| one.error.is_some())).await;
+    until(|| {
+        health
+            .signal(Outside::Heartbeat)
+            .is_some_and(|one| one.error.is_some())
+    })
+    .await;
     let (_, answer) = server.get("/v1/health").await;
     assert_eq!(answer["heartbeat"]["error"], "unreachable");
     assert!(!answer.to_string().contains("a-secret"));

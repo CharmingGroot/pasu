@@ -1,6 +1,7 @@
 //! The only module that uses SQLite. One process owns the file.
 
 mod accounts;
+mod alerts;
 mod assets;
 mod automatic;
 mod connectors;
@@ -92,6 +93,7 @@ const MIGRATIONS: &[&str] = &[
     runs::NAMED,
     connectors::TABLES,
     retention::TABLES,
+    alerts::TABLES,
 ];
 
 #[derive(Debug)]
@@ -1099,6 +1101,7 @@ mod tests {
         MIGRATIONS[9],
         MIGRATIONS[10],
         MIGRATIONS[11],
+        MIGRATIONS[12],
         "ALTER TABLE raw ADD COLUMN note TEXT",
     ];
 
@@ -1155,8 +1158,8 @@ mod tests {
         assert_eq!(store.read_after(0, 9).unwrap().len(), 1);
         drop(store);
 
-        let backup = dir.path().join("db.schema-12.backup");
-        assert!(matches!(Store::open(&path), Err(Error::TooNew(13))));
+        let backup = dir.path().join("db.schema-13.backup");
+        assert!(matches!(Store::open(&path), Err(Error::TooNew(14))));
         assert_eq!(
             Store::open(&backup)
                 .unwrap()
@@ -1228,6 +1231,7 @@ mod tests {
             MIGRATIONS[9],
             MIGRATIONS[10],
             MIGRATIONS[11],
+            MIGRATIONS[12],
             "CREATE TABLE extra(x); not sql",
         ];
         assert!(Store::open_with(&path, broken).is_err());
