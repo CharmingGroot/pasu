@@ -98,6 +98,13 @@ All notable changes to pasu are documented here. The format follows
   severities and kinds it chose, and the events they become. It guesses from
   names and the form of values, and stores nothing. 관리 > 커넥터 추가 >
   예시로 만들기 shows the events while the choices are changed.
+- **Old events are removed.** `retention_days` in the configuration of
+  `pasu-server` says how long they are kept, 90 days without it. The events of
+  a finding or an incident stay. When the disk runs low, the oldest go earlier,
+  and at last the server answers 503 until there is room. `GET /v1/storage` has
+  the room, the size of the database and how many records were removed or
+  refused, and the desktop app shows them under 저장 공간. `pasu-server compact`
+  makes the file smaller. The database moves to schema 12.
 - **Settings in the desktop app.** The page 관리 edits every file of a connector
   bundle. It checks a change before it is used, shows the file and the line of
   a problem and how the last records would be classified, and opens earlier

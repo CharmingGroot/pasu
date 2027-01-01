@@ -33,6 +33,7 @@ use crate::names::Names;
 use crate::otlp::{self, Encoding, Signal, Unusable};
 use crate::overview::{Overview, Period};
 use crate::playbook::{Plan, Playbooks};
+use crate::retain::Room;
 use crate::run::{Decision, RunState};
 use crate::search::Search;
 use crate::setup::{Current, Setup};
@@ -108,6 +109,7 @@ pub fn router(app: Arc<App>) -> Router {
         )
         .route("/v1/setup", get(connectors::setup))
         .route("/v1/status", get(status))
+        .route("/v1/storage", get(storage))
         .route("/v1/overview", get(overview))
         .route("/v1/events", get(events))
         .route("/v1/quarantine", get(quarantine))
@@ -368,6 +370,7 @@ fn sender(app: &App, name: &str, headers: &HeaderMap) -> Result<Source, Failure>
 fn not_stored(connector: &str, error: &PublishError) -> Failure {
     match error {
         PublishError::Full => Failure(StatusCode::SERVICE_UNAVAILABLE, "too many records wait"),
+        PublishError::NoRoom => Failure(StatusCode::SERVICE_UNAVAILABLE, "too little disk space"),
         PublishError::Store(error) => {
             log::error(
                 "records not stored",
@@ -416,6 +419,23 @@ struct Front<'a> {
     overview: Overview,
     names: &'a Names,
     automation: Automation,
+    storage: Room,
+}
+
+/// The room there is, and how many records were removed or not taken.
+async fn storage(State(app): State<Arc<App>>, headers: HeaderMap) -> Result<Response, Failure> {
+    authorize(&app, &headers).await?;
+    let (size, oldest, losses) = stored(&app, |store| {
+        Ok((store.size()?, store.oldest_receipt()?, store.losses()?))
+    })
+    .await?;
+    Ok(Json(json!({
+        "room": app.bus.space().room(),
+        "database": size,
+        "oldest_received_at": oldest,
+        "losses": losses,
+    }))
+    .into_response())
 }
 
 /// Everything the first page of a client shows, in one answer.
@@ -444,6 +464,7 @@ async fn overview(
         overview,
         names: &setup.names,
         automation: Automation::new(&setup, switch),
+        storage: app.bus.space().room(),
     };
     Ok(Json(front).into_response())
 }

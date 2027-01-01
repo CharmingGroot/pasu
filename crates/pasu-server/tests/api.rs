@@ -13,6 +13,7 @@ use pasu_server::ingest::Source;
 use pasu_server::log;
 use pasu_server::normalize::Connector;
 use pasu_server::overview::{Overview, Period};
+use pasu_server::retain::{Disk, Retention, DAY};
 use pasu_server::setup::{Current, Setup};
 use pasu_server::store::{Store, Totals};
 use pasu_server::token::Token;
@@ -594,4 +595,41 @@ async fn every_error_has_the_same_form() {
         assert_eq!(status, expected, "{path}");
         assert!(answer["error"].is_string(), "{path}");
     }
+}
+
+#[tokio::test]
+async fn a_full_disk_is_told_to_senders_and_clients() {
+    const GIB: u64 = 1024 * 1024 * 1024;
+    let server = Server::new(100);
+    let space = Arc::clone(server.app.bus.space());
+    let mut retention = Retention::new(Arc::clone(&server.app.store), space, 90 * DAY);
+    let mut look = |free| {
+        let disk = Disk {
+            free,
+            total: 500 * GIB,
+        };
+        retention.step(Some(disk), DAY, log::now()).unwrap();
+    };
+    let body = alert("1", "Failed login for a");
+    for (free, level, expected) in [
+        (20 * GIB, "enough", StatusCode::OK),
+        (5 * GIB, "low", StatusCode::OK),
+        (GIB / 2, "refusing", StatusCode::SERVICE_UNAVAILABLE),
+        (20 * GIB, "enough", StatusCode::OK),
+    ] {
+        look(free);
+        let (status, _) = server.send(ALERT, SENDER, Some(&body)).await;
+        assert_eq!(status, expected, "{level}");
+        let (_, overview) = server.send("/v1/overview", API, None).await;
+        assert_eq!(overview["storage"]["level"], level);
+        assert_eq!(overview["storage"]["disk_bytes"], 500 * GIB);
+    }
+    let (_, storage) = server.send("/v1/storage", API, None).await;
+    assert_eq!(storage["losses"][0]["cause"], "refused");
+    assert_eq!(storage["losses"][0]["connector"], "generic-alert");
+    assert_eq!(storage["losses"][0]["records"], 1);
+    assert!(storage["database"]["bytes"].as_u64().unwrap() > 0);
+    assert!(storage["oldest_received_at"].is_i64());
+    let (status, _) = server.send("/v1/storage", SENDER, None).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
 }

@@ -8,7 +8,9 @@ use pasu_server::api::{router, App};
 use pasu_server::bus::{lock, Bus};
 use pasu_server::config::{Config, Start};
 use pasu_server::correlate;
+use pasu_server::event::Millis;
 use pasu_server::respond::{self, Responder};
+use pasu_server::retain::{self, Retention};
 use pasu_server::setup::Current;
 use pasu_server::store::{restore, verify, Store};
 use pasu_server::token::Token;
@@ -58,6 +60,12 @@ enum Command {
         config: PathBuf,
         #[arg(long)]
         to: PathBuf,
+    },
+    /// Give the room that removed records left back to the disk. Stop the server
+    /// first.
+    Compact {
+        #[arg(long)]
+        config: PathBuf,
     },
     /// Put a backup where the configuration expects the database.
     Restore {
@@ -138,6 +146,13 @@ fn main() -> Result<()> {
             Store::open(&database)?.backup(&to)?;
             Ok(())
         }
+        Command::Compact { config } => {
+            let mut store = Store::open(&load(&config)?.database).context("the database")?;
+            let before = store.size()?.bytes;
+            store.compact()?;
+            println!("{before} bytes before, {} after", store.size()?.bytes);
+            Ok(())
+        }
         Command::Restore { config, from } => Ok(restore(&from, &load(&config)?.database)?),
     }
 }
@@ -207,6 +222,17 @@ async fn serve(config: &Config) -> Result<()> {
         Arc::clone(&normalized),
         stopped.clone(),
     ));
+    let retention = Retention::new(
+        Arc::clone(&store),
+        Arc::clone(bus.space()),
+        Millis::from(config.retention_days) * retain::DAY,
+    );
+    let retainer = tokio::spawn(retain::run(
+        retention,
+        Arc::clone(&current),
+        config.database.clone(),
+        stopped.clone(),
+    ));
     let wake = Arc::new(Notify::new());
     let responder = tokio::spawn(respond::run(
         Arc::new(Responder {
@@ -237,6 +263,7 @@ async fn serve(config: &Config) -> Result<()> {
     normalizer.await.context("normalization")?;
     correlator.await.context("correlation")?;
     responder.await.context("playbooks")?;
+    retainer.await.context("retention")?;
     log::info("stopped", json!({}));
     Ok(())
 }

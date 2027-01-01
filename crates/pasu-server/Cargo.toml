@@ -34,6 +34,10 @@ tokio = { workspace = true, features = ["rt-multi-thread", "macros", "net", "sig
 url = "2"
 yaml_serde.workspace = true
 
+[target.'cfg(unix)'.dependencies]
+# How much room the disk has.
+rustix = { version = "1", features = ["fs"] }
+
 [dev-dependencies]
 futures-core = "0.3"
 tempfile = "3"

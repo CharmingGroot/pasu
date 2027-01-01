@@ -32,6 +32,9 @@ pub struct Config {
     /// How long after its time an event may arrive and still count.
     #[serde(default = "default_lateness")]
     pub lateness_seconds: u32,
+    /// How long records and events are kept. Those of a finding stay.
+    #[serde(default = "default_retention")]
+    pub retention_days: u32,
     pub connectors: Vec<ConnectorConfig>,
 }
 
@@ -67,6 +70,10 @@ fn default_lateness() -> u32 {
     60
 }
 
+fn default_retention() -> u32 {
+    90
+}
+
 impl Config {
     /// Paths in the file are relative to its directory.
     pub fn load(path: &Path) -> Result<Self, String> {
@@ -77,6 +84,12 @@ impl Config {
         if !config.listen.ip().is_loopback() && !config.behind_tls_proxy {
             return Err(format!(
                 "{}: `listen` is reachable from other hosts, which needs a TLS proxy and `behind_tls_proxy: true`",
+                path.display()
+            ));
+        }
+        if config.retention_days == 0 {
+            return Err(format!(
+                "{}: `retention_days` must be at least 1",
                 path.display()
             ));
         }

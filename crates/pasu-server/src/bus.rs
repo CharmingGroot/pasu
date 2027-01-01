@@ -9,6 +9,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use tokio::sync::Notify;
 
 use crate::event::{Outcome, Raw};
+use crate::retain::Space;
 use crate::store::{Appended, Error, Store};
 
 const CONSUMER: &str = "normalize";
@@ -18,12 +19,15 @@ pub struct Bus {
     store: Arc<Mutex<Store>>,
     published: Arc<Notify>,
     max_pending: i64,
+    space: Arc<Space>,
 }
 
 #[derive(Debug)]
 pub enum PublishError {
     /// Too many records wait. The sender has to try again later.
     Full,
+    /// The disk has too little room, for now.
+    NoRoom,
     Store(Error),
 }
 
@@ -34,10 +38,15 @@ impl Bus {
             store,
             published: Arc::new(Notify::new()),
             max_pending: i64::from(max_pending),
+            space: Arc::default(),
         }
     }
 
     pub fn publish(&self, records: &[Raw]) -> Result<Appended, PublishError> {
+        let connectors = records.iter().map(|raw| raw.connector.as_str());
+        if !self.space.takes(connectors) {
+            return Err(PublishError::NoRoom);
+        }
         let mut store = lock(&self.store);
         let pending = store.pending(CONSUMER).map_err(PublishError::Store)?;
         let added = i64::try_from(records.len()).unwrap_or(i64::MAX);
@@ -64,6 +73,11 @@ impl Bus {
     /// Returns after a `publish`, including one before this call.
     pub async fn published(&self) {
         self.published.notified().await;
+    }
+
+    #[must_use]
+    pub fn space(&self) -> &Arc<Space> {
+        &self.space
     }
 
     #[must_use]

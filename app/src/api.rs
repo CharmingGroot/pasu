@@ -134,6 +134,7 @@ pub enum Resource {
     },
     /// What all bundles together are.
     Setup,
+    Storage,
     /// The bundles that a connector can be added from.
     Templates,
     /// The bundle of a connector, with its texts.
@@ -283,6 +284,50 @@ pub struct Overview {
     pub names: Labels,
     #[serde(default)]
     pub automation: Automation,
+    #[serde(default)]
+    pub storage: Room,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Level {
+    #[default]
+    Enough,
+    Low,
+    /// Old events are removed before their time.
+    Clearing,
+    /// The server takes no events.
+    Refusing,
+}
+
+/// The disk of the server.
+#[derive(Clone, Copy, Default, PartialEq, Deserialize)]
+pub struct Room {
+    pub level: Level,
+    /// `None` where the system does not tell.
+    pub free_bytes: Option<u64>,
+    pub disk_bytes: Option<u64>,
+}
+
+#[derive(Clone, PartialEq, Deserialize)]
+pub struct Storage {
+    pub room: Room,
+    pub database: Size,
+    pub oldest_received_at: Option<i64>,
+    pub losses: Vec<Loss>,
+}
+
+#[derive(Clone, Copy, PartialEq, Deserialize)]
+pub struct Size {
+    pub bytes: u64,
+    pub reusable_bytes: u64,
+}
+
+/// Events that were removed or not taken, of one connector.
+#[derive(Clone, PartialEq, Deserialize)]
+pub struct Loss {
+    pub cause: String,
+    pub records: i64,
 }
 
 /// Playbooks that start without a person, and whether all of them are stopped.
