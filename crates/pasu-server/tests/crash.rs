@@ -79,6 +79,7 @@ fn a_killed_server_loses_and_repeats_nothing() {
 
     let mut acknowledged = Vec::new();
     let mut unanswered = Vec::new();
+    let mut storage = Value::Null;
     for round in 0..ROUNDS {
         let server = Server::start(&file("server.yaml"));
         let stop = AtomicBool::new(false);
@@ -103,6 +104,10 @@ fn a_killed_server_loses_and_repeats_nothing() {
                 })
                 .collect();
             std::thread::sleep(Duration::from_millis(150 + 70 * round as u64));
+            // A disk without room is another reason why nothing is acknowledged.
+            if let Some(now) = request(&server.address, "GET /v1/storage", API, "") {
+                storage = now;
+            }
             server.kill();
             stop.store(true, Ordering::Relaxed);
             for sender in senders {
@@ -113,7 +118,11 @@ fn a_killed_server_loses_and_repeats_nothing() {
             }
         });
     }
-    assert!(acknowledged.len() > 100, "{}", acknowledged.len());
+    assert!(
+        acknowledged.len() > 100,
+        "{} acknowledged: {storage}",
+        acknowledged.len()
+    );
 
     // The sender repeats what was not answered, and here all the rest too.
     let server = Server::start(&file("server.yaml"));

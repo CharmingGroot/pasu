@@ -65,6 +65,7 @@ pub enum Resource {
     },
     /// What all bundles together are.
     Setup,
+    Storage,
     /// The bundles that a connector can be added from.
     Templates,
     /// The bundle of a connector, with its texts.
@@ -499,6 +500,7 @@ impl Server {
             }
             Resource::Asset { number } => self.get(&format!("v1/assets/{number}"), &[]),
             Resource::Setup => self.get("v1/setup", &[]),
+            Resource::Storage => self.get("v1/storage", &[]),
             Resource::Templates => self.get("v1/templates", &[]),
             Resource::Bundle { connector } => self.ask(self.bundle(&connector, &[])?),
             Resource::Revisions { connector } => self.ask(self.bundle(&connector, &["revisions"])?),

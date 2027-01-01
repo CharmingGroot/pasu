@@ -11,8 +11,9 @@ use super::opening::{place_of, Place};
 use super::parts::{Icon, Mark, Send};
 use super::setup::on_escape;
 use super::{set_theme, stored_theme, Shared};
-use crate::api::{self, Known, Permission, Problem, Purpose};
+use crate::api::{self, Known, Level, Permission, Problem, Purpose, Resource, Storage};
 use crate::names;
+use crate::text::{day, number, size};
 
 /// The app and the server have the same limits.
 const MIN_PASSWORD: &str = "12";
@@ -187,6 +188,7 @@ const LOOK: Duration = Duration::from_secs(6 * 60 * 60);
 enum Shown {
     Person,
     Version,
+    Storage,
 }
 
 /// The end of the menu: who is signed in, and the version of the app.
@@ -237,6 +239,21 @@ pub fn User(known: RwSignal<Known>) -> impl IntoView {
         });
     };
     view! {
+        {move || {
+            let level = shared.overview.with(|all| all.as_ref().map(|all| all.storage.level));
+            let (bad, name) = match level.unwrap_or_default() {
+                Level::Enough => return None,
+                Level::Low => (false, "디스크 부족"),
+                Level::Clearing => (true, "앞당겨 삭제"),
+                Level::Refusing => (true, "수신 거부"),
+            };
+            Some(view! {
+                <button class="end room" class:bad=bad aria-expanded=move || (open.get() == Some(Shown::Storage)).to_string()
+                    on:click=move |event| press(Shown::Storage, event)>
+                    <Icon path=names::DISK/><span>{name}</span>
+                </button>
+            })
+        }}
         <button class="end" aria-expanded=move || (open.get() == Some(Shown::Person)).to_string()
             on:click=move |event| press(Shown::Person, event)>
             <Icon path=names::USER/><span>{name}</span>
@@ -258,6 +275,12 @@ pub fn User(known: RwSignal<Known>) -> impl IntoView {
                 <NewVersion done=close/>
             </div>
         </Show>
+        <Show when=move || open.get() == Some(Shown::Storage)>
+            <div class="pop who" on:click=|event| event.stop_propagation()>
+                <b>"저장 공간"</b>
+                <Room/>
+            </div>
+        </Show>
         <Show when=move || open.get() == Some(Shown::Person)>
             <div class="pop who" on:click=|event| event.stop_propagation()>
                 <b>{name}</b>
@@ -266,6 +289,7 @@ pub fn User(known: RwSignal<Known>) -> impl IntoView {
                         light.update(|light| *light = !*light);
                         set_theme(light.get_untracked());
                     }>{move || if light.get() { "어두운 테마" } else { "밝은 테마" }}</button>
+                    <button on:click=move |event| press(Shown::Storage, event)>"저장 공간"</button>
                     <button on:click=move |_| changing.set(true)>"비밀번호 변경"</button>
                     <button on:click=leave>"로그아웃"</button>
                 }>
@@ -273,6 +297,64 @@ pub fn User(known: RwSignal<Known>) -> impl IntoView {
                 </Show>
             </div>
         </Show>
+    }
+}
+
+/// The disk of the server, and the events that are no longer there.
+#[component]
+fn Room() -> impl IntoView {
+    let shared = expect_context::<Shared>();
+    let found = RwSignal::new(None::<Result<Storage, Problem>>);
+    Effect::new(move |_| {
+        // Read again with every refresh of the page.
+        shared.tick.track();
+        spawn_local(async move {
+            let answer = api::read(&Resource::Storage).await;
+            found.try_set(Some(answer));
+        });
+    });
+    move || {
+        let storage = match found.get()? {
+            Ok(storage) => storage,
+            Err(problem) => {
+                return Some(view! { <p class="bad" role="alert">{problem.text()}</p> }.into_any())
+            }
+        };
+        let lost = |cause: &str| -> i64 {
+            let of = storage.losses.iter().filter(|one| one.cause == cause);
+            of.map(|one| one.records).sum()
+        };
+        let api::Room {
+            level,
+            free_bytes,
+            disk_bytes,
+        } = storage.room;
+        let used = storage
+            .database
+            .bytes
+            .saturating_sub(storage.database.reusable_bytes);
+        let free = free_bytes.zip(disk_bytes).filter(|(_, disk)| *disk > 0);
+        Some(
+            view! {
+                {free.map(|(free, disk)| {
+                    let used = disk.saturating_sub(free) as f64 / disk as f64 * 100.0;
+                    view! {
+                        <div class="gauge" class:low=level == Level::Low class:full=matches!(level, Level::Clearing | Level::Refusing)>
+                            <i style=format!("width:{used:.1}%")></i>
+                        </div>
+                    }
+                })}
+                <dl>
+                    {free.map(|(free, disk)| view! { <dt>"여유"</dt><dd>{size(free)}" / "{size(disk)}</dd> })}
+                    <dt>"데이터베이스"</dt><dd>{size(used)}</dd>
+                    <dt>"최초 이벤트"</dt><dd>{storage.oldest_received_at.map_or("없음".to_owned(), day)}</dd>
+                    <dt>"기간 지나 삭제"</dt><dd>{number(lost("age"))}</dd>
+                    <dt>"앞당겨 삭제"</dt><dd>{number(lost("space"))}</dd>
+                    <dt>"수신 거부"</dt><dd>{number(lost("refused"))}</dd>
+                </dl>
+            }
+            .into_any(),
+        )
     }
 }
 

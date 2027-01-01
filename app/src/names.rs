@@ -33,6 +33,8 @@ pub const USER: &str = "M12 4a4 4 0 1 0 0 8a4 4 0 0 0 0-8M4.5 20c1-4.5 14-4.5 15
 const HOST: &str = "M4 5h16v10H4zM9 20h6M12 15v5";
 const BELL: &str = "M6 16v-5a6 6 0 0 1 12 0v5l1.5 2h-15zM10 20.5h4";
 pub const EYE: &str = "M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12zM12 9.5a2.5 2.5 0 1 0 0 5a2.5 2.5 0 0 0 0-5";
+pub const DISK: &str =
+    "M4 6.5c0-3.3 16-3.3 16 0s-16 3.3-16 0v11c0 3.3 16 3.3 16 0v-11M4 12c0 3.3 16 3.3 16 0";
 pub const DOWN: &str = "M12 4v11M7.5 10.5L12 15l4.5-4.5M5 20h14";
 pub const CLOCK: &str = "M12 4a8 8 0 1 0 0 16a8 8 0 0 0 0-16M12 8v4.5l3 2";
 pub const CHECK: &str = "M5 12.5l4.5 4.5L19 7.5";

@@ -38,6 +38,18 @@ p.no { padding: 12px; }
 #rail .who .vs b { color: var(--text); }
 #rail .who .vs i { font-style: normal; color: var(--dim); }
 #rail .who > .b { margin: 0 10px 8px; text-align: center; }
+#rail .room { margin-bottom: 2px; animation: come .3s both; }
+#rail .room .i { color: var(--s3); }
+#rail .room.bad .i { color: var(--s4); }
+#rail .room span { white-space: normal; word-break: keep-all; overflow: visible; line-height: 1.25; }
+#rail .room + .end { margin-top: 0; }
+#rail .who .gauge { height: 4px; margin: 10px 10px 2px; border-radius: 2px; background: var(--line); overflow: hidden; }
+#rail .who .gauge i { display: block; height: 100%; border-radius: 2px; background: var(--sub); }
+#rail .who .gauge.low i { background: var(--s3); }
+#rail .who .gauge.full i { background: var(--s4); }
+#rail .who dl { display: grid; grid-template-columns: 1fr auto; gap: 7px 14px; margin: 0; padding: 6px 10px; font-size: 13px; }
+#rail .who dt { color: var(--sub); white-space: nowrap; }
+#rail .who dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
 #rail .who > .bad { margin: 0; padding: 0 10px 10px; }
 #rail .who { display: grid; justify-items: stretch; gap: 2px; width: 250px; padding: 8px; left: 72px; bottom: 16px; }
 #rail .who > b, #rail .who > small { padding: 0 10px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

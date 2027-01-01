@@ -3,6 +3,8 @@
 listen: 127.0.0.1:8787
 database: /data/pasu-server.db
 api_token_file: secrets/api-token
+# Days until a record is removed. The events of a finding stay.
+retention_days: 90
 connectors:
   - bundle: /usr/share/pasu-server/connectors/generic-alert
     token_file: secrets/generic-alert-token

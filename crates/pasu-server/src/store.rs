@@ -5,6 +5,7 @@ mod assets;
 mod automatic;
 mod connectors;
 mod incidents;
+mod retention;
 mod revisions;
 mod runs;
 mod search;
@@ -21,6 +22,7 @@ use crate::event::{Event, Millis, Outcome, Raw, Severity};
 use crate::search::Search;
 pub use automatic::Switch;
 pub use incidents::{IncidentFilter, IncidentTotal, StateCount, Stepped};
+pub use retention::{Cause, Loss, Old, Size, Swept};
 pub use revisions::{Origin, Revision};
 pub use runs::Handled;
 
@@ -89,6 +91,7 @@ const MIGRATIONS: &[&str] = &[
     accounts::TABLES,
     runs::NAMED,
     connectors::TABLES,
+    retention::TABLES,
 ];
 
 #[derive(Debug)]
@@ -875,7 +878,8 @@ impl Store {
     /// Records that `consumer` has not finished.
     pub fn pending(&self, consumer: &str) -> Result<i64, Error> {
         let last = integer(&self.db, "SELECT coalesce(max(seq),0) FROM raw")?;
-        Ok(last - self.progress(consumer)?)
+        // The last ones may have been removed since.
+        Ok((last - self.progress(consumer)?).max(0))
     }
 
     pub fn counts(&self, consumer: &str) -> Result<Counts, Error> {
@@ -1059,6 +1063,7 @@ mod tests {
         MIGRATIONS[8],
         MIGRATIONS[9],
         MIGRATIONS[10],
+        MIGRATIONS[11],
         "ALTER TABLE raw ADD COLUMN note TEXT",
     ];
 
@@ -1115,8 +1120,8 @@ mod tests {
         assert_eq!(store.read_after(0, 9).unwrap().len(), 1);
         drop(store);
 
-        let backup = dir.path().join("db.schema-11.backup");
-        assert!(matches!(Store::open(&path), Err(Error::TooNew(12))));
+        let backup = dir.path().join("db.schema-12.backup");
+        assert!(matches!(Store::open(&path), Err(Error::TooNew(13))));
         assert_eq!(
             Store::open(&backup)
                 .unwrap()
@@ -1146,6 +1151,31 @@ mod tests {
     }
 
     #[test]
+    fn old_records_of_an_earlier_version_go_too() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("db");
+        let mut old = Store::open_with(&path, &MIGRATIONS[..11]).unwrap();
+        old.append(&["a", "b", "c"].map(raw)).unwrap();
+        old.db
+            .execute(
+                "INSERT INTO event SELECT seq,id,1,'login','{}' FROM raw;
+                 INSERT INTO progress VALUES('normalize',3);
+                 INSERT INTO evaluated VALUES(1,9,3);
+                 INSERT INTO finding(rule,rule_version,kind,entity,first_at,last_at)
+                     VALUES('r',1,'k','e',1,1);
+                 INSERT INTO finding_event VALUES(1,2)",
+            )
+            .unwrap();
+        drop(old);
+        let mut store = Store::open(&path).unwrap();
+        let old = Old { until: 5, aged: 5 };
+        assert_eq!(store.sweep(0, old, 9, 9).unwrap().removed, 2);
+        let left = store.read_after(0, 9).unwrap();
+        assert_eq!(left.len(), 1);
+        assert_eq!(left[0].1.id, "b");
+    }
+
+    #[test]
     fn a_failed_upgrade_leaves_the_old_schema() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("db");
@@ -1162,6 +1192,7 @@ mod tests {
             MIGRATIONS[8],
             MIGRATIONS[9],
             MIGRATIONS[10],
+            MIGRATIONS[11],
             "CREATE TABLE extra(x); not sql",
         ];
         assert!(Store::open_with(&path, broken).is_err());

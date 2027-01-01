@@ -109,6 +109,15 @@ impl Correlation {
         self.detector.rules()
     }
 
+    /// How long before the last evaluation an event can still be read.
+    #[must_use]
+    pub fn reach(&self) -> Millis {
+        let window = self.detector.window();
+        window
+            .saturating_add(MAX_DELAY)
+            .saturating_add(self.lateness)
+    }
+
     #[must_use]
     pub fn status(&self) -> Status {
         self.status

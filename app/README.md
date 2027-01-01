@@ -64,7 +64,9 @@ the connector bundles, with the overview. Without a name the id is shown.
 `src/names.rs` has the icons that a bundle can choose from.
 
 The end of the menu shows who is signed in and the version of the app. It opens
-the address of the server, the theme, 비밀번호 변경 and 로그아웃.
+the address of the server, the theme, 저장 공간, 비밀번호 변경 and 로그아웃.
+저장 공간 shows the disk of the server and how many events were removed or
+refused. It is also in the menu while the disk has too little room.
 
 ## Shortcuts
 

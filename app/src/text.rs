@@ -16,6 +16,19 @@ pub fn number(value: i64) -> String {
     out
 }
 
+/// A size as disks are sold: by thousands.
+pub fn size(bytes: u64) -> String {
+    const UNITS: [&str; 5] = ["B", "KB", "MB", "GB", "TB"];
+    let mut value = bytes as f64;
+    let mut unit = 0;
+    while value >= 999.5 && unit + 1 < UNITS.len() {
+        value /= 1000.0;
+        unit += 1;
+    }
+    let digits = usize::from(unit > 0 && value < 9.95);
+    format!("{value:.digits$} {}", UNITS[unit])
+}
+
 fn wide(letter: char) -> f64 {
     match letter {
         ' ' => 4.0,
@@ -171,6 +184,9 @@ mod tests {
         assert_eq!(number(0), "0");
         assert_eq!(number(999), "999");
         assert_eq!(number(1_234_567), "1,234,567");
+        assert_eq!(size(0), "0 B");
+        assert_eq!(size(999_600), "1.0 MB");
+        assert_eq!(size(28_400_000_000), "28 GB");
         assert_eq!(short("connector", 100.0), "connector");
         assert_eq!(short("a long name", 50.0), "a long…");
         assert_eq!(host("build-01.example.com"), "build-01");
