@@ -65,6 +65,8 @@ pub enum Resource {
     },
     /// What all bundles together are.
     Setup,
+    /// The bundles that a connector can be added from.
+    Templates,
     /// The bundle of a connector, with its texts.
     Bundle {
         connector: String,
@@ -91,6 +93,17 @@ pub struct Bundle {
     /// The playbooks that the page showed to start without a person.
     pub automatic: Vec<String>,
     /// Why, if the person said so. An older server does not know it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+}
+
+/// A connector to add. Its name is in its files.
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Added {
+    pub files: Files,
+    /// The playbooks that the page showed to start without a person.
+    pub automatic: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,
 }
@@ -471,6 +484,7 @@ impl Server {
             }
             Resource::Asset { number } => self.get(&format!("v1/assets/{number}"), &[]),
             Resource::Setup => self.get("v1/setup", &[]),
+            Resource::Templates => self.get("v1/templates", &[]),
             Resource::Bundle { connector } => self.ask(self.bundle(&connector, &[])?),
             Resource::Revisions { connector } => self.ask(self.bundle(&connector, &["revisions"])?),
             Resource::Revision { connector, number } => {
@@ -522,6 +536,34 @@ impl Server {
     pub fn apply_bundle(&self, connector: &str, bundle: &Bundle) -> Result<(), Problem> {
         let url = self.bundle(connector, &["revisions"])?;
         self.send(self.agent.post(url.as_str()), bundle)
+    }
+
+    /// Adds a connector. The answer has the token of its sender.
+    pub fn add_connector(&self, added: &Added) -> Result<String, Problem> {
+        let url = self.url("v1/connectors")?;
+        self.answer(self.agent.post(url.as_str()), added)
+            .map_err(|problem| match problem {
+                Problem::Changed => Problem::NameTaken,
+                other => other,
+            })
+    }
+
+    /// Gives an added connector another token, which the answer has.
+    pub fn replace_token(&self, connector: &str) -> Result<String, Problem> {
+        let url = self.bundle(connector, &["token"])?;
+        self.answer(self.agent.post(url.as_str()), &())
+    }
+
+    pub fn remove_connector(&self, connector: &str) -> Result<(), Problem> {
+        let url = self.bundle(connector, &[])?;
+        self.agent
+            .delete(url.as_str())
+            .header("Authorization", format!("Bearer {}", self.token))
+            .call()
+            .map_err(|_| Problem::Unreachable)
+            .and_then(received)
+            .and_then(answered)
+            .map(|_| ())
     }
 
     /// An address below a connector. The name stays one part of the path.
@@ -612,7 +654,7 @@ fn received(mut response: Response<Body>) -> Result<Answer, Problem> {
 
 fn answered((status, body): Answer) -> Result<String, Problem> {
     match status {
-        200 | 201 => Ok(body),
+        200 | 201 | 204 => Ok(body),
         401 => Err(Problem::Session),
         409 => Err(Problem::Changed),
         _ => Err(Problem::Failed),
@@ -750,6 +792,31 @@ pub mod tests {
             "GET /v1/incidents?order=newest&limit=9&kind=a%2Cb&run=none&state=waiting "
         ));
         assert!(asked[3].starts_with("GET /v1/assets?q=a+b "));
+    }
+
+    #[test]
+    fn a_connector_is_added_and_removed() {
+        let (address, asked) = answer(vec![
+            "201 {}", "409 {}", "201 {}", "409 {}", "204 ", "404 {}",
+        ]);
+        let server = Server::new(&address, "a", "t").unwrap();
+        let added = Added {
+            files: [("connector.yaml".to_owned(), "name: b".to_owned())].into(),
+            automatic: vec!["b-c".into()],
+            note: None,
+        };
+        assert!(server.add_connector(&added).is_ok());
+        assert_eq!(server.add_connector(&added), Err(Problem::NameTaken));
+        assert!(server.replace_token("b").is_ok());
+        assert_eq!(server.replace_token("b"), Err(Problem::Changed));
+        assert!(server.remove_connector("b").is_ok());
+        assert_eq!(server.remove_connector("../b"), Err(Problem::Failed));
+        let asked = asked.join().unwrap();
+        assert!(asked[0].starts_with("POST /v1/connectors "));
+        assert!(asked[0].ends_with(r#"{"files":{"connector.yaml":"name: b"},"automatic":["b-c"]}"#));
+        assert!(asked[2].starts_with("POST /v1/connectors/b/token "));
+        assert!(asked[4].starts_with("DELETE /v1/connectors/b "));
+        assert!(asked[5].starts_with("DELETE /v1/connectors/..%2Fb "));
     }
 
     #[test]

@@ -25,6 +25,7 @@ pub mod respond;
 pub mod run;
 pub mod search;
 pub mod setup;
+pub mod shipped;
 pub mod store;
 pub mod token;
 pub mod webhook;

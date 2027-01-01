@@ -9,6 +9,7 @@ use super::{
 };
 use crate::change::{self, New, Refused, Wanted};
 use crate::normalize::Connector;
+use crate::shipped;
 use crate::token::Token;
 
 /// Revisions that a list has.
@@ -19,6 +20,39 @@ fn connector(app: &App, name: &str) -> Result<Arc<Connector>, Failure> {
     let setup = app.current.get();
     let source = setup.sources.get(name).ok_or(NO_CONNECTOR)?;
     Ok(Arc::clone(&source.connector))
+}
+
+/// Where a sender puts its records.
+fn path(connector: &Connector) -> String {
+    let end = if connector.takes_otlp() {
+        "otlp"
+    } else {
+        "records"
+    };
+    format!("/v1/connectors/{}/{end}", connector.name())
+}
+
+/// The bundles that a connector can be added from, with their texts.
+pub(super) async fn templates(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+) -> Result<Response, Failure> {
+    authorize(&app, &headers).await?;
+    let one = |connector: &Connector| {
+        json!({
+            "id": connector.name(),
+            "group": connector.group(),
+            "version": connector.version(),
+            "assets": connector.assets().is_some(),
+            "kinds": connector.kinds(),
+            "path": path(connector),
+            "names": connector.names(),
+            "files": connector.files().texts(),
+        })
+    };
+    // The first time, all of them are read.
+    let all = blocking(move || shipped::connectors().iter().map(one).collect::<Vec<_>>());
+    Ok(Json(all.await?).into_response())
 }
 
 /// Everything but the texts, in one answer.
@@ -46,6 +80,7 @@ pub(super) async fn setup(
                 "kinds": connector.kinds(),
                 "actions": connector.actions().keys().collect::<Vec<_>>(),
                 "added": source.added,
+                "path": path(connector),
                 "has_address": source.actions.is_some(),
                 "files": connector.files().texts().keys().collect::<Vec<_>>(),
                 "revision": revisions.remove(name),

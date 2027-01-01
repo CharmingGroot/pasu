@@ -20,8 +20,10 @@ address must use `https`, except for a
 server on the same computer. The app reads version 1 of the API and says so
 when the server has another one.
 
-The screens never get the token of the session and cannot name an address. They ask the window
-for one of the resources listed in `shell/src/server.rs`.
+The screens never get the token of the session and cannot name an address. They
+ask the window for one of the resources listed in `shell/src/server.rs`. They do
+get the address of the server and the new token of a connector, to show both to
+the person who sets up its sender.
 
 An address can be given on the command line. Then the session is not saved, and
 the app asks for the password at each start.
@@ -49,7 +51,10 @@ pasu-app --address http://127.0.0.1:8787
   how many events would get another kind. 변경 확인 then shows the lines that
   differ, the kinds, rules and playbooks that the change reaches, and those
   playbooks that would start without a person. Nothing is in use before 적용.
-  Earlier versions open as a change of the current one.
+  Earlier versions open as a change of the current one. 커넥터 추가 lists the
+  bundles that come with the server; an added one shows the address and, once,
+  the token for its sender, and when the first record came. 연결 has the address
+  of each connector, and replaces the token of an added one or removes it.
 
 Names and icons of connectors, kinds and rules come from the `names.yaml` of
 the connector bundles, with the overview. Without a name the id is shown.

@@ -7,6 +7,7 @@ use leptos::ev;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 
+use super::adding::{Adding, Connection};
 use super::editor::Editor;
 use super::parts::{Icon, Live};
 use super::search::{Choice, Field, Search, Sign};
@@ -66,6 +67,8 @@ pub struct Settings {
     pub drafts: RwSignal<BTreeMap<String, Draft>>,
     /// Whether the changes are shown instead of the texts.
     pub review: RwSignal<bool>,
+    /// Whether a connector is being added.
+    pub adding: RwSignal<bool>,
 }
 
 impl Settings {
@@ -76,17 +79,29 @@ impl Settings {
             place: RwSignal::new(None),
             drafts: RwSignal::new(BTreeMap::new()),
             review: RwSignal::new(false),
+            adding: RwSignal::new(false),
         }
     }
 
     /// Opens the settings of one thing.
     pub fn choose(self, node: Node) {
+        self.adding.set(false);
         self.list.set(node.stage);
         self.place.set(None);
         self.chosen.set(Some(node));
     }
 
+    /// A connector is gone: another one opens.
+    pub fn forget(self, connector: &str) {
+        self.drafts.update(|drafts| {
+            drafts.remove(connector);
+        });
+        self.chosen.set(None);
+        self.place.set(None);
+    }
+
     pub fn clear(self) {
+        self.adding.set(false);
         self.chosen.set(None);
         self.place.set(None);
         self.drafts.set(BTreeMap::new());
@@ -291,7 +306,10 @@ pub fn Management() -> impl IntoView {
     let tab = move |stage: Stage| {
         view! {
             <button aria-pressed=move || (settings.list.get() == stage).to_string()
-                on:click=move |_| settings.list.set(stage)>{stage_name(stage)}</button>
+                on:click=move |_| {
+                    settings.adding.set(false);
+                    settings.list.set(stage);
+                }>{stage_name(stage)}</button>
         }
     };
     view! {
@@ -302,13 +320,17 @@ pub fn Management() -> impl IntoView {
                 <Search sought=shared.in_setup fields/><Live/>
             </header>
             <aside><Listed setup/></aside>
-            <section class:look=move || settings.review.get()>
-                <Heading setup/>
-                <Flow setup/>
-                <Tabs setup/>
-                <Editor/>
-                <super::applying::Applying setup/>
-            </section>
+            <Show when=move || settings.adding.get() fallback=move || view! {
+                <section class:look=move || settings.review.get()>
+                    <Heading setup/>
+                    <Flow setup/>
+                    <Tabs setup/>
+                    <Editor/>
+                    <super::applying::Applying setup/>
+                </section>
+            }>
+                <section class="adding"><Adding setup/></section>
+            </Show>
         </main>
     }
 }
@@ -458,9 +480,10 @@ fn Listed(setup: Memo<Setup>) -> impl IntoView {
         let (name, icon) = setup.with(|setup| called(shared, setup, &row.node));
         let (node, connector) = (row.node.clone(), row.connector.clone());
         let pressed = move || {
-            settings
-                .chosen
-                .with(|chosen| chosen.as_ref() == Some(&node))
+            !settings.adding.get()
+                && settings
+                    .chosen
+                    .with(|chosen| chosen.as_ref() == Some(&node))
                 && settings
                     .place
                     .with(|place| place.as_ref().is_none_or(|one| one.connector == connector))
@@ -474,6 +497,7 @@ fn Listed(setup: Memo<Setup>) -> impl IntoView {
         view! {
             <button class="fa as" aria-pressed=move || pressed().to_string()
                 on:click=move |_| {
+                    settings.adding.set(false);
                     let found = setup.with_untracked(|setup| place(setup, &row.node));
                     // A kind can be one of several connectors.
                     settings.place.set(found.map(|place| match row.node.stage {
@@ -491,6 +515,10 @@ fn Listed(setup: Memo<Setup>) -> impl IntoView {
         }
     };
     view! {
+        <Show when=move || settings.list.get() == Stage::Connector>
+            <button class="fa as" aria-pressed=move || settings.adding.get().to_string()
+                on:click=move |_| settings.adding.update(|adding| *adding = !*adding)><Icon path=names::ADD/><span>"커넥터 추가"</span></button>
+        </Show>
         {move || groups().into_iter().map(|((_, name), rows)| view! {
             <h3>{name}</h3>
             {rows.into_iter().map(line).collect_view()}
@@ -517,6 +545,15 @@ fn Heading(setup: Memo<Setup>) -> impl IntoView {
         });
         (!own).then_some(place.connector)
     });
+    // The connector, if it is what was chosen.
+    let own = Memo::new(move |_| {
+        let node = settings.chosen.get()?;
+        let of = |setup: &Setup| {
+            let mut all = setup.connectors.iter();
+            all.find(|one| one.id == node.id).cloned()
+        };
+        (node.stage == Stage::Connector).then(|| setup.with(of))?
+    });
     let revision = Memo::new(move |_| settings.with(|draft| draft.revision.clone()));
     let open = RwSignal::new(false);
     super::parts::close_outside(".rv", open);
@@ -527,6 +564,7 @@ fn Heading(setup: Memo<Setup>) -> impl IntoView {
                 let name = shared.connector(&id).0;
                 view! { <button class="u" on:click=move |_| settings.choose(Node::new(Stage::Connector, id.clone()))>{name}</button> }
             })}
+            <Connection one=own/>
             {move || revision.get().map(|revision| view! {
                 <div class="rv">
                     <button aria-expanded=move || open.get().to_string() on:click=move |_| open.update(|open| *open = !*open)>

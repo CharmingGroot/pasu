@@ -87,6 +87,12 @@ All notable changes to pasu are documented here. The format follows
 - **An asset shows the rules that wait with its events.** `GET
   /v1/assets/{number}` has them as `rules`, each with the number of events of
   each kind and the time when the last one stops to count.
+- **A connector is added in the desktop app.** 관리 > 커넥터 추가 lists the
+  bundles that come with the server, with their event types, rules and
+  playbooks. After 추가 it shows the address and, once, the token for the
+  sender, and when the first record came. 연결 of an added connector replaces
+  its token or removes it. `GET /v1/templates` has the bundles, and
+  `GET /v1/setup` names the path of each connector in `path`.
 - **Settings in the desktop app.** The page 관리 edits every file of a connector
   bundle. It checks a change before it is used, shows the file and the line of
   a problem and how the last records would be classified, and opens earlier
