@@ -1,11 +1,13 @@
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
+use std::time::Instant;
 
 use anyhow::{anyhow, bail, Context, Result};
 use clap::{Parser, Subcommand};
 use pasu_server::account::{self, Gate};
 use pasu_server::alert::{self, Alerter};
 use pasu_server::api::{router, App};
+use pasu_server::backup::{self, Backups};
 use pasu_server::bus::{lock, Bus};
 use pasu_server::config::{Config, Start};
 use pasu_server::correlate;
@@ -14,9 +16,9 @@ use pasu_server::health::{self, Health};
 use pasu_server::respond::{self, Responder};
 use pasu_server::retain::{self, Retention};
 use pasu_server::setup::Current;
-use pasu_server::store::{restore, verify, Store};
+use pasu_server::store::{restore, Reader, Store};
 use pasu_server::token::Token;
-use pasu_server::{log, webhook, worker};
+use pasu_server::{log, stamp, webhook, worker};
 use serde_json::json;
 use tokio::sync::{watch, Notify};
 
@@ -56,7 +58,7 @@ enum Command {
         #[arg(long)]
         to: PathBuf,
     },
-    /// Copy the database of a stopped server and check the copy.
+    /// Copy the database, also while a server uses it, and check the copy.
     Backup {
         #[arg(long)]
         config: PathBuf,
@@ -69,7 +71,8 @@ enum Command {
         #[arg(long)]
         config: PathBuf,
     },
-    /// Put a backup where the configuration expects the database.
+    /// Put a backup where the configuration expects the database. The server
+    /// must be stopped. A database that is there stays under another name.
     Restore {
         #[arg(long)]
         config: PathBuf,
@@ -145,10 +148,8 @@ fn main() -> Result<()> {
             Ok(())
         }
         Command::Backup { config, to } => {
-            let database = load(&config)?.database;
-            verify(&database).context("the database")?;
-            Store::open(&database)?.backup(&to)?;
-            Ok(())
+            let reader = Reader::open(&load(&config)?.database).context("the database")?;
+            reader.copy(&to, log::now()).context("the copy")
         }
         Command::Compact { config } => {
             let mut store = Store::open(&load(&config)?.database).context("the database")?;
@@ -157,7 +158,20 @@ fn main() -> Result<()> {
             println!("{before} bytes before, {} after", store.size()?.bytes);
             Ok(())
         }
-        Command::Restore { config, from } => Ok(restore(&from, &load(&config)?.database)?),
+        Command::Restore { config, from } => {
+            let started = Instant::now();
+            let done = restore(&from, &load(&config)?.database, log::now())?;
+            println!(
+                "{} bytes in {:.1} s, records until {}",
+                done.bytes,
+                started.elapsed().as_secs_f64(),
+                stamp::short(done.backup_at)
+            );
+            if let Some(path) = done.replaced {
+                println!("the database that was there: {}", path.display());
+            }
+            Ok(())
+        }
     }
 }
 
@@ -177,6 +191,7 @@ fn token(config: &Config) -> Result<Token> {
 #[tokio::main]
 async fn serve(config: &Config) -> Result<()> {
     let mut store = Store::open(&config.database).context("the database")?;
+    let restored = store.settle_restored(log::now()).context("the backup")?;
     let start = start(config, Some(&store), |_| false)?;
     let heartbeat = config.heartbeat().map_err(|error| anyhow!(error))?;
     let endpoint = config.alerts().map_err(|error| anyhow!(error))?;
@@ -198,6 +213,12 @@ async fn serve(config: &Config) -> Result<()> {
         "listening",
         json!({"address": listener.local_addr()?.to_string()}),
     );
+    if let Some(restored) = restored {
+        log::info(
+            "the database is a backup",
+            json!({"backup_at": restored.backup_at}),
+        );
+    }
     if let Some(first) = first {
         log::info(
             "the first account was added",
@@ -256,12 +277,18 @@ async fn serve(config: &Config) -> Result<()> {
         stopped.clone(),
     ));
     let started_at = log::now();
+    let backups = Arc::new(Backups::default());
+    if let Some(plan) = config.backup() {
+        // Ends by itself: a copy that is not finished is never used.
+        tokio::spawn(backup::run(plan, Arc::clone(&backups), stopped.clone()));
+    }
     let alerter = tokio::spawn(alert::run(
         Arc::new(Alerter {
             store: Arc::clone(&store),
             current: Arc::clone(&current),
             space: Arc::clone(bus.space()),
             health: Arc::clone(&health),
+            backups: Arc::clone(&backups),
             endpoint,
             client: client.clone(),
             started_at,
@@ -282,6 +309,7 @@ async fn serve(config: &Config) -> Result<()> {
         token: token(config)?,
         gate: Gate::default(),
         health,
+        backups,
         started_at,
     });
     axum::serve(listener, router(app))

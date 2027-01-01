@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
-use sqlite::State;
+use sqlite::{Connection, State};
 
 use super::{count, integer, Error, Store, Transaction};
 use crate::event::Millis;
@@ -222,12 +222,7 @@ impl Store {
     }
 
     pub fn size(&self) -> Result<Size, Error> {
-        let number = |sql| Ok::<_, Error>(u64::try_from(integer(&self.db, sql)?).unwrap_or(0));
-        let page = number("PRAGMA page_size")?;
-        Ok(Size {
-            bytes: number("PRAGMA page_count")?.saturating_mul(page),
-            reusable_bytes: number("PRAGMA freelist_count")?.saturating_mul(page),
-        })
+        size(&self.db)
     }
 
     /// Writes the file anew without the room that removed records left. Takes
@@ -237,4 +232,13 @@ impl Store {
         self.db.execute("PRAGMA wal_checkpoint(TRUNCATE)")?;
         Ok(())
     }
+}
+
+pub(super) fn size(db: &Connection) -> Result<Size, Error> {
+    let number = |sql| Ok::<_, Error>(u64::try_from(integer(db, sql)?).unwrap_or(0));
+    let page = number("PRAGMA page_size")?;
+    Ok(Size {
+        bytes: number("PRAGMA page_count")?.saturating_mul(page),
+        reusable_bytes: number("PRAGMA freelist_count")?.saturating_mul(page),
+    })
 }

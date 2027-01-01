@@ -27,6 +27,7 @@ use serde::Deserialize;
 use serde_json::{json, Map, Value};
 
 use crate::ingest::hex;
+use crate::stamp::rfc3339;
 
 /// Of a body, before and after it is decompressed.
 pub const MAX_BODY: usize = 8 * 1024 * 1024;
@@ -445,46 +446,5 @@ fn any(value: AnyValue) -> Value {
         Some(Any::KvlistValue(list)) => Value::Object(attributes(list.values)),
         Some(Any::BytesValue(bytes)) => Value::String(hex(&bytes)),
         _ => Value::Null,
-    }
-}
-
-/// Every `u64` is a time before the year 2555.
-fn rfc3339(nanos: u64) -> String {
-    let (seconds, nanos) = (nanos / 1_000_000_000, nanos % 1_000_000_000);
-    let (days, second) = (seconds / 86_400, seconds % 86_400);
-    // Days of the civil calendar in years that start in March:
-    // https://howardhinnant.github.io/date_algorithms.html#civil_from_days
-    let days = days + 719_468;
-    let (era, day) = (days / 146_097, days % 146_097);
-    let year = (day - day / 1_460 + day / 36_524 - day / 146_096) / 365;
-    let day = day - (365 * year + year / 4 - year / 100);
-    let month = (5 * day + 2) / 153;
-    let day = day - (153 * month + 2) / 5 + 1;
-    let month = if month < 10 { month + 3 } else { month - 9 };
-    let year = year + era * 400 + u64::from(month <= 2);
-    let (hour, minute, second) = (second / 3_600, second / 60 % 60, second % 60);
-    format!("{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}.{nanos:09}Z")
-}
-
-#[cfg(test)]
-mod tests {
-    use super::rfc3339;
-
-    #[test]
-    fn times_are_civil() {
-        for (seconds, text) in [
-            (0, "1970-01-01T00:00:00"),
-            (951_782_399, "2000-02-28T23:59:59"),
-            (951_782_400, "2000-02-29T00:00:00"),
-            (951_868_800, "2000-03-01T00:00:00"),
-            (1_767_225_599, "2025-12-31T23:59:59"),
-            (4_107_542_400, "2100-03-01T00:00:00"),
-        ] {
-            assert_eq!(
-                rfc3339(seconds * 1_000_000_000 + 5),
-                format!("{text}.000000005Z")
-            );
-        }
-        assert_eq!(rfc3339(u64::MAX), "2554-07-21T23:34:33.709551615Z");
     }
 }

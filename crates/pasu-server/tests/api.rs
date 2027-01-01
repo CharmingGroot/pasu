@@ -54,6 +54,7 @@ impl Server {
                 token: Token::new(API).unwrap(),
                 gate: Gate::default(),
                 health: Arc::default(),
+                backups: Arc::default(),
                 started_at: log::now(),
             }),
             _dir: dir,

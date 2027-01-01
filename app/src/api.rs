@@ -295,6 +295,16 @@ pub struct Overview {
     /// Kinds of work that stopped on the server.
     #[serde(default)]
     pub stalled: Vec<String>,
+    /// The newest first.
+    #[serde(default)]
+    pub restorations: Vec<Restoration>,
+}
+
+/// The server was put back to a backup, which has nothing of this time.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+pub struct Restoration {
+    pub backup_at: i64,
+    pub restored_at: i64,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
@@ -324,6 +334,29 @@ pub struct Storage {
     pub database: Size,
     pub oldest_received_at: Option<i64>,
     pub losses: Vec<Loss>,
+    /// `None` also for a server that makes no backups.
+    #[serde(default)]
+    pub backup: Option<Backup>,
+    #[serde(default)]
+    pub restorations: Vec<Restoration>,
+}
+
+/// The copies of the database.
+#[derive(Clone, PartialEq, Deserialize)]
+pub struct Backup {
+    pub count: usize,
+    pub last: Option<Copied>,
+    pub failure: Option<Failure>,
+}
+
+#[derive(Clone, Copy, PartialEq, Deserialize)]
+pub struct Copied {
+    pub at: i64,
+}
+
+#[derive(Clone, PartialEq, Deserialize)]
+pub struct Failure {
+    pub reason: String,
 }
 
 #[derive(Clone, Copy, PartialEq, Deserialize)]

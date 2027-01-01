@@ -1,14 +1,17 @@
 //! The program is killed while it receives and correlates. Every record
-//! that was acknowledged is there once afterwards, in one finding.
+//! that was acknowledged is there once afterwards, in one finding. And a copy of
+//! the database is whole, or not there.
 #![cfg(unix)]
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
+use pasu_server::event::Raw;
+use pasu_server::store::{verify, Store};
 use serde_json::{json, Value};
 
 const API: &str = "api-token-api-token-api-token-api-token";
@@ -64,10 +67,9 @@ fn request(address: &str, head: &str, token: &str, body: &str) -> Option<Value> 
         .then(|| serde_json::from_str(body).ok())?
 }
 
-#[test]
-fn a_killed_server_loses_and_repeats_nothing() {
-    let dir = tempfile::tempdir().unwrap();
-    let file = |name: &str| dir.path().join(name);
+/// Writes a configuration, and returns its path.
+fn configure(dir: &Path) -> PathBuf {
+    let file = |name: &str| dir.join(name);
     std::fs::write(file("api"), API).unwrap();
     std::fs::write(file("sender"), SENDER).unwrap();
     let bundle = Path::new(env!("CARGO_MANIFEST_DIR")).join("connectors/generic-alert");
@@ -76,6 +78,120 @@ fn a_killed_server_loses_and_repeats_nothing() {
         "connectors": [{"bundle": bundle, "token_file": "sender"}],
     });
     std::fs::write(file("server.yaml"), config.to_string()).unwrap();
+    file("server.yaml")
+}
+
+fn command(config: &Path, name: &str, path: [&str; 2]) {
+    let done = Command::new(env!("CARGO_BIN_EXE_pasu-server"))
+        .args([name, "--config"])
+        .arg(config)
+        .args(path)
+        .output()
+        .unwrap();
+    assert!(done.status.success(), "{done:?}");
+}
+
+/// The files of the directory for copies, which may not be there yet.
+fn copies(dir: &Path, end: &str) -> Vec<PathBuf> {
+    let entries = std::fs::read_dir(dir.join("backups"));
+    let paths = entries.into_iter().flatten().map(|one| one.unwrap().path());
+    paths
+        .filter(|path| path.to_str().unwrap().ends_with(end))
+        .collect()
+}
+
+fn wait<T>(what: &str, mut look: impl FnMut() -> Option<T>) -> T {
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        if let Some(found) = look() {
+            return found;
+        }
+        assert!(Instant::now() < deadline, "{what}");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
+#[test]
+fn a_copy_that_was_not_finished_is_never_used() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = configure(dir.path());
+    let record = |number: usize| Raw {
+        id: number.to_string(),
+        connector: "generic-alert".into(),
+        received_at: 1,
+        body: "x".repeat(4000),
+    };
+    let records: Vec<_> = (0..20_000).map(record).collect();
+    let mut store = Store::open(&dir.path().join("db")).unwrap();
+    store.append(&records).unwrap();
+    drop(store);
+    // A whole one from long ago.
+    std::fs::create_dir(dir.path().join("backups")).unwrap();
+    let old = dir.path().join("backups/db.20200101T000000Z.backup");
+    command(&config, "backup", ["--to", old.to_str().unwrap()]);
+
+    let server = Server::start(&config);
+    let partial = wait("no copy began", || copies(dir.path(), ".partial").pop());
+    server.kill();
+    assert!(partial.exists(), "the copy was made before the end");
+    assert_eq!(copies(dir.path(), ".backup"), [old.as_path()]);
+    verify(&old).unwrap();
+
+    let server = Server::start(&config);
+    let new = wait("no copy was made", || {
+        let mut copies = copies(dir.path(), ".backup");
+        copies.retain(|path| *path != old);
+        copies.pop()
+    });
+    verify(&new).unwrap();
+    assert!(copies(dir.path(), ".partial").is_empty());
+    server.kill();
+}
+
+#[test]
+fn a_restored_server_has_what_the_backup_had() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = configure(dir.path());
+    let server = Server::start(&config);
+    for id in 0..6 {
+        post(&server.address, &id.to_string()).unwrap();
+    }
+    let get = |server: &Server, path: &str| {
+        request(&server.address, &format!("GET /v1/{path}"), API, "").unwrap()
+    };
+    wait("no incident", || {
+        (get(&server, "incidents")[0]["event_count"] == 6).then_some(())
+    });
+    let paths = ["incidents", "events", "findings", "setup"];
+    let all = |server: &Server| paths.map(|path| get(server, path));
+    let before = all(&server);
+    let copy = dir.path().join("copy");
+    command(&config, "backup", ["--to", copy.to_str().unwrap()]);
+
+    // Another one after the copy, which is lost.
+    post(&server.address, "later").unwrap();
+    wait("not stored", || {
+        (get(&server, "events").as_array().unwrap().len() == 7).then_some(())
+    });
+    server.kill();
+    command(&config, "restore", ["--from", copy.to_str().unwrap()]);
+
+    let server = Server::start(&config);
+    assert_eq!(all(&server), before);
+    let storage = get(&server, "storage");
+    let gap = &storage["restorations"][0];
+    assert!(gap["backup_at"].as_i64() < gap["restored_at"].as_i64());
+    assert_eq!(get(&server, "overview")["restorations"][0], *gap);
+    // A sender that repeats it fills the gap.
+    assert_eq!(post(&server.address, "later").unwrap()["stored"], 1);
+    server.kill();
+}
+
+#[test]
+fn a_killed_server_loses_and_repeats_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = |name: &str| dir.path().join(name);
+    configure(dir.path());
 
     let mut acknowledged = Vec::new();
     let mut unanswered = Vec::new();

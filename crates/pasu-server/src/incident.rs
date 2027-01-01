@@ -42,6 +42,8 @@ pub enum Actor {
     Program,
     /// A step of a playbook, or the watch after the last one.
     Playbook,
+    /// The server, when it started with a restored backup.
+    Restore,
 }
 
 /// Who changes something, as it is recorded.

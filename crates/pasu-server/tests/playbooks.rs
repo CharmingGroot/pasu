@@ -20,7 +20,7 @@ use pasu_server::ingest::Source;
 use pasu_server::normalize::Connector;
 use pasu_server::respond::{self, Responder};
 use pasu_server::setup::{Current, Setup};
-use pasu_server::store::Store;
+use pasu_server::store::{restore, Reader, Store};
 use pasu_server::token::Token;
 use pasu_server::webhook::{self, Endpoint};
 use pasu_server::worker::step;
@@ -145,6 +145,7 @@ impl Server {
             token: Token::new(API).unwrap(),
             gate: Gate::default(),
             health: Arc::default(),
+            backups: Arc::default(),
             started_at: log::now(),
         });
         Self {
@@ -509,6 +510,72 @@ async fn watched(minute: i64) -> Server {
         .unwrap();
     drop(store);
     server
+}
+
+/// The same server as it was at a copy of its database.
+fn restored(server: Server, now: i64) -> Server {
+    let path = |name: &str| server.dir.path().join(name);
+    let copy = path("copy");
+    Reader::open(&path("db")).unwrap().copy(&copy, now).unwrap();
+    restore(&copy, &path("other"), now).unwrap();
+    let mut store = Store::open(&path("other")).unwrap();
+    let gap = store.settle_restored(now + MINUTE).unwrap().unwrap();
+    assert_eq!((gap.backup_at, gap.restored_at), (now, now + MINUTE));
+    assert_eq!(store.settle_restored(now + 2 * MINUTE).unwrap(), None);
+    assert_eq!(store.restorations().unwrap(), [gap]);
+    *server.app.store.lock().unwrap() = store;
+    server
+}
+
+#[tokio::test]
+async fn nothing_goes_on_by_itself_after_a_backup_was_restored() {
+    let server = Server::new(&[204]).await;
+    server.failures(&["1", "2", "3"], 0);
+    server.approve().await;
+    // The first step is done, the second one was sent, and no answer is known.
+    {
+        let mut store = server.app.store.lock().unwrap();
+        assert_eq!(store.take_steps(9, START).unwrap().len(), 1);
+        let done = webhook::Answer::Done;
+        store.finish_step(1, 1, done, START).unwrap();
+        assert_eq!(store.take_steps(9, START).unwrap().len(), 1);
+    }
+    let server = restored(server, START + MINUTE);
+    let incident = server.incident().await;
+    let run = &incident["runs"][0];
+    assert_eq!(run["state"], "stopped");
+    assert_eq!(run["steps"][1]["state"], "unknown");
+    assert_eq!(incident["incident"]["state"], "waiting");
+    let mut store = server.app.store.lock().unwrap();
+    assert!(store.take_steps(9, i64::MAX).unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_watch_ends_when_a_backup_was_restored() {
+    let server = restored(watched(0).await, START + 5 * MINUTE);
+    server.evaluate(60);
+    let later = START + 60 * MINUTE;
+    let settled = server.app.store.lock().unwrap().settle_runs(later);
+    settled.unwrap();
+    let incident = server.incident().await;
+    assert_eq!(incident["runs"][0]["state"], "stopped");
+    assert_eq!(incident["incident"]["state"], "waiting");
+    let changes = incident["changes"].as_array().unwrap();
+    assert_eq!(changes.last().unwrap()["actor"], "restore");
+}
+
+#[tokio::test]
+async fn an_automatic_playbook_leaves_the_incidents_of_a_restored_backup() {
+    let server = Server::with(&[AUTOMATIC], &[]).await;
+    server.failures(&["1", "2", "3"], 0);
+    let server = restored(server, START + 3 * MINUTE);
+    let automatic = server.app.current.get().playbooks.automatic();
+    let mut store = server.app.store.lock().unwrap();
+    store.set_automatic(&automatic, START + 4 * MINUTE).unwrap();
+    drop(store);
+    assert_eq!(server.automatic(5), 0);
+    server.failures_of("web-02", &["4", "5", "6"], 6);
+    assert_eq!(server.automatic(9), 1);
 }
 
 #[tokio::test]
