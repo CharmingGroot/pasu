@@ -321,6 +321,21 @@ async fn an_open_incident_marks_its_assets() {
     assert_eq!(named(&all, "db-01")["severity"], Value::Null);
     let (_, one) = server.get(&format!("/{}", web["number"])).await;
     assert_eq!(one["incidents"][0]["number"], 1);
+
+    // The incidents of an asset are those with an event about it.
+    for (name, count) in [("web-01.example.com", 1), ("deploy", 1), ("db-01", 0)] {
+        let asset = &named(&all, name)["number"];
+        for path in [
+            "incidents?order=newest&",
+            "incidents?order=severity&",
+            "incidents/groups?",
+            "incidents/groups?q=web&",
+        ] {
+            let (status, found) = server.list(&format!("/v1/{path}asset={asset}")).await;
+            assert_eq!(status, StatusCode::OK, "{found}");
+            assert_eq!(found.as_array().unwrap().len(), count, "{path} {name}");
+        }
+    }
 }
 
 #[tokio::test]

@@ -1,6 +1,6 @@
 //! The events of the period, newest first, narrowed by a search, connector and kind.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use leptos::ev;
 use leptos::prelude::*;
@@ -172,11 +172,7 @@ pub fn Events() -> impl IntoView {
         shared.take_time();
     };
     let fields = Signal::derive(move || {
-        let asset = Field {
-            id: "asset",
-            name: "자산",
-            choices: shared.about.get().into_iter().collect(),
-        };
+        let asset = shared.in_events.asset_field();
         vec![asset, Field::severity("심각도")]
     });
     view! {
@@ -210,6 +206,9 @@ pub fn Events() -> impl IntoView {
     }
 }
 
+/// Values that a column has before it is unfolded.
+const FEW: usize = 8;
+
 /// Values of one column with their number of events. Pressing one again clears it.
 #[component]
 fn Facet(
@@ -242,9 +241,30 @@ fn Facet(
         rows.sort_by_key(|(id, count)| (id.is_empty(), -count));
         rows
     });
+    let whole = RwSignal::new(false);
+    // At least two are folded: the button takes the room of one.
+    let folded = Memo::new(move |_| {
+        rows.with(|rows| {
+            let keep = |id: &String| chosen.with(|chosen| chosen.as_ref() == Some(id));
+            let rest = rows.iter().skip(FEW).filter(|(id, _)| !keep(id));
+            let rest: BTreeSet<_> = rest.map(|(id, _)| id.clone()).collect();
+            if rest.len() > 1 {
+                rest
+            } else {
+                BTreeSet::new()
+            }
+        })
+    });
+    let shown = move || {
+        let mut rows = rows.get();
+        if !whole.get() {
+            folded.with(|folded| rows.retain(|(id, _)| !folded.contains(id)));
+        }
+        rows
+    };
     view! {
         <Show when=move || rows.with(|rows| !rows.is_empty())><h3>{title}</h3></Show>
-        {move || rows.get().into_iter().map(|(id, count)| {
+        {move || shown().into_iter().map(|(id, count)| {
             let (name, icon) = if connector { shared.connector(&id) } else { shared.kind(&id) };
             let pressed = chosen.with(|chosen| chosen.as_ref() == Some(&id));
             view! {
@@ -254,6 +274,11 @@ fn Facet(
                 </button>
             }
         }).collect_view()}
+        {move || folded.with(|folded| !folded.is_empty()).then(|| view! {
+            <button class="fa rest" aria-expanded=move || whole.get().to_string() on:click=move |_| whole.update(|whole| *whole = !*whole)>
+                <Icon path=names::MORE/><span>{move || if whole.get() { "접기".to_owned() } else { format!("그 외 {}개", folded.with(BTreeSet::len)) }}</span>
+            </button>
+        })}
     }
 }
 

@@ -186,6 +186,10 @@ impl Layout {
                 row.y = mix(old.y, row.y, k);
                 row.h = mix(old.h, row.h, k);
                 row.count = count(old.count, row.count, k);
+            } else if let Some(rest) = from.rows.get(&from.slot(*key)) {
+                // It comes out of the row that it was folded into.
+                row.y = mix(rest.y, row.y, k);
+                row.shown = k;
             }
         }
         for head in &mut out.heads {
@@ -201,25 +205,38 @@ impl Layout {
         }
         out
     }
+
+    /// This layout while one of its regions opens, which `whole` has open. The
+    /// lines stay as they are: an open region is alone.
+    pub fn unfold(&self, whole: &Self, k: f64) -> Self {
+        let mut out = Self::mix(self, whole, k);
+        out.height = mix(self.height, whole.height, k);
+        out.bands.clone_from(&self.bands);
+        out.links.clone_from(&self.links);
+        // Lines also end at the rows for the rest, which no list has now.
+        for (key, row) in &self.rows {
+            out.rows.entry(*key).or_insert_with(|| row.clone());
+        }
+        out
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::data::tests::model;
-    use crate::layout::{Frame, Key};
+    use crate::layout::{Frame, Key, Region};
 
     const FRAME: Frame = Frame {
         width: 1376.0,
         height: 620.0,
-        first: [0; 5],
     };
 
     #[test]
     fn a_layout_starts_as_the_old_one_and_ends_as_the_new_one() {
         let (old, new) = (
-            Layout::new(&model(false, 0), FRAME),
-            Layout::new(&model(false, 900), FRAME),
+            Layout::new(&model(false, 0), FRAME, None),
+            Layout::new(&model(false, 900), FRAME, None),
         );
         assert!(Layout::mix(&old, &new, 1.0) == new);
         let start = Layout::mix(&old, &new, 0.0);
@@ -240,11 +257,28 @@ mod tests {
 
     #[test]
     fn what_was_not_there_before_does_not_move() {
-        let new = Layout::new(&model(true, 0), FRAME);
-        let start = Layout::mix(&Layout::new(&model(false, 0), FRAME), &new, 0.0);
+        let new = Layout::new(&model(true, 0), FRAME, None);
+        let start = Layout::mix(&Layout::new(&model(false, 0), FRAME, None), &new, 0.0);
         let key = Key::Rest(0);
         assert_eq!(start.rows[&key].y, new.rows[&key].y);
         assert_eq!(start.rows.len(), new.rows.len());
+    }
+
+    #[test]
+    fn folded_rows_come_out_of_the_row_for_the_rest() {
+        let model = model(true, 0);
+        let folded = Layout::new(&model, FRAME, None);
+        let whole = Layout::whole(&model, FRAME, Region::Connectors);
+        let key = Key::Connector(0);
+        assert_eq!(folded.slot(key), Key::Rest(0));
+        let start = folded.unfold(&whole, 0.01);
+        assert!((start.rows[&key].y - folded.rows[&Key::Rest(0)].y).abs() < 10.0);
+        assert_eq!(start.rows[&key].shown, 0.01);
+        assert!(start.height > folded.height && start.height < whole.height);
+        let end = folded.unfold(&whole, 1.0);
+        assert!(end.left == whole.left && end.height == whole.height);
+        assert!(whole.rows.iter().all(|(key, row)| end.rows[key] == *row));
+        assert_eq!(end.links, folded.links);
     }
 
     #[test]

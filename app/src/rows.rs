@@ -1,10 +1,21 @@
-//! Rows that come while others are read, and events that repeat.
+//! Rows that come while others are read, events that repeat, and the rows that
+//! stay when there is no room for all.
 
-use std::collections::BTreeMap;
+use std::cmp::Reverse;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 
 /// More that wait than this are not kept: the newest page is enough then.
 const KEPT: usize = 500;
+
+/// As many of `ids` as there is room for, those with the most weight. Of the
+/// same weight, the first ones.
+pub fn most<I: Copy + Ord, W: Ord>(ids: &[I], room: usize, weight: impl Fn(I) -> W) -> BTreeSet<I> {
+    let mut ids = ids.to_vec();
+    ids.sort_by_key(|id| Reverse(weight(*id)));
+    ids.truncate(room);
+    ids.into_iter().collect()
+}
 
 /// Rows by number, the newest last. Those that come while a person reads wait
 /// until they are asked for, so that nothing moves.

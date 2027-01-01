@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use crate::api::Event;
 use crate::map::Size;
 use crate::names::SUBJECTS;
+use crate::text::width;
 
 /// What a node takes with the two lines under it, in pixels.
 const ROW: f64 = 84.0;
@@ -15,6 +16,14 @@ const NARROW: f64 = 56.0;
 /// From the sides to the first and the last node: half a name, and two lines.
 const SIDE: f64 = 50.0;
 const END: f64 = 62.0;
+
+/// Half of an icon, and the two lines of a name: from its top to its bottom,
+/// seen from the middle of the node.
+const ICON: f64 = 22.0;
+const BELOW: (f64, f64) = (28.0, 61.0);
+const ABOVE: (f64, f64) = (-58.0, -26.0);
+/// The second line says what the name is, and is not wider than this.
+const FIELD: f64 = 52.0;
 
 /// Where one of several is in a length, evenly apart.
 fn spread(at: usize, count: usize, length: f64, side: f64) -> f64 {
@@ -58,12 +67,84 @@ pub struct Graph {
     pub width: f64,
     /// Room for a name.
     pub room: f64,
+    /// From one column to the next.
+    across: f64,
+}
+
+impl Node {
+    /// Half of the width of its name, and the top and the bottom.
+    fn text(&self, room: f64) -> (f64, f64, f64) {
+        let (top, bottom) = if self.above { ABOVE } else { BELOW };
+        let half = width(&self.name).min(room).max(FIELD) / 2.0;
+        (half, self.y + top, self.y + bottom)
+    }
+
+    fn name_over_name(&self, other: &Self, room: f64) -> bool {
+        let (one, two) = (self.text(room), other.text(room));
+        (self.x - other.x).abs() < one.0 + two.0 && one.1 < two.2 && two.1 < one.2
+    }
+
+    fn name_over_icon(&self, other: &Self, room: f64) -> bool {
+        let (half, top, bottom) = self.text(room);
+        (self.x - other.x).abs() < half + ICON && top < other.y + ICON && other.y - ICON < bottom
+    }
 }
 
 impl Graph {
     /// The size is that of its place, so text keeps its size in a small one.
+    /// Where names would be over each other, a column has fewer nodes.
     pub fn new(events: &[Event], size: Size) -> Self {
         let most = (((size.height - 2.0 * END) / ROW) as usize + 1).clamp(2, MAX_ROWS);
+        let mut most = [most; SUBJECTS.len()];
+        loop {
+            let mut graph = Self::of(events, size, &most);
+            let Some(pair) = graph.place_names() else {
+                return graph;
+            };
+            let rows = |field: usize| graph.nodes.iter().filter(|one| one.field == field).count();
+            let [one, other] = pair;
+            let long = if rows(other) > rows(one) { other } else { one };
+            if rows(long) <= 2 {
+                // Names in their own column are clear of the others.
+                graph.room = graph.room.min(graph.across - ICON);
+                return graph;
+            }
+            most[long] = rows(long) - 1;
+        }
+    }
+
+    /// Puts each name on the side where it is clear of what is there. Gives two
+    /// fields whose names are over each other when neither side is.
+    fn place_names(&mut self) -> Option<[usize; 2]> {
+        for at in 0..self.nodes.len() {
+            let first = self.nodes[at].above;
+            let hit = |above: bool| {
+                let node = Node {
+                    above,
+                    ..self.nodes[at].clone()
+                };
+                let mut others = self.nodes.iter().enumerate().filter(|(i, _)| *i != at);
+                // Those behind it have no place for their name yet.
+                let hits = |(i, other): (usize, &Node)| {
+                    node.name_over_icon(other, self.room)
+                        || i < at
+                            && (other.name_over_icon(&node, self.room)
+                                || node.name_over_name(other, self.room))
+                };
+                others.find(|one| hits(*one)).map(|(_, other)| other.field)
+            };
+            let Some(other) = hit(first) else {
+                continue;
+            };
+            if hit(!first).is_some() {
+                return Some([self.nodes[at].field, other]);
+            }
+            self.nodes[at].above = !first;
+        }
+        None
+    }
+
+    fn of(events: &[Event], size: Size, most: &[usize]) -> Self {
         // Each field with its values, in the order of the events.
         let mut columns: Vec<(usize, Vec<Value>)> = Vec::new();
         for (field, (id, ..)) in SUBJECTS.iter().enumerate() {
@@ -77,8 +158,8 @@ impl Graph {
                     None => values.push((value.to_owned(), vec![at])),
                 }
             }
-            if values.len() > most {
-                let rest = values.split_off(most - 1);
+            if values.len() > most[field] {
+                let rest = values.split_off(most[field] - 1);
                 let name = format!("그 외 {}개", rest.len());
                 let mut places: Vec<_> = rest.into_iter().flat_map(|(_, places)| places).collect();
                 places.sort_unstable();
@@ -98,6 +179,7 @@ impl Graph {
         let close = across < APART;
         let mut graph = Self {
             width,
+            across,
             room: (if close { 2.0 * across } else { across } - 4.0).min(150.0),
             ..Self::default()
         };
@@ -202,5 +284,38 @@ mod tests {
             .nodes
             .iter()
             .all(|node| !node.above));
+    }
+
+    #[test]
+    fn no_name_is_over_another_or_over_an_icon() {
+        // Columns of different lengths, with long names.
+        let events: Vec<_> = (0..9)
+            .map(|i| {
+                event(&format!(
+                    r#"{{"host":"build-machine-0{}","user":"deploy-{}","src_ip":"203.0.113.{}","dst_ip":"198.51.100.{}"}}"#,
+                    i % 2, i % 3, 100 + i, 140 + i % 4
+                ))
+            })
+            .collect();
+        for width in (300..1000).step_by(20) {
+            for height in (260..700).step_by(20) {
+                let size = Size {
+                    width: f64::from(width),
+                    height: f64::from(height),
+                };
+                let graph = Graph::new(&events, size);
+                let room = graph.room;
+                for (at, one) in graph.nodes.iter().enumerate() {
+                    for other in graph.nodes.iter().skip(at + 1) {
+                        let over = one.name_over_name(other, room)
+                            || one.name_over_icon(other, room)
+                            || other.name_over_icon(one, room);
+                        assert!(!over, "{size:?}: {} and {}", one.name, other.name);
+                    }
+                }
+                let events: usize = graph.nodes.iter().map(|node| node.events.len()).sum();
+                assert_eq!(events, 36);
+            }
+        }
     }
 }

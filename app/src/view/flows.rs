@@ -8,11 +8,11 @@ use leptos::prelude::*;
 use super::moving::Spread;
 use super::Shared;
 use crate::layout::{
-    bars, Columns, Frame, Key, Layout, Region, Row, REST_KINDS, REST_RULES, RULE_GAP,
+    bars, Columns, Frame, Key, Layout, Region, Row, REST_KINDS, REST_RULES, RULE_GAP, TOP,
 };
 use crate::motion::{light, mix, Moment, Ribbon};
 use crate::names;
-use crate::text::{number, short, time};
+use crate::text::{middle, number, short, time, width as wide_of};
 
 const MAX_ICONS: usize = 3;
 /// The size of the mark of a state.
@@ -101,6 +101,13 @@ pub fn Flows(act: Act) -> impl IntoView {
         }
     };
     let away = move |own: Option<Region>| move || part(own)() == 0.0;
+    let open = move || {
+        REGIONS
+            .map(|one| spread.of(one))
+            .into_iter()
+            .fold(0.0, f64::max)
+    };
+    let height = move || layout.with(|layout| layout.height);
     // A new result counts when it has reached the incidents.
     let counts = Memo::new(move |before: Option<&[i64; 3]>| match before {
         Some(before) if !moment.get().risen() => *before,
@@ -124,7 +131,17 @@ pub fn Flows(act: Act) -> impl IntoView {
         matches!(rule, Key::Rule(_)).then(|| act.outs.with(|outs| part_of(outs, rule, state)))
     };
     view! {
-        <svg class="f" viewBox=move || format!("0 0 {} {}", frame.get().width, frame.get().height)>
+        <div class="pic" class:open=move || { open() > 0.0 }>
+        // The names stay when the rows of an open region go below them.
+        <svg class="f top" viewBox=move || format!("0 0 {} {TOP}", frame.get().width) style:height=format!("{TOP}px")>
+            <rect width="100%" height="100%" fill="var(--bg)" opacity=open/>
+            <Title act region=Region::Connectors x=Signal::derive(move || cols.get().connectors) end=Signal::derive(move || cols.get().kinds - 14.0)/>
+            <Title act region=Region::Kinds x=Signal::derive(move || cols.get().kinds) end=Signal::derive(move || cols.get().kinds_end)/>
+            <Title act region=Region::Rules x=Signal::derive(move || cols.get().rules) end=Signal::derive(move || cols.get().incidents)/>
+            <Title act region=Region::Incidents x=Signal::derive(move || cols.get().incidents + 24.0)
+                end=Signal::derive(move || frame.get().width.max(cols.get().incidents + 150.0) - 8.0)/>
+        </svg>
+        <svg class="f" viewBox=move || format!("0 0 {} {}", frame.get().width, height()) style:height=move || format!("{}px", height())>
             <defs>
                 <pattern id="hatch" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
                     <rect width="2" height="6" fill="var(--dim)"/>
@@ -134,11 +151,6 @@ pub fn Flows(act: Act) -> impl IntoView {
             <rect x=move || cols.get().kinds - 14.0 width=move || cols.get().kinds_end - cols.get().kinds + 14.0 height="100%" fill="var(--rail)"/>
             <rect x=move || cols.get().incidents width="100%" height="100%" fill="var(--rail)"/>
             </g>
-            <Title act region=Region::Connectors x=Signal::derive(move || cols.get().connectors) end=Signal::derive(move || cols.get().kinds - 14.0)/>
-            <Title act region=Region::Kinds x=Signal::derive(move || cols.get().kinds) end=Signal::derive(move || cols.get().kinds_end)/>
-            <Title act region=Region::Rules x=Signal::derive(move || cols.get().rules) end=Signal::derive(move || cols.get().incidents)/>
-            <Title act region=Region::Incidents x=Signal::derive(move || cols.get().incidents + 24.0)
-                end=Signal::derive(move || frame.get().width.max(cols.get().incidents + 150.0) - 8.0)/>
             <g opacity=part(None) class:gone=away(None)>
             <For each=move || layout.with(|layout| layout.bands.keys().copied().collect::<Vec<_>>()) key=|key| *key let:key>
                 {
@@ -230,6 +242,7 @@ pub fn Flows(act: Act) -> impl IntoView {
             </For>
             </g>
         </svg>
+        </div>
     }
 }
 
@@ -466,35 +479,30 @@ impl Act {
         Memo::new(move |_| layout.with(|layout| layout.rows.get(&key).cloned()))
     }
 
-    /// Moves the list a row belongs to.
-    fn turn(self, key: Key, group: usize, rows: isize) {
-        let list = match key {
-            Key::Kind(_) | Key::Unclassified => REST_KINDS,
-            Key::Rule(_) => REST_RULES,
-            Key::Rest(list) => list,
-            Key::Connector(_) => group,
-            Key::State(_) => return,
-        };
-        let hidden = self.layout.with_untracked(|layout| layout.hidden[list]);
-        let first = self.frame.with_untracked(|frame| frame.first[list]);
-        let next = first.saturating_add_signed(rows).min(hidden);
-        if next != first {
-            self.frame.update(|frame| frame.first[list] = next);
-        }
+    /// The open row, or the one that it was folded into.
+    fn is_open(self, key: Key) -> bool {
+        let open = self.open.get();
+        open.is_some_and(|open| self.layout.with(|layout| layout.slot(open)) == key)
     }
 
-    /// Opens a row, or closes it when it is open.
+    /// Opens a row, or closes it when it is open. The row for the rest opens
+    /// its region, which has them all.
     fn press(self, key: Key) {
-        match key {
-            Key::Rest(list) => {
-                let end = self.layout.with_untracked(|layout| layout.hidden[list]);
-                let first = self.frame.with_untracked(|frame| frame.first[list]);
-                self.turn(key, 0, if first >= end { -(end as isize) } else { 5 });
-            }
-            _ => self
-                .open
-                .update(|open| *open = (*open != Some(key)).then_some(key)),
+        if let Key::Rest(_) = key {
+            self.wide.set(Some(region_of(key)));
+            return;
         }
+        self.open
+            .update(|open| *open = (*open != Some(key)).then_some(key));
+    }
+}
+
+fn region_of(key: Key) -> Region {
+    match key {
+        Key::Kind(_) | Key::Unclassified | Key::Rest(REST_KINDS) => Region::Kinds,
+        Key::Rule(_) | Key::Rest(REST_RULES) => Region::Rules,
+        Key::Connector(_) | Key::Rest(_) => Region::Connectors,
+        Key::State(_) => Region::Incidents,
     }
 }
 
@@ -502,15 +510,9 @@ impl Act {
 /// that opens and closes it.
 #[component]
 fn Title(act: Act, region: Region, x: Signal<f64>, end: Signal<f64>) -> impl IntoView {
-    let Act { wide, open, .. } = act;
+    let Act { wide, .. } = act;
     let pressed = move || wide.get() == Some(region);
-    let toggle = move || {
-        // The drawer of a connector would cover what opens.
-        if matches!(open.get_untracked(), Some(Key::Connector(_))) {
-            open.set(None);
-        }
-        wide.update(|wide| *wide = (*wide != Some(region)).then_some(region));
-    };
+    let toggle = move || wide.update(|wide| *wide = (*wide != Some(region)).then_some(region));
     let left = move |own: bool| {
         let others = REGIONS.into_iter().filter(|one| !own || *one != region);
         (1.0 - 1.5 * others.map(|one| act.spread.of(one)).fold(0.0, f64::max)).max(0.0)
@@ -615,11 +617,7 @@ fn Item(
     let row = act.row(key);
     let get = move |of: fn(&Row) -> f64| row.with(|row| row.as_ref().map_or(0.0, of));
     let one_line = move || get(|row| row.h) < 41.0;
-    let region = match key {
-        Key::Kind(_) | Key::Unclassified | Key::Rest(REST_KINDS) => Region::Kinds,
-        Key::Rule(_) | Key::Rest(REST_RULES) => Region::Rules,
-        _ => Region::Connectors,
-    };
+    let region = region_of(key);
     let rule = region == Region::Rules;
     let wide = Memo::new(move |_| act.spread.of(region));
     let cells = move || Cells::new(region, act.spread.columns.get());
@@ -677,9 +675,19 @@ fn Item(
             silent.or(row.held.then_some((names::STOPPED, "전송 대기")))
         })
     });
+    // The number of a low row is beside its name.
+    let counted = Memo::new(move |_| {
+        row.with(|row| {
+            row.as_ref()
+                .map_or(0.0, |row| wide_of(&number(row.count as i64)))
+        })
+    });
     let room = move || {
-        let beside = if one_line() { 60.0 } else { 12.0 }
-            + if small() { 66.0 } else { 0.0 }
+        let beside = if one_line() {
+            20.0 + counted.get().max(40.0)
+        } else {
+            12.0
+        } + if small() { 66.0 } else { 0.0 }
             + if trouble.get().is_some() { 22.0 } else { 0.0 };
         let closed = width.get() - text.get() - beside;
         let open = cells().name - text.get();
@@ -711,25 +719,21 @@ fn Item(
     };
     let closed = move || 1.0 - wide.get();
     view! {
-        <g class="k" class:fade=faded class:on=move || act.open.get() == Some(key) tabindex="0" role="button"
-            aria-pressed=move || (act.open.get() == Some(key)).to_string()
+        <g class="k" class:fade=faded class:on=move || act.is_open(key) opacity=move || get(|row| row.shown) tabindex="0" role="button"
+            aria-pressed=move || act.is_open(key).to_string()
             aria-label=move || row.with(|row| row.as_ref().map(|row| format!("{} {}", row.name, number(row.count as i64))))
             transform=move || format!("translate({:.1} {:.1})", x.get(), get(|row| row.y))
             style:color=move || format!("var(--g{},var(--text))", row.with(|row| row.as_ref().map_or(3, |row| row.group)))
             on:mouseenter=move |_| act.hover.set(Some(key))
             on:mouseleave=move |_| act.hover.set(None)
-            on:wheel=move |event| {
-                let group = row.with_untracked(|row| row.as_ref().map_or(0, |row| row.group));
-                act.turn(key, group, if event.delta_y() > 0.0 { 1 } else { -1 });
-            }
             on:keydown=move |event| if event.key() == "Enter" { act.press(key) }
             on:click=move |event| { event.stop_propagation(); act.press(key) }>
-            <rect class="hit" x="-10" rx="6" y=move || -get(|row| row.h) / 2.0 + 1.0 height=move || get(|row| row.h) - 2.0
+            <rect class="hit" x="-10" rx="6" y=move || -get(|row| row.h) / 2.0 + 1.0 height=move || (get(|row| row.h) - 2.0).max(0.0)
                 width=move || width.get() + if rule { 14.0 } else { 5.0 }/>
-            <rect class="mk" x="-10" width="3.5" rx="1.75" y=move || -get(|row| row.h) / 2.0 + 3.0 height=move || get(|row| row.h) - 6.0/>
+            <rect class="mk" x="-10" width="3.5" rx="1.75" y=move || -get(|row| row.h) / 2.0 + 3.0 height=move || (get(|row| row.h) - 6.0).max(0.0)/>
             {icons}
             <text class="t" x=text y=move || if one_line() { 5.0 } else if rule { -3.0 } else { -3.0 + 8.0 * wide.get() }>
-                {move || row.with(|row| row.as_ref().map(|row| short(&row.name, room())))}
+                {move || row.with(|row| row.as_ref().map(|row| middle(&row.name, room())))}
             </text>
             <text class="s" opacity=closed text-anchor=move || if one_line() { "end" } else { "start" }
                 x=move || if one_line() { width.get() - 12.0 - if small() { 66.0 } else { 0.0 } } else { text.get() }
@@ -757,7 +761,7 @@ fn Item(
             {move || trouble.get().map(|(icon, name)| view! {
                 <g role="img" aria-label=name style:color="var(--bad)">
                     <path class="st" d=icon transform=move || {
-                        let (x, y) = if one_line() { (width.get() - 66.0, -8.0) } else { (width.get() - 34.0, 2.0) };
+                        let (x, y) = if one_line() { (width.get() - 34.0 - counted.get().max(32.0), -8.0) } else { (width.get() - 34.0, 2.0) };
                         let k = wide.get();
                         format!("translate({:.0} {:.0}) scale(.66)", x + (cells().name - 4.0 - x) * k, y + (-8.0 - y) * k)
                     }/>

@@ -121,6 +121,8 @@ pub enum Resource {
         period: Option<Period>,
         /// Leaves out open ones without an event since then.
         active: Option<Period>,
+        /// The number of the asset that an event of them is about.
+        asset: Option<String>,
         /// The most severe first instead of the newest, without `before`.
         worst_first: bool,
         before: Option<i64>,
@@ -134,6 +136,7 @@ pub enum Resource {
         run: Option<String>,
         verdict: Option<String>,
         q: Option<String>,
+        asset: Option<String>,
         period: Period,
         active: Option<Period>,
     },
@@ -186,6 +189,7 @@ impl Resource {
             rule: None,
             period: None,
             active: None,
+            asset: None,
             worst_first: false,
             before: None,
             limit,
@@ -270,7 +274,6 @@ pub struct AssetStory {
     pub records: Vec<AssetRecord>,
     /// The assets that fail with it.
     pub affected: Vec<i64>,
-    pub incidents: Vec<Incident>,
     /// An older server does not say them.
     #[serde(default)]
     pub rules: Vec<Watched>,

@@ -77,8 +77,6 @@ pub struct Shared {
     /// The filters of the event list. An empty kind is an event without one.
     pub connector: RwSignal<Option<String>>,
     pub kind: RwSignal<Option<String>>,
-    /// The asset that the event list can be narrowed to.
-    pub about: RwSignal<Option<Choice>>,
     /// What the lists are searched for.
     pub in_events: Sought,
     pub in_incidents: Sought,
@@ -123,7 +121,6 @@ impl Shared {
             tip: RwSignal::new(None),
             connector: RwSignal::new(None),
             kind: RwSignal::new(None),
-            about: RwSignal::new(None),
             in_events: Sought::new(),
             in_incidents: Sought::new(),
             in_assets: Sought::new(),
@@ -197,14 +194,12 @@ impl Shared {
         self.connector.set(connector);
         self.kind.set(kind);
         self.in_events.clear();
-        self.about.set(None);
         self.page.set(Page::Events);
     }
 
     pub fn show_events_of(self, asset: Choice, kind: Option<String>) {
         self.show_events(None, kind);
-        self.in_events.choose("asset", &asset.id);
-        self.about.set(Some(asset));
+        self.in_events.about(asset);
     }
 
     pub fn show_incidents(self, state: State) {
@@ -214,6 +209,13 @@ impl Shared {
         self.state.set(state);
         self.incident.set(None);
         self.page.set(Page::Incidents);
+    }
+
+    /// The open incidents of one asset.
+    pub fn show_incidents_of(self, asset: Choice, state: State, group: Option<OpenGroup>) {
+        self.show_incidents(state);
+        self.in_incidents.about(asset);
+        self.group.set(group);
     }
 
     /// Changes the list of the incident page to another state.

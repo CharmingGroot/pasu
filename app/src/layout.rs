@@ -6,6 +6,7 @@ use std::fmt::Write;
 use crate::data::Model;
 use crate::motion::{mix, Ribbon};
 use crate::names;
+use crate::rows::most;
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub enum Key {
@@ -57,6 +58,8 @@ pub struct Row {
     pub held: bool,
     /// It got something since the last answer.
     pub grew: bool,
+    /// How much of it is there, from 0 to 1, while it joins the others.
+    pub shown: f64,
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -77,8 +80,6 @@ pub struct Layout {
     pub heads: Vec<(usize, f64, u64)>,
     pub bands: BTreeMap<(Key, Key), Band>,
     pub height: f64,
-    /// Rows a list can still move, by list.
-    pub hidden: [usize; 5],
     slots: BTreeMap<Key, Key>,
     /// Kinds and the rules that read them.
     pub links: BTreeSet<(Key, Key)>,
@@ -90,16 +91,34 @@ pub struct Layout {
 pub struct Frame {
     pub width: f64,
     pub height: f64,
-    /// First row shown, by list.
-    pub first: [usize; 5],
 }
 
 pub const TOP: f64 = 50.0;
 const HEAD: f64 = 26.0;
 const TIGHT: f64 = 25.0;
+const LOW: f64 = 24.0;
+/// Rows of an open region are not lower than this, and the page scrolls.
+const ROOMY: f64 = 38.0;
+const ROOMY_RULE: f64 = 50.0;
 
 impl Layout {
-    pub fn new(model: &Model, frame: Frame) -> Self {
+    /// A list has as many rows as there is room for, and one for the rest.
+    /// What was shown `before` stays, unless another has clearly more: two rows
+    /// with nearly the same number would take turns.
+    pub fn new(model: &Model, frame: Frame, before: Option<&Self>) -> Self {
+        Self::build(model, frame, None, before)
+    }
+
+    /// The same with one region that has all its rows, and is as high as they
+    /// need.
+    pub fn whole(model: &Model, frame: Frame, open: Region) -> Self {
+        Self::build(model, frame, Some(open), None)
+    }
+
+    fn build(model: &Model, frame: Frame, open: Option<Region>, before: Option<&Self>) -> Self {
+        let shown = |key: Key| before.is_some_and(|before| before.rows.contains_key(&key));
+        let about = |count: u64, key: Key| count * if shown(key) { 5 } else { 4 };
+        let whole = |region: Region| open == Some(region);
         let groups: Vec<Vec<usize>> = (0..3)
             .map(|g| {
                 (0..model.connectors.len())
@@ -108,7 +127,7 @@ impl Layout {
             })
             .collect();
         let height = frame.height;
-        let room = height - TOP - 24.0;
+        let room = height - TOP - LOW;
         let mut out = Self {
             height,
             ..Self::default()
@@ -127,19 +146,33 @@ impl Layout {
 
         // Connectors, one list for each group.
         let slots = ((room - 3.0 * HEAD) / TIGHT) as usize;
-        let caps = share(&groups.iter().map(Vec::len).collect::<Vec<_>>(), slots);
+        let sizes: Vec<_> = groups.iter().map(Vec::len).collect();
+        let caps = match whole(Region::Connectors) {
+            true => sizes,
+            false => share(&sizes, slots),
+        };
         let drawn: usize = groups
             .iter()
             .zip(&caps)
             .map(|(g, cap)| g.len().min(*cap))
             .sum();
         let step = ((room - 3.0 * HEAD) / drawn.max(1) as f64).min(58.0);
+        let step = match whole(Region::Connectors) {
+            true => step.max(ROOMY),
+            false => step,
+        };
+        let weight = |i: usize| {
+            (
+                model.connectors[i].silent,
+                about(sums[i], Key::Connector(i)),
+            )
+        };
         let mut y = TOP;
         for (g, members) in groups.iter().enumerate() {
             out.heads
                 .push((g, y + 13.0, members.iter().map(|i| sums[*i]).sum()));
             y += HEAD;
-            for (key, ids) in out.fold(members, caps[g], g, frame.first[g], Key::Connector) {
+            for (key, ids) in out.fold(members, caps[g], g, weight, Key::Connector) {
                 let one = &model.connectors[ids[0]];
                 out.push(Row {
                     key,
@@ -156,16 +189,22 @@ impl Layout {
                     silent: ids.len() == 1 && one.silent,
                     held: ids.len() == 1 && one.held,
                     grew: false,
+                    shown: 1.0,
                 });
                 out.left.push(key);
                 y += step;
             }
         }
+        out.height = out.height.max(y + LOW);
 
         let all: Vec<_> = (0..model.kinds.len()).collect();
-        let cap = (room / TIGHT) as usize - 1;
-        let shown = out.fold(&all, cap, REST_KINDS, frame.first[REST_KINDS], Key::Kind);
-        let step = (room / (shown.len() + 1) as f64).min(58.0);
+        let (cap, least) = match whole(Region::Kinds) {
+            true => (all.len(), ROOMY),
+            false => ((room / TIGHT) as usize - 1, 0.0),
+        };
+        let weight = |i: usize| about(kinds[i], Key::Kind(i));
+        let shown = out.fold(&all, cap, REST_KINDS, weight, Key::Kind);
+        let step = (room / (shown.len() + 1) as f64).min(58.0).max(least);
         for (i, (key, ids)) in shown.into_iter().enumerate() {
             let one = &model.kinds[ids[0]];
             out.push(Row {
@@ -183,6 +222,7 @@ impl Layout {
                 silent: false,
                 held: false,
                 grew: false,
+                shown: 1.0,
             });
             out.kinds.push(key);
         }
@@ -197,18 +237,26 @@ impl Layout {
             silent: false,
             held: false,
             grew: false,
+            shown: 1.0,
         });
         out.kinds.push(Key::Unclassified);
+        out.height = out.height.max(TOP + step * out.kinds.len() as f64 + LOW);
 
         let all: Vec<_> = (0..model.rules.len()).collect();
-        let shown = out.fold(
-            &all,
-            (room / 30.0) as usize,
-            REST_RULES,
-            frame.first[REST_RULES],
-            Key::Rule,
-        );
-        let step = (room / shown.len().max(1) as f64).min(94.0);
+        let (cap, least) = match whole(Region::Rules) {
+            true => (all.len(), ROOMY_RULE),
+            false => ((room / 30.0) as usize, 0.0),
+        };
+        let weight = |i: usize| {
+            let rule = &model.rules[i];
+            let open = rule.incidents[0] + rule.incidents[1];
+            (
+                about(open, Key::Rule(i)),
+                about(rule.findings, Key::Rule(i)),
+            )
+        };
+        let shown = out.fold(&all, cap, REST_RULES, weight, Key::Rule);
+        let step = (room / shown.len().max(1) as f64).min(94.0).max(least);
         for (i, (key, ids)) in shown.into_iter().enumerate() {
             let one = &model.rules[ids[0]];
             out.push(Row {
@@ -226,6 +274,7 @@ impl Layout {
                 silent: false,
                 held: false,
                 grew: ids.iter().any(|i| model.rules[*i].grew),
+                shown: 1.0,
             });
             out.rules.push(key);
             for kind in ids.iter().flat_map(|i| &model.rules[*i].kinds) {
@@ -239,6 +288,7 @@ impl Layout {
                 }
             }
         }
+        out.height = out.height.max(TOP + step * out.rules.len() as f64 + LOW);
         out.ribbons(model);
         out
     }
@@ -312,32 +362,25 @@ impl Layout {
         self.rows.insert(row.key, row);
     }
 
-    fn fold(
+    /// The members that there is room for, those with the most weight, and one
+    /// row for the others. They keep their order.
+    fn fold<W: Ord>(
         &mut self,
         members: &[usize],
         cap: usize,
         list: usize,
-        first: usize,
+        weight: impl Fn(usize) -> W,
         key: fn(usize) -> Key,
     ) -> Vec<(Key, Vec<usize>)> {
         if members.len() <= cap {
             return members.iter().map(|i| (key(*i), vec![*i])).collect();
         }
-        let cap = cap.max(2) - 1;
-        self.hidden[list] = members.len() - cap;
-        let first = first.min(self.hidden[list]);
-        let mut rows: Vec<_> = members[first..first + cap]
-            .iter()
-            .map(|i| (key(*i), vec![*i]))
-            .collect();
-        let rest: Vec<_> = members[..first]
-            .iter()
-            .chain(&members[first + cap..])
-            .copied()
-            .collect();
+        let chosen = most(members, cap.max(2) - 1, weight);
+        let (shown, rest): (Vec<_>, Vec<_>) = members.iter().partition(|i| chosen.contains(i));
         for i in &rest {
             self.slots.insert(key(*i), Key::Rest(list));
         }
+        let mut rows: Vec<_> = shown.into_iter().map(|i| (key(i), vec![i])).collect();
         rows.push((Key::Rest(list), rest));
         rows
     }
@@ -531,7 +574,7 @@ fn share(sizes: &[usize], slots: usize) -> Vec<usize> {
 
 fn name(one: &str, ids: &[usize]) -> String {
     if ids.len() > 1 {
-        format!("다른 {}개 보기", ids.len())
+        format!("그 외 {}개", ids.len())
     } else {
         one.to_owned()
     }
@@ -545,8 +588,8 @@ mod tests {
     const FRAME: Frame = Frame {
         width: 1376.0,
         height: 620.0,
-        first: [0; 5],
     };
+    const REGIONS: [Region; 3] = [Region::Connectors, Region::Kinds, Region::Rules];
 
     fn total(layout: &Layout) -> u64 {
         layout.bands.values().map(|band| band.count).sum()
@@ -554,14 +597,11 @@ mod tests {
 
     #[test]
     fn folding_loses_no_event_and_no_row_overlaps() {
+        let open = REGIONS.map(Some);
         for many in [false, true] {
-            for step in 0..60 {
+            for (step, open) in [None].into_iter().chain(open).enumerate() {
                 let model = model(many, step as u64);
-                let frame = Frame {
-                    first: [step; 5],
-                    ..FRAME
-                };
-                let layout = Layout::new(&model, frame);
+                let layout = Layout::build(&model, FRAME, open, None);
                 assert_eq!(
                     total(&layout),
                     model.flows.iter().map(|f| f.count).sum::<u64>()
@@ -572,7 +612,7 @@ mod tests {
                         assert!(b.y - a.y >= 24.0, "{} and {}", a.name, b.name);
                     }
                     let last = &layout.rows[keys.last().unwrap()];
-                    assert!(last.y + last.h / 2.0 <= FRAME.height);
+                    assert!(last.y + last.h / 2.0 <= layout.height);
                 }
             }
         }
@@ -580,19 +620,54 @@ mod tests {
 
     #[test]
     fn only_a_list_that_does_not_fit_is_folded() {
-        assert_eq!(Layout::new(&model(false, 0), FRAME).hidden, [0; 5]);
-        assert!(
-            Layout::new(&model(true, 0), FRAME)
-                .hidden
-                .iter()
-                .sum::<usize>()
-                > 0
-        );
+        let rests = |layout: &Layout| {
+            let keys = layout.rows.keys().copied();
+            keys.filter(|key| matches!(key, Key::Rest(_)))
+                .collect::<Vec<_>>()
+        };
+        assert!(rests(&Layout::new(&model(false, 0), FRAME, None)).is_empty());
+        let large = Layout::new(&model(true, 0), FRAME, None);
+        assert_eq!(rests(&large), (0..5).map(Key::Rest).collect::<Vec<_>>());
+        assert_eq!(large.height, FRAME.height);
+    }
+
+    #[test]
+    fn an_open_region_has_every_row() {
+        let model = model(true, 0);
+        for region in REGIONS {
+            let layout = Layout::whole(&model, FRAME, region);
+            let (rows, count) = match region {
+                Region::Connectors => (&layout.left, model.connectors.len()),
+                Region::Kinds => (&layout.kinds, model.kinds.len() + 1),
+                _ => (&layout.rules, model.rules.len()),
+            };
+            assert_eq!(rows.len(), count);
+            assert!(!rows.iter().any(|key| matches!(key, Key::Rest(_))));
+            assert!(layout.height > FRAME.height);
+        }
+    }
+
+    #[test]
+    fn a_silent_connector_and_those_with_the_most_events_stay() {
+        let mut model = model(true, 0);
+        let layout = Layout::new(&model, FRAME, None);
+        // The last one of the first group has the most.
+        assert!(layout.left.contains(&Key::Connector(3)) && model.connectors[3].silent);
+        assert!(layout.left.contains(&Key::Connector(13)));
+        assert!(!layout.left.contains(&Key::Connector(0)));
+        // A few events more do not change what is shown, and many do.
+        let more = |model: &mut crate::data::Model, count: u64| {
+            let of_first = model.flows.iter_mut().filter(|flow| flow.from == 0);
+            of_first.for_each(|flow| flow.count = count);
+            Layout::new(model, FRAME, Some(&layout))
+        };
+        assert_eq!(more(&mut model, 2500).left, layout.left);
+        assert!(more(&mut model, 9000).left.contains(&Key::Connector(0)));
     }
 
     #[test]
     fn a_rule_is_related_to_the_connectors_of_its_kinds() {
-        let layout = Layout::new(&model(false, 0), FRAME);
+        let layout = Layout::new(&model(false, 0), FRAME, None);
         let related = layout.related(Key::Rule(0));
         assert!(related.contains(&Key::Kind(1)) && related.contains(&Key::Kind(2)));
         assert!(related.iter().any(|key| matches!(key, Key::Connector(_))));
@@ -613,9 +688,8 @@ mod tests {
 
     #[test]
     fn columns_stay_in_order_while_a_region_opens() {
-        let regions = [Region::Connectors, Region::Kinds, Region::Rules];
         for width in [900.0, 1376.0, 2500.0] {
-            for open in regions {
+            for open in REGIONS {
                 for step in 0..=10 {
                     let k = f64::from(step) / 10.0;
                     let c = columns(width, None).mix(columns(width, Some(open)), k);

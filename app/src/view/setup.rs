@@ -16,7 +16,7 @@ use super::search::{Choice, Field, Nothing, Search, Sign};
 use super::Shared;
 use crate::api::{self, Access, Bundle, Fault, Files, Notices, Resource, Revision, Setup};
 use crate::names;
-use crate::text::time;
+use crate::text::{number, time};
 use crate::web::{Node, Stage, Web, STAGES};
 
 /// Nodes that one column of the flow shows.
@@ -497,6 +497,9 @@ fn unnamed(shared: Shared, setup: &Setup, list: Stage) -> Vec<Row> {
     }
 }
 
+/// A list with more rows than this has its connectors folded.
+const LONG: usize = 20;
+
 #[component]
 fn Listed(setup: Memo<Setup>) -> impl IntoView {
     let shared = expect_context::<Shared>();
@@ -595,15 +598,47 @@ fn Listed(setup: Memo<Setup>) -> impl IntoView {
             </button>
         }
     };
+    // A long list has only the connector open that is looked at, until a person
+    // opens or closes one.
+    let turned = RwSignal::new(BTreeMap::<String, bool>::new());
+    let long = Memo::new(move |_| {
+        settings.list.get() != Stage::Connector && !sought.any() && rows.with(Vec::len) > LONG
+    });
+    let section = move |name: String, rows: Vec<Row>| {
+        let count = rows.len();
+        if !long.get() {
+            return view! { <h3>{name}</h3>{rows.into_iter().map(line).collect_view()} }.into_any();
+        }
+        let id = StoredValue::new(rows[0].connector.clone());
+        let open = Memo::new(move |_| {
+            let own = id.get_value();
+            let turned = turned.with(|all| all.get(&own).copied());
+            turned.unwrap_or_else(|| {
+                let place = settings.place;
+                place.with(|place| place.as_ref().is_some_and(|one| one.connector == own))
+            })
+        });
+        let turn = move |_| {
+            let now = !open.get_untracked();
+            turned.update(|all| {
+                all.insert(id.get_value(), now);
+            });
+        };
+        let rows = StoredValue::new(rows);
+        view! {
+            <button class="fa rest" aria-expanded=move || open.get().to_string() on:click=turn>
+                <Icon path=names::MORE/><span>{name}</span><small>{number(count as i64)}</small>
+            </button>
+            {move || open.get().then(|| view! { <div class="in">{rows.get_value().into_iter().map(line).collect_view()}</div> })}
+        }
+        .into_any()
+    };
     view! {
         <Show when=move || settings.list.get() == Stage::Connector>
             <button class="fa as" aria-pressed=move || settings.adding.get().to_string()
                 on:click=move |_| settings.adding.update(|adding| *adding = !*adding)><Icon path=names::ADD/><span>"커넥터 추가"</span></button>
         </Show>
-        {move || groups().into_iter().map(|((_, name), rows)| view! {
-            <h3>{name}</h3>
-            {rows.into_iter().map(line).collect_view()}
-        }).collect_view()}
+        {move || groups().into_iter().map(|((_, name), rows)| section(name, rows)).collect_view()}
         <Show when=move || rows.with(Vec::is_empty)><Nothing narrowed=Signal::derive(move || sought.any()) clear=move || sought.clear()/></Show>
     }
 }

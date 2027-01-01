@@ -20,6 +20,8 @@ pub struct Sought {
     words: RwSignal<String>,
     /// The chosen values by field. A field without one is not here.
     chosen: RwSignal<BTreeMap<&'static str, BTreeSet<String>>>,
+    /// The asset that a list was opened for, which has no list to choose from.
+    asset: RwSignal<Option<Choice>>,
 }
 
 impl Sought {
@@ -27,11 +29,27 @@ impl Sought {
         Self {
             words: RwSignal::new(String::new()),
             chosen: RwSignal::new(BTreeMap::new()),
+            asset: RwSignal::new(None),
+        }
+    }
+
+    /// Everything about one asset.
+    pub fn about(self, asset: Choice) {
+        self.clear();
+        self.choose("asset", &asset.id);
+        self.asset.set(Some(asset));
+    }
+
+    pub fn asset_field(self) -> Field {
+        Field {
+            id: "asset",
+            name: "자산",
+            choices: self.asset.get().into_iter().collect(),
         }
     }
 
     /// Only this value of the field.
-    pub fn choose(self, field: &'static str, value: &str) {
+    fn choose(self, field: &'static str, value: &str) {
         let only = BTreeSet::from([value.to_owned()]);
         self.chosen.update(|all| {
             all.insert(field, only);
@@ -41,6 +59,7 @@ impl Sought {
     pub fn clear(self) {
         self.words.set(String::new());
         self.chosen.set(BTreeMap::new());
+        self.asset.set(None);
     }
 
     /// Forgets the values of all other fields.
