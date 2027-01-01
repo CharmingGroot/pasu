@@ -100,6 +100,21 @@
 - 토큰은 본문을 읽기 전에 확인함.
 - 기본 커넥터: `pasu-decisions`(pasu의 판정), `otel-agent`(생성형 AI 규약을 따르는 에이전트의 도구와 모델 호출). 도구의 인자와 결과는 공통 이벤트에 넣지 않지만, 보내는 쪽이 스팬에 넣으면 원본에는 저장됨.
 
+### Wazuh 경고
+
+기본 커넥터 `wazuh`는 Wazuh가 `alerts.json`에 기록하는 경고를 받음. 한 줄에 한 건이며 여러 줄을 함께 보낼 수 있음. 보내는 쪽은 `…/v1/connectors/wazuh/records`로 `POST`하고 커넥터의 토큰을 `Authorization: Bearer` 헤더로 설정함.
+
+| 항목 | 기준 |
+|---|---|
+| 유형 | 규칙의 그룹(`rule.groups`) |
+| 심각도 | 규칙의 등급. 0~3 정보, 4~6 낮음, 7~11 중간, 12~14 높음, 15 이상 심각 |
+| 장비 | 로그를 기록한 장비(`predecoder.hostname`). 없으면 에이전트의 이름 |
+| 계정 | 로그인하려는 계정. `sudo`와 `su`는 명령을 실행한 계정 |
+| 기법 | 규칙에 연결된 ATT&CK 번호 |
+
+- 존재하지 않는 페이지의 요청은 Wazuh에서 `attack` 그룹이지만 오류 응답(`web_error`)으로 분류함.
+- Windows 이벤트는 그룹과 등급으로 분류하지만 계정과 주소는 읽지 않음.
+
 ### 플레이북의 요청
 
 커넥터에 동작을 요청하는 방식은 [Standard Webhooks](https://www.standardwebhooks.com/) 규격의 서명한 HTTP `POST` 하나임. 제품마다 다른 API는 받는 쪽의 중계 프로그램이 맡고, pasu에는 제품별 코드를 두지 않음.

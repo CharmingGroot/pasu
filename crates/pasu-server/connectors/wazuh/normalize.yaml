@@ -1,0 +1,104 @@
+schemas:
+  - name: event
+    version: 1
+    fields:
+      - {name: occurred_at, type: timestamp}
+      - {name: severity, type: string, required: true}
+      - {name: source_severity, type: string}
+      - {name: kind, type: string}
+      - {name: rule, type: string}
+      - {name: techniques, type: string, list: true}
+      - {name: host, type: string}
+      - {name: user, type: string}
+      - {name: process, type: string}
+      - {name: src_ip, type: ip}
+      - {name: dst_ip, type: ip}
+      - {name: run, type: string}
+      - {name: message, type: string}
+      - {name: rule_id, type: string}
+      - {name: dst_port, type: int}
+      - {name: url, type: string}
+      - {name: agent, type: string}
+
+parser:
+  format: json
+  fields:
+    indexed_at: /@timestamp
+    alerted_at: /timestamp
+    level: /rule/level
+    groups: /rule/groups
+    technique_ids: /rule/mitre/id/-
+    message: /rule/description
+    rule_id: /rule/id
+    agent: /agent/name
+    hostname: /predecoder/hostname
+    process: /predecoder/program_name
+    # Each decoder has its own names.
+    srcuser: /data/srcuser
+    dstuser: /data/dstuser
+    srcip: /data/srcip
+    src_ip_of_json: /data/src_ip
+    dstip: /data/dstip
+    dst_ip_of_json: /data/dest_ip
+    dstport: /data/dstport
+    dst_port_of_json: /data/dest_port
+    url_of_log: /data/url
+    url_of_json: /data/http/url
+    full_log: /full_log
+  ignored: [/id]
+
+mapper:
+  schema: {name: event, version: 1}
+  rules:
+    - target: occurred_at
+      candidates:
+        - from: indexed_at
+        - from: alerted_at
+          via:
+            - timestamp:
+                formats: ["[year]-[month]-[day]T[hour]:[minute]:[second].[subsecond][offset_hour sign:mandatory][offset_minute]"]
+    - {target: source_severity, from: level}
+    # The device that wrote the log. An agent can collect those of others.
+    - target: host
+      candidates: [{from: hostname}, {from: agent}]
+    # With sudo and su, `dstuser` is the account that somebody became.
+    - target: user
+      from: srcuser
+      via: [{replace: {pattern: "^<|>$", with: ""}}]
+      when: {field: groups, matches: '"(sudo|su)"'}
+    - target: user
+      candidates:
+        - from: dstuser
+          via: [{replace: {pattern: "^<|>$", with: ""}}]
+        - from: srcuser
+          via: [{replace: {pattern: "^<|>$", with: ""}}]
+      when: {any: [{field: dstuser, exists: true}, {field: srcuser, exists: true}]}
+    - target: user
+      from: full_log
+      via: [{extract: {pattern: 'user=<([^>]+)>'}}]
+      when: {field: full_log, matches: 'dovecot: .*user=<[^>]'}
+    - target: src_ip
+      candidates: [{from: srcip}, {from: src_ip_of_json}]
+      when: {any: [{field: srcip, exists: true}, {field: src_ip_of_json, exists: true}]}
+    # Wazuh reads neither the account nor the address of a login to Dovecot.
+    - target: src_ip
+      from: full_log
+      via: [{extract: {pattern: 'rip=([0-9A-Fa-f.:]+)'}}]
+      when: {field: full_log, matches: 'dovecot: .*rip=[0-9A-Fa-f]'}
+    # Some decoders give an address with its port.
+    - target: dst_ip
+      candidates:
+        - from: dstip
+          via: [{replace: {pattern: '^([0-9.]+):[0-9]+$', with: "${1}"}}]
+        - from: dst_ip_of_json
+    - target: dst_port
+      from: dstip
+      via: [{extract: {pattern: ':([0-9]+)$'}}]
+      when: {field: dstip, matches: '^[0-9.]+:[0-9]+$'}
+    - target: dst_port
+      candidates: [{from: dstport}, {from: dst_port_of_json}]
+    - target: url
+      candidates: [{from: url_of_log}, {from: url_of_json}]
+
+resp:
+  schema: {name: event, version: 1}

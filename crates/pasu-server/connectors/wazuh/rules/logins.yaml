@@ -1,0 +1,12 @@
+rules:
+  - id: wazuh-login-after-failures
+    events:
+      - { as: failures, kind: repeated_login_failures }
+      - { as: login, kind: login_succeeded }
+    relate:
+      # Many people can have the address of a webmail server.
+      - { same: src_ip, of: [failures, login] }
+      - { same: user, of: [failures, login] }
+    time:
+      - { from: failures, to: login, max: 10m }
+    emit: { kind: login_after_failures, entity: login, keep: [src_ip, user] }

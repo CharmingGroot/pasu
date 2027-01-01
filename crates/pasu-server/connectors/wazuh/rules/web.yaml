@@ -1,0 +1,11 @@
+rules:
+  - id: wazuh-web-attack-after-scan
+    events:
+      - { as: scan, kind: web_scan, count: { gte: 1 } }
+      - { as: attack, kind: web_attack }
+    relate:
+      - { same: src_ip, of: [scan, attack] }
+      - { same: host, of: [scan, attack] }
+    time:
+      - { from: scan, to: attack, max: 10m }
+    emit: { kind: web_attack_suspected, entity: attack, keep: [src_ip, host] }
