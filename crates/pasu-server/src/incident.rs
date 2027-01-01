@@ -6,13 +6,15 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use crate::event::{Millis, Severity};
-use crate::run::Progress;
+use crate::run::{Progress, RunState};
 
 /// A result joins an open incident of its entity when at most this much time
 /// is between them.
 pub const JOIN_WITHIN: Millis = 60 * 60 * 1000;
 /// Values of one field that an incident names. A list has no room for more.
 pub const NAMED: usize = 3;
+/// Incidents that a group brings with it. More of them are asked for by rule.
+pub const FEW: usize = 4;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -137,6 +139,25 @@ pub struct Incident {
     pub kinds: BTreeMap<String, i64>,
     /// The last run of a playbook.
     pub run: Option<Progress>,
+}
+
+/// Incidents of one state that go by the same rule, the one that found them last.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Group {
+    pub state: State,
+    pub rule: String,
+    pub count: i64,
+    /// How many there are of each severity.
+    pub severities: BTreeMap<Severity, i64>,
+    /// How many there are whose last playbook is in each state.
+    pub runs: BTreeMap<RunState, i64>,
+    pub last_at: Millis,
+    /// The highest number of them.
+    pub newest: i64,
+    /// What their events are about. Empty when `incidents` says it.
+    pub targets: BTreeMap<String, Named>,
+    /// All of them if they are at most [`FEW`], otherwise none.
+    pub incidents: Vec<Incident>,
 }
 
 /// The values of one field, those of the most events first.

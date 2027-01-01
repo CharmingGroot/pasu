@@ -12,18 +12,22 @@ use super::events::{Fields, Severity};
 use super::handling::{self, Handling, Open, Pointed};
 use super::parts::{Icon, Live, Reason};
 use super::search::{Choice, Field, Nothing, Search, Sign, Sought};
-use super::Shared;
+use super::{OpenGroup, Shared};
 use crate::api::{
-    self, Event, Incident, IncidentStory, Named, Numbered, Progress, Resource, Run, RunState,
-    State, StepState, Task, Verdict,
+    self, Event, Group, Incident, IncidentStory, Named, Numbered, Progress, Resource, Run,
+    RunState, State, StepState, Task, Verdict,
 };
 use crate::graph::Graph;
+use crate::groups::{self, Entry};
 use crate::map::Size;
 use crate::names::{self, STATES, SUBJECTS, VERDICTS};
 use crate::progress::{self, Look};
 use crate::text::{actor, entity, length, number, short, target, time};
 
-const LIMIT: u32 = 200;
+/// Incidents of an open group that one more press adds, and how many the server
+/// gives at most.
+const STEP: u32 = 50;
+const MOST: u32 = 500;
 /// How often a page asks while a connector is at work.
 const CLOSE: Duration = Duration::from_secs(1);
 /// What became of the last playbook, as the server calls it.
@@ -56,31 +60,14 @@ pub fn Incidents() -> impl IntoView {
 fn All() -> impl IntoView {
     let shared = expect_context::<Shared>();
     let sought = shared.in_incidents;
-    // A search looks in every state, to say where there is something.
-    let lists = STATES.map(|(state, ..)| {
-        Asked::new(move || {
-            (sought.any() || shared.state.get() == state).then(|| Resource::Incidents {
-                state: Some(state),
-                severity: sought.values("severity"),
-                kind: sought.values("kind"),
-                run: sought.values("run"),
-                verdict: sought.values("verdict"),
-                q: sought.words(),
-                worst_first: state != State::Resolved,
-                before: None,
-                limit: LIMIT,
-            })
-        })
-    });
-    let list = move |state: State| {
-        let at = STATES.iter().position(|one| one.0 == state);
-        lists[at.unwrap_or(0)]
-    };
+    // Of every state, for the numbers to say where something was found.
+    let asked = Asked::new(Some(sought));
     let count = move |state: State| {
         if sought.any() {
-            let found = list(state).rows.with(|rows| rows.as_ref().map(Vec::len))?;
-            let more = if found == LIMIT as usize { "+" } else { "" };
-            return Some(format!("{}{more}", number(found as i64)));
+            return asked.groups.with(|groups| {
+                let of_state = groups.as_ref()?.iter().filter(|one| one.state == state);
+                Some(number(of_state.map(|one| one.count).sum()))
+            });
         }
         shared.overview.with(|overview| {
             overview.as_ref().map(|overview| {
@@ -93,6 +80,12 @@ fn All() -> impl IntoView {
             })
         })
     };
+    let escaped = window_event_listener(ev::keydown, move |event| {
+        if event.key() == "Escape" && !shared.filtering.get_untracked() {
+            shared.group.set(None);
+        }
+    });
+    on_cleanup(move || escaped.remove());
     let fields = Memo::new(move |_| {
         let mut kinds: Vec<_> = shared.names.with(|names| {
             let choice = |id: &String| {
@@ -117,8 +110,6 @@ fn All() -> impl IntoView {
             },
         ]
     });
-    let rows = Signal::derive(move || list(shared.state.get()).rows.get());
-    let current = Signal::derive(move || list(shared.state.get()).current.get());
     view! {
         <main class="page" id="incidents">
             <header>
@@ -136,7 +127,7 @@ fn All() -> impl IntoView {
                 }).collect_view()}
                 <Automatic/>
             </aside>
-            <section><Table rows current sought any=false worst_first=Signal::derive(move || shared.state.get() != State::Resolved)/></section>
+            <section><Table asked any=false/></section>
         </main>
     }
 }
@@ -193,79 +184,74 @@ fn Mark(state: State) -> impl IntoView {
     view! { <span class="state"><i class=class></i>{name}</span> }
 }
 
-/// Incidents that the server is asked for. Resolved ones are
+/// The groups of incidents that the server is asked for. Resolved ones are
 /// those of the period.
 #[derive(Clone, Copy)]
 struct Asked {
-    rows: Memo<Option<Vec<Incident>>>,
-    /// Whether the rows are the answer to what is asked now.
+    /// What they are searched for.
+    sought: Option<Sought>,
+    groups: Memo<Option<Vec<Group>>>,
+    /// Whether the groups are the answer to what is asked now.
     current: Memo<bool>,
 }
 
 impl Asked {
-    /// Without a resource, nothing is asked and the last answer stays.
-    fn new(ask: impl Fn() -> Option<Resource> + Send + Sync + 'static) -> Self {
+    fn new(sought: Option<Sought>) -> Self {
         let shared = expect_context::<Shared>();
-        let ask = Memo::new(move |_| ask());
+        let ask = Memo::new(move |_| {
+            let values = |field| sought.and_then(|sought| sought.values(field));
+            Resource::Groups {
+                severity: values("severity"),
+                kind: values("kind"),
+                run: values("run"),
+                verdict: values("verdict"),
+                q: sought.and_then(Sought::words),
+                period: shared.period.get(),
+            }
+        });
         let answer = RwSignal::new(None);
         api::poll(
-            move || ask.get(),
-            move |rows: Vec<Incident>| {
-                let new = Some((ask.get_untracked(), rows));
-                if answer.with_untracked(|old| *old != new) {
-                    answer.set(new);
-                }
-            },
+            move || Some(ask.get()),
+            move |groups: Vec<Group>| answer.set(Some((ask.get_untracked(), groups))),
         );
-        let since = Memo::new(move |_| {
-            shared
-                .overview
-                .with(|overview| overview.as_ref().map_or(0, |overview| overview.since))
-        });
-        let rows = Memo::new(move |_| {
-            let (_, mut rows) = answer.get()?;
-            rows.retain(|one| one.state != State::Resolved || one.state_since >= since.get());
-            Some(rows)
-        });
-        let current = Memo::new(move |_| {
-            answer.with(|answer| {
-                answer
-                    .as_ref()
-                    .is_some_and(|(asked, _)| *asked == ask.get())
-            })
-        });
-        Self { rows, current }
+        Self {
+            sought,
+            groups: Memo::new(move |_| answer.with(|one| one.as_ref().map(|one| one.1.clone()))),
+            current: Memo::new(move |_| {
+                answer.with(|one| one.as_ref().is_some_and(|one| one.0 == ask.get()))
+            }),
+        }
     }
 }
 
 /// The incidents of every state.
 #[component]
 pub fn List() -> impl IntoView {
-    let list = Asked::new(|| Some(Resource::incidents(None, LIMIT)));
-    view! { <Table rows=list.rows current=list.current any=true/> }
+    let asked = Asked::new(None);
+    view! { <Table asked any=true/> }
 }
 
 /// `any` is for incidents of several states.
 #[component]
-fn Table(
-    #[prop(into)] rows: Signal<Option<Vec<Incident>>>,
-    #[prop(into)] current: Signal<bool>,
-    any: bool,
-    /// Instead of the newest first.
-    #[prop(into, optional)]
-    worst_first: Signal<bool>,
-    /// What the rows were searched for.
-    #[prop(optional)]
-    sought: Option<Sought>,
-) -> impl IntoView {
+fn Table(asked: Asked, any: bool) -> impl IntoView {
     let shared = expect_context::<Shared>();
-    let shown = move || rows.get().unwrap_or_default();
+    let rows = Memo::new(move |_| {
+        asked.groups.with(|groups| {
+            let mut rows = groups::entries(groups.as_deref().unwrap_or_default());
+            rows.retain(|row| {
+                let (Entry::One(Incident { state, .. }) | Entry::Many(state, _)) = row;
+                any || *state == shared.state.get()
+            });
+            rows
+        })
+    });
+    let worst_first = move || any || shared.state.get() != State::Resolved;
     let narrowed = Signal::derive(move || {
         let hurried = || shared.state.get() == State::Resolved && shared.hurried();
-        sought.is_some_and(|sought| sought.any() || hurried())
+        asked.sought.is_some_and(|sought| sought.any() || hurried())
     });
     let clear = move || {
-        if let Some(sought) = sought {
+        if let Some(sought) = asked.sought {
             sought.clear();
             shared.take_time();
         }
@@ -274,23 +260,193 @@ fn Table(
         <div class="tw cases" class:all=any>
             <div class="tr th">
                 <span>"인시던트"</span><span>"대상"</span>
-                <span>"심각도"{move || worst_first.get().then(|| view! { <i class="by" role="img" aria-label="높은 순">"↓"</i> })}</span>
+                <span>"심각도"{move || worst_first().then(|| view! { <i class="by" role="img" aria-label="높은 순">"↓"</i> })}</span>
                 {any.then(|| view! { <span>"상태"</span> })}
                 <span>"플레이북"</span><span>"마지막 이벤트"</span>
             </div>
             // A row that did not change stays, with the focus on it.
-            <For each=shown key=Incident::clone let:one>
-                <Row one any/>
+            <For each=move || rows.get() key=Entry::clone let:row>
+                {match row {
+                    Entry::One(one) => view! { <Row one any/> }.into_any(),
+                    Entry::Many(state, rule) => view! { <Many state rule asked any/> }.into_any(),
+                }}
             </For>
-            {move || (current.get() && shown().is_empty()).then(|| view! {
+            {move || (asked.current.get() && rows.with(Vec::is_empty)).then(|| view! {
                 <Nothing narrowed clear/>
             })}
         </div>
     }
 }
 
+/// A group in one row, and below it its incidents while it is open.
 #[component]
-fn Row(one: Incident, any: bool) -> impl IntoView {
+fn Many(state: State, rule: String, asked: Asked, any: bool) -> impl IntoView {
+    let shared = expect_context::<Shared>();
+    let own = StoredValue::new(rule.clone());
+    let id = rule.clone();
+    let group = Memo::new(move |before: Option<&Option<Group>>| {
+        let of_rule = |one: &&Group| one.state == state && one.rule == id;
+        let now = asked.groups.with(|groups| {
+            let groups = groups.as_deref().unwrap_or_default();
+            groups.iter().find(of_rule).cloned()
+        });
+        now.or_else(|| before.cloned().flatten())
+    });
+    let count = Memo::new(move |_| group.with(|one| one.as_ref().map_or(0, |one| one.count)));
+    let open = Memo::new(move |_| {
+        let same = |one: &OpenGroup| one.state == state && own.with_value(|rule| one.rule == *rule);
+        shared.group.with(|one| one.as_ref().is_some_and(same))
+    });
+    let turn = move |_| {
+        let now = (!open.get_untracked()).then(|| OpenGroup {
+            state,
+            rule: own.get_value(),
+            limit: STEP,
+        });
+        shared.group.set(now);
+    };
+    let name = {
+        let rule = rule.clone();
+        move || shared.rule(&rule)
+    };
+    let signs = rule.clone();
+    let about = move || {
+        let one = group.get()?;
+        let worst = one.worst().unwrap_or_default().to_owned();
+        let mut severities: Vec<_> = one
+            .severities
+            .iter()
+            .map(|(id, count)| (names::severity(id), *count))
+            .collect();
+        severities.sort_by_key(|((_, level), _)| std::cmp::Reverse(*level));
+        // One severity for all of them is already in its column.
+        let mixed = (severities.len() > 1).then(|| {
+            let parts = severities
+                .iter()
+                .map(|((name, _), count)| format!("{name} {}", number(*count)));
+            view! { <small>{parts.collect::<Vec<_>>().join(", ")}</small> }
+        });
+        let bad = [RunState::Stopped, RunState::Recurred]
+            .iter()
+            .any(|state| one.runs.contains_key(state));
+        let runs: Vec<_> = one
+            .runs
+            .iter()
+            .map(|(state, count)| format!("{} {}", names::run(*state), number(*count)))
+            .collect();
+        let runs = match runs.is_empty() {
+            true => "-".to_owned(),
+            false => runs.join(", "),
+        };
+        Some(view! {
+            <span class="sj"><Targets targets=one.targets/>{mixed}</span>
+            <Severity id=worst/>
+            {any.then(|| view! { <Mark state/> })}
+            <span class:bad=bad title=runs.clone()>{runs.clone()}</span>
+            <span class="u">{time(one.last_at)}</span>
+        })
+    };
+    view! {
+        <div class="many">
+            <button class="tr" class:on=open aria-expanded=move || open.get().to_string() on:click=turn>
+                <span class="ics"><Signs rule=signs kinds=Vec::new()/><b>{name}</b><small>{move || number(count.get())}</small><Icon path=names::MORE/></span>
+                {about}
+            </button>
+            {move || open.get().then(|| view! { <Members state rule=rule.clone() sought=asked.sought count any/> })}
+        </div>
+    }
+}
+
+/// The incidents of a group, in the order of the list.
+#[component]
+fn Members(
+    state: State,
+    rule: String,
+    sought: Option<Sought>,
+    /// How many there are.
+    count: Memo<i64>,
+    any: bool,
+) -> impl IntoView {
+    let shared = expect_context::<Shared>();
+    let limit = Memo::new(move |_| {
+        let group = shared.group.get();
+        group.map_or(STEP, |one| one.limit)
+    });
+    let more = move |_| {
+        shared.group.update(|one| {
+            if let Some(one) = one {
+                one.limit = (one.limit + STEP).min(MOST);
+            }
+        });
+    };
+    let rows = RwSignal::new(Vec::<Incident>::new());
+    let values = move |field| sought.and_then(|sought| sought.values(field));
+    api::poll(
+        move || {
+            Some(Resource::Incidents {
+                state: Some(state),
+                severity: values("severity"),
+                kind: values("kind"),
+                run: values("run"),
+                verdict: values("verdict"),
+                q: sought.and_then(Sought::words),
+                rule: Some(rule.clone()),
+                period: Some(shared.period.get()),
+                worst_first: state != State::Resolved,
+                before: None,
+                limit: limit.get(),
+            })
+        },
+        move |answer| rows.set(answer),
+    );
+    let rest = Memo::new(move |_| match rows.with(Vec::len) {
+        0 => 0,
+        shown => count.get() - shown as i64,
+    });
+    view! {
+        <For each=move || rows.get() key=Incident::clone let:one>
+            <Row one any within=true/>
+        </For>
+        {move || (rest.get() > 0).then(|| match limit.get() < MOST {
+            true => view! {
+                <button class="b more" on:click=more>"더 보기"</button>
+            }.into_any(),
+            false => view! { <p class="no">{move || format!("그 외 {}개", number(rest.get()))}</p> }.into_any(),
+        })}
+    }
+}
+
+/// The icons of what a rule waits for.
+#[component]
+fn Signs(
+    rule: String,
+    /// Kinds to show instead when the rule is gone.
+    kinds: Vec<String>,
+) -> impl IntoView {
+    let shared = expect_context::<Shared>();
+    let icons = move || {
+        shared.model.with(|model| {
+            let known = model.rules.iter().find(|one| one.id == rule);
+            let of_kinds = || kinds.iter().map(|id| shared.kind(id).1).collect();
+            let icons = known.map_or_else(of_kinds, |one| one.icons.clone());
+            icons
+                .into_iter()
+                .take(3)
+                .map(|icon| view! { <i><Icon path=icon/></i> })
+                .collect_view()
+        })
+    };
+    view! { <em class="bundle">{icons}</em> }
+}
+
+#[component]
+fn Row(
+    one: Incident,
+    any: bool,
+    /// Below the row of its group, which has the name.
+    #[prop(optional)]
+    within: bool,
+) -> impl IntoView {
     let shared = expect_context::<Shared>();
     let at = one.number;
     let node = NodeRef::<leptos::html::Button>::new();
@@ -302,29 +458,21 @@ fn Row(one: Incident, any: bool) -> impl IntoView {
             }
         });
     }
-    let rule = one.rule().to_owned();
-    let name = {
-        let rule = rule.clone();
-        move || shared.rule(&rule)
-    };
-    let kinds: Vec<_> = one.kinds.keys().cloned().collect();
-    let icons = move || {
-        shared.model.with(|model| {
-            let known = model.rules.iter().find(|one| one.id == rule);
-            // The rule can be gone, but not the events.
-            let of_kinds = || kinds.iter().map(|id| shared.kind(id).1).collect();
-            let icons = known.map_or_else(of_kinds, |one| one.icons.clone());
-            icons
-                .into_iter()
-                .take(3)
-                .map(|icon| view! { <i><Icon path=icon/></i> })
-                .collect_view()
-        })
+    let (targets, kinds) = (one.targets.clone(), one.kinds.clone());
+    let what = match within {
+        true => view! { <span class="u"><Kinds kinds/></span><span class="sj"><Targets targets/></span> }.into_any(),
+        false => {
+            let rule = one.rule().to_owned();
+            let signs = (rule.clone(), one.kinds.keys().cloned().collect());
+            view! {
+                <span class="ics"><Signs rule=signs.0 kinds=signs.1/><b>{move || shared.rule(&rule)}</b></span>
+                <span class="sj"><Targets targets/><small><Kinds kinds/></small></span>
+            }.into_any()
+        }
     };
     view! {
-        <button class="tr" node_ref=node on:click=move |_| shared.show_incident(at)>
-            <span class="ics"><em class="bundle">{icons}</em><b>{name}</b></span>
-            <Subjects targets=one.targets.clone() kinds=one.kinds.clone()/>
+        <button class="tr" class:of=within node_ref=node on:click=move |_| shared.show_incident(at)>
+            {what}
             <Severity id=one.severity.clone()/>
             {any.then(|| view! { <Mark state=one.state/> })}
             <Played run=one.run.clone()/>
@@ -333,10 +481,9 @@ fn Row(one: Incident, any: bool) -> impl IntoView {
     }
 }
 
-/// The accounts, hosts and addresses, and below them what happened.
+/// The accounts, hosts and addresses.
 #[component]
-fn Subjects(targets: BTreeMap<String, Named>, kinds: BTreeMap<String, i64>) -> impl IntoView {
-    let shared = expect_context::<Shared>();
+fn Targets(targets: BTreeMap<String, Named>) -> impl IntoView {
     let known = |id: &&str| targets.contains_key(*id);
     let mut shown: Vec<_> = ASSETS.iter().copied().filter(known).collect();
     if shown.is_empty() {
@@ -355,16 +502,21 @@ fn Subjects(targets: BTreeMap<String, Named>, kinds: BTreeMap<String, i64>) -> i
             (named.count > 1).then(|| view! { <small>"외 "{number(named.count - 1)}</small> });
         Some(view! { <span title=title>{mark}<em>{first}</em>{more}</span> })
     });
-    let targets = targets.collect_view();
+    view! { <span>{targets.collect_view()}</span> }
+}
+
+/// What happened, the most frequent first.
+#[component]
+fn Kinds(kinds: BTreeMap<String, i64>) -> impl IntoView {
+    let shared = expect_context::<Shared>();
     let mut kinds: Vec<_> = kinds.into_iter().collect();
     kinds.sort_by_key(|(_, count)| std::cmp::Reverse(*count));
-    let kinds = move || {
+    move || {
         let names = kinds
             .iter()
             .map(|(id, count)| format!("{} {}", shared.kind(id).0, number(*count)));
         names.collect::<Vec<_>>().join(", ")
-    };
-    view! { <span class="sj"><span>{targets}</span><small>{kinds}</small></span> }
+    }
 }
 
 /// The last playbook, and how far it is.

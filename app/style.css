@@ -303,6 +303,17 @@ footer h2 { display: flex; align-items: center; gap: 9px; word-break: keep-all; 
 .pb span { overflow: hidden; text-overflow: ellipsis; }
 .pb small { color: var(--sub); flex: none; }
 .cases .th { min-height: 36px; }
+.many .ics small { margin-left: auto; color: var(--sub); font-size: var(--t2); flex: none; }
+.many .ics > .i { width: 14px; height: 14px; flex: none; margin-left: -3px; color: var(--dim); transition: transform .16s; }
+.many [aria-expanded=true] .ics > .i { transform: rotate(90deg); }
+.many > [aria-expanded=true] { position: sticky; top: 36px; z-index: 1; }
+.many > :last-child:not(:only-child) { margin-bottom: 14px; }
+.cases .of { min-height: 38px; }
+.of > .u:first-child { padding-left: 83px; }
+.many .sj { padding: 0; }
+/* One line: what has no room in it is left out whole. */
+.many .sj > span { height: 20px; overflow: hidden; }
+.of .pb { display: flex; gap: 6px; }
 .cases b { font-weight: 600; font-size: var(--t3); }
 .bundle { width: 74px; flex: none; }
 .bundle + b { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; white-space: normal; word-break: keep-all; line-height: 1.35; }
@@ -752,6 +763,7 @@ footer h3 .to { float: right; font-size: var(--t2); color: var(--sub); }
 
   .page:not(#incident) { grid-template-columns: 224px minmax(0, 1fr); }
   .page .tr { gap: 0 14px; }
+  .cases .sj > span { height: 20px; overflow: hidden; }
   #events .tr { grid-template-columns: 76px minmax(110px, 1fr) minmax(104px, 1fr) minmax(130px, 1.5fr) 58px; }
   #incidents .cases .tr { grid-template-columns: minmax(236px, 1.2fr) minmax(170px, 1.1fr) 54px minmax(80px, .6fr) 70px; }
   #incident { grid-template-columns: 280px minmax(0, 1fr) 300px; }

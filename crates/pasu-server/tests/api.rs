@@ -514,6 +514,94 @@ async fn the_most_severe_incidents_can_be_the_first() {
 }
 
 #[tokio::test]
+async fn incidents_of_one_rule_are_a_group() {
+    let server = Server::new(100);
+    let groups = async |filter: &str| {
+        let path = format!("/v1/incidents/groups?{filter}");
+        let (status, found) = server.send(&path, API, None).await;
+        assert_eq!(status, StatusCode::OK, "{filter}: {found}");
+        found
+    };
+    assert_eq!(groups("").await, json!([]));
+    let severities = ["low", "critical", "medium", "critical", "low", "low"];
+    for (at, severity) in severities.iter().enumerate() {
+        for id in 0..5 {
+            let record = alert_from(&format!("{at}-{id}"), &format!("10.0.0.{at}"));
+            let mut record: Value = serde_json::from_str(&record).unwrap();
+            record["severity"] = json!(severity);
+            server.send(ALERT, SENDER, Some(&record.to_string())).await;
+        }
+    }
+    server.normalize();
+    server.evaluate(1_767_607_200_000 + 120_000);
+
+    let all = groups("").await;
+    let [one] = &all.as_array().unwrap()[..] else {
+        panic!("{all}");
+    };
+    let rule = one["rule"].as_str().unwrap();
+    assert_eq!(rule, "generic-alert-repeated-login-failures");
+    assert_eq!(
+        (&one["state"], &one["count"], &one["newest"]),
+        (&json!("waiting"), &json!(6), &json!(6))
+    );
+    assert_eq!(
+        one["severities"],
+        json!({"low": 3, "medium": 1, "critical": 2})
+    );
+    assert_eq!(one["runs"], json!({}));
+    assert_eq!(one["targets"]["src_ip"]["count"], 6);
+    let values = one["targets"]["src_ip"]["values"].as_array().unwrap();
+    assert_eq!(values.len(), 3);
+    assert!(one["targets"].get("kind").is_none());
+    assert_eq!(one["incidents"], json!([]));
+
+    // A few come with their group, and say themselves what they are about.
+    let few = groups("severity=critical,medium&q=10.0.0").await;
+    assert_eq!(
+        (&few[0]["count"], &few[0]["targets"]),
+        (&json!(3), &json!({}))
+    );
+    assert_eq!(few[0]["incidents"].as_array().unwrap().len(), 3);
+
+    let (_, listed) = server.send("/v1/incidents?order=newest", API, None).await;
+    let count = async |filter: String| {
+        let path = format!("/v1/incidents?order=severity&{filter}");
+        let (status, found) = server.send(&path, API, None).await;
+        assert_eq!(status, StatusCode::OK, "{path}: {found}");
+        found.as_array().unwrap().len()
+    };
+    assert_eq!(count(format!("rule={rule}")).await, 6);
+    assert_eq!(count(format!("rule={rule}&severity=low&limit=2")).await, 2);
+    assert_eq!(count("rule=another".to_owned()).await, 0);
+
+    // A resolved one is a group of its own, of the period that it was resolved in.
+    let path = format!("/v1/incidents/{}", listed[0]["number"]);
+    let step = json!({"from": "waiting", "state": "resolved", "verdict": "undecided"});
+    let (status, _) = server.send(&path, API, Some(&step.to_string())).await;
+    assert_eq!(status, StatusCode::OK);
+    let both = groups("period=hour").await;
+    let counts = both.as_array().unwrap().iter();
+    let counts: Vec<_> = counts.map(|one| (&one["state"], &one["count"])).collect();
+    assert_eq!(
+        counts,
+        [
+            (&json!("resolved"), &json!(1)),
+            (&json!("waiting"), &json!(5))
+        ]
+    );
+    assert_eq!(count("period=hour".to_owned()).await, 6);
+    assert_eq!(groups("state=resolved").await[0]["count"], 1);
+
+    let (status, _) = server.send("/v1/incidents/groups", "", None).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    let (status, _) = server
+        .send("/v1/incidents/groups?severity=worst", API, None)
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
 async fn a_connector_is_silent_after_its_limit_and_not_right_after_a_start() {
     let server = Server::new(100);
     let app = &server.app;

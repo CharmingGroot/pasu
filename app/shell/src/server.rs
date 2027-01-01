@@ -45,10 +45,24 @@ pub enum Resource {
         verdict: Option<String>,
         /// Words to find.
         q: Option<String>,
+        /// The rule that they go by.
+        rule: Option<String>,
+        /// Leaves out those that were resolved before.
+        period: Option<Period>,
         /// The most severe first instead of the newest, without `before`.
         worst_first: bool,
         before: Option<i64>,
         limit: u32,
+    },
+    /// All incidents by state and rule, without those resolved before the period.
+    Groups {
+        /// As for a list of them.
+        severity: Option<String>,
+        kind: Option<String>,
+        run: Option<String>,
+        verdict: Option<String>,
+        q: Option<String>,
+        period: Period,
     },
     /// How many events of a period are found.
     Flows {
@@ -266,6 +280,14 @@ pub struct Credentials {
 
 type Answer = (u16, String);
 
+/// Those of the values that there are, by their names in an address.
+fn given<const N: usize>(
+    values: [(&'static str, Option<String>); N],
+) -> impl Iterator<Item = (&'static str, String)> {
+    let values = values.into_iter();
+    values.filter_map(|(name, some)| Some((name, some?)))
+}
+
 impl Server {
     /// A server that a person is signed in to, without contacting it.
     pub fn new(address: &str, name: &str, token: &str) -> Result<Self, Problem> {
@@ -474,6 +496,8 @@ impl Server {
                 run,
                 verdict,
                 q,
+                rule,
+                period,
                 worst_first,
                 before,
                 limit,
@@ -483,18 +507,15 @@ impl Server {
                     false => newest,
                 };
                 let mut query = vec![order, ("limit", limit.to_string())];
-                let narrow = [
+                query.extend(given([
                     ("severity", severity),
                     ("kind", kind),
                     ("run", run),
                     ("verdict", verdict),
                     ("q", q),
-                ];
-                query.extend(
-                    narrow
-                        .into_iter()
-                        .filter_map(|(name, some)| Some((name, some?))),
-                );
+                    ("rule", rule),
+                ]));
+                query.extend(period.map(Period::query));
                 query.extend(state.map(|state| {
                     let name = match state {
                         State::Waiting => "waiting",
@@ -505,6 +526,24 @@ impl Server {
                 }));
                 query.extend(before.map(|number| ("before", number.to_string())));
                 self.get("v1/incidents", &query)
+            }
+            Resource::Groups {
+                severity,
+                kind,
+                run,
+                verdict,
+                q,
+                period,
+            } => {
+                let mut query = vec![period.query()];
+                query.extend(given([
+                    ("severity", severity),
+                    ("kind", kind),
+                    ("run", run),
+                    ("verdict", verdict),
+                    ("q", q),
+                ]));
+                self.get("v1/incidents/groups", &query)
             }
             Resource::Incident { number } => self.get(&format!("v1/incidents/{number}"), &[]),
             Resource::Assets { q } => {
@@ -809,7 +848,7 @@ pub mod tests {
 
     #[test]
     fn a_resource_becomes_one_address_and_text_stays_text() {
-        let (address, asked) = answer(vec!["200 []", "200 {}", "200 []", "200 {}"]);
+        let (address, asked) = answer(vec!["200 []", "200 {}", "200 []", "200 {}", "200 []"]);
         let server = Server::new(&address, "a", " token\n").unwrap();
         let events = Resource::Events {
             connector: Some("a&kind=b".into()),
@@ -830,6 +869,8 @@ pub mod tests {
             run: Some("none".into()),
             verdict: None,
             q: None,
+            rule: Some("r 1".into()),
+            period: Some(Period::Hour),
             worst_first: true,
             before: None,
             limit: 9,
@@ -839,6 +880,15 @@ pub mod tests {
             q: Some("a b".into()),
         };
         server.read(assets).unwrap();
+        let groups = Resource::Groups {
+            severity: Some("high".into()),
+            kind: None,
+            run: None,
+            verdict: None,
+            q: None,
+            period: Period::Day,
+        };
+        server.read(groups).unwrap();
         let asked = asked.join().unwrap();
         assert!(asked[0].starts_with(
             "GET /v1/events?order=newest&limit=50&period=week&severity=high%2Clow&q=10%25+%EB%A1%9C&asset=4&connector=a%26kind%3Db&kind=&before=7 "
@@ -848,9 +898,10 @@ pub mod tests {
             .contains("authorization: bearer token\r\n"));
         assert!(asked[1].starts_with("GET /v1/incidents/3 "));
         assert!(asked[2].starts_with(
-            "GET /v1/incidents?order=severity&limit=9&kind=a%2Cb&run=none&state=waiting "
+            "GET /v1/incidents?order=severity&limit=9&kind=a%2Cb&run=none&rule=r+1&period=hour&state=waiting "
         ));
         assert!(asked[3].starts_with("GET /v1/assets?q=a+b "));
+        assert!(asked[4].starts_with("GET /v1/incidents/groups?period=day&severity=high "));
     }
 
     #[test]

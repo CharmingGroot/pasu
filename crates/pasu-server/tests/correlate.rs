@@ -375,6 +375,16 @@ fn what_happens_after_the_end_is_a_new_incident() {
     server.at(3);
     let resolved = server.resolve(1, 4);
     assert_eq!(resolved.state_since, START + 4 * MINUTE);
+    let since = |minute| {
+        let wanted = IncidentFilter {
+            resolved_since: Some(START + minute * MINUTE),
+            ..IncidentFilter::default()
+        };
+        let store = server.store.lock().unwrap();
+        let listed = store.incidents(Page::After(0, 100), &wanted).unwrap();
+        (listed.len(), store.incident_groups(&wanted).unwrap().len())
+    };
+    assert_eq!((since(4), since(5)), ((1, 1), (0, 0)));
 
     // Both belong to the finding of the first incident.
     server.events(&[("late", "failure", 3), ("after", "failure", 5)]);
