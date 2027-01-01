@@ -154,6 +154,9 @@ pub fn Search(sought: Sought, #[prop(into)] fields: Signal<Vec<Field>>) -> impl 
     }
 }
 
+/// A longer field has a line of its own, in several columns.
+const TALL: usize = 8;
+
 /// The values to choose from. Several of one field widen the list, and another
 /// field narrows it.
 #[component]
@@ -188,9 +191,10 @@ fn Filter(sought: Sought, fields: Signal<Vec<Field>>) -> impl IntoView {
     };
     let column = move |field: Field| {
         let plain = field.choices.iter().all(|one| one.sign == Sign::None);
+        let long = field.choices.len() > TALL;
         let choices = field.choices.into_iter();
         view! {
-            <div role="group" aria-label=field.name>
+            <div role="group" class:long=long aria-label=field.name>
                 <h3>{field.name}</h3>
                 <div class="ch" class:plain=plain>{choices.map(|one| choice(field.id, one)).collect_view()}</div>
             </div>
@@ -212,6 +216,22 @@ fn Filter(sought: Sought, fields: Signal<Vec<Field>>) -> impl IntoView {
                 </div>
             </Show>
         </div>
+    }
+}
+
+/// A list without rows: nothing is there, or nothing fits what was asked for.
+#[component]
+pub fn Nothing(
+    narrowed: Signal<bool>,
+    clear: impl Fn() + Copy + Send + Sync + 'static,
+) -> impl IntoView {
+    view! {
+        <Show when=move || narrowed.get() fallback=|| view! { <p class="no">"없음"</p> }>
+            <div class="nr" role="status">
+                <span>"조건에 맞는 결과 없음"</span>
+                <button class="b" on:click=move |_| clear()>"조건 지우기"</button>
+            </div>
+        </Show>
     }
 }
 

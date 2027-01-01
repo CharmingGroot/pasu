@@ -11,7 +11,7 @@ const TOPICS: [(Topic, &str); 5] = [
     (Topic::Approval, "플레이북 승인 요청"),
     (Topic::Incident, "플레이북 없는 인시던트"),
     (Topic::Step, "플레이북 멈춤"),
-    (Topic::Connector, "커넥터 수신 멈춤"),
+    (Topic::Connector, "커넥터 수신 끊김"),
     (Topic::Server, "서버 연결과 상태"),
 ];
 

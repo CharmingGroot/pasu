@@ -1,5 +1,6 @@
 connector: { name: Wazuh, icon: eye }
 kinds:
+  login_after_failures: { name: 연속 실패 뒤 로그인, icon: user }
   login_failed: { name: 로그인 실패, icon: user }
   login_succeeded: { name: 로그인 성공, icon: user }
   repeated_login_failures: { name: 반복된 로그인 실패, icon: user }
@@ -7,6 +8,7 @@ kinds:
   network_alert: { name: 네트워크 경고, icon: alert }
   web_scan: { name: 웹 스캔, icon: globe }
   web_attack: { name: 웹 공격 시도, icon: globe }
+  web_attack_suspected: { name: 웹 공격 의심, icon: globe }
   web_error: { name: 웹 오류 응답, icon: globe }
   file_changed: { name: 파일 변경, icon: file }
   malware_detected: { name: 악성코드 탐지, icon: alert }

@@ -346,7 +346,7 @@ fn Offered(offer: Offer, hand: Hand, single: bool) -> impl IntoView {
                 let next = (!open()).then(|| id.get_value());
                 chosen.set(Some(next));
             }>
-            <Icon path=names::MORE/><b>{move || title(shared, &playbook, undo)}</b><small>{automatic.then_some("자동, ")}{number(count)}"단계"</small>
+            <Icon path=names::MORE/><b>{move || title(shared, &playbook, undo)}</b><small>{automatic.then_some("자동, ")}{number(count)}"단계"{quiet.map(|_| " + 재발 확인")}</small>
         </button>
         <Show when=open>
             <ol class="sp">
@@ -401,7 +401,7 @@ fn Running(
         let until = run.watched_from.filter(|_| state == RunState::Watching);
         let text = match until {
             Some(from) => format!("{}까지", time(from + quiet)),
-            None if state == RunState::Recurred => "다시 발생함".to_owned(),
+            None if state == RunState::Recurred => "재발함".to_owned(),
             None if cut.is_some() => "중단됨".to_owned(),
             None => length(quiet),
         };

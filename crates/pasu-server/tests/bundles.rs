@@ -639,6 +639,30 @@ async fn every_shipped_bundle_can_be_added() {
         setup["connectors"].as_array().unwrap().len(),
         templates.as_array().unwrap().len()
     );
+
+    // None of them leaves an id on the screen.
+    let names = &setup["names"];
+    let ids = |list: &str, id: &str| {
+        let list = setup[list].as_array().unwrap().iter();
+        let ids: Vec<_> = list.filter_map(|one| one[id].as_str()).collect();
+        assert!(!ids.is_empty(), "{id}");
+        ids
+    };
+    let sent = setup["connectors"].as_array().unwrap().iter();
+    let sent = sent.flat_map(|one| one["kinds"].as_array().unwrap());
+    let mut kinds: Vec<_> = sent.map(|kind| kind.as_str().unwrap()).collect();
+    kinds.extend(ids("rules", "creates"));
+    let parts = [
+        ("connectors", ids("connectors", "id")),
+        ("kinds", kinds),
+        ("rules", ids("rules", "id")),
+        ("playbooks", ids("playbooks", "name")),
+    ];
+    for (part, ids) in parts {
+        for id in ids {
+            assert!(names[part][id]["name"].is_string(), "{part} {id}");
+        }
+    }
 }
 
 #[tokio::test]

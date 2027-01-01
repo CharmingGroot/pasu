@@ -273,7 +273,7 @@ fn Offer(setup: Memo<Setup>, template: Template) -> impl IntoView {
     let kinds = template.kinds.iter().map(kind).collect();
     let rule = |(id, label): (&String, &Label)| {
         let name = names::shown(Some(label), id).0;
-        (name, names::FLOW, Signal::stored(None))
+        (name, names::RULE, Signal::stored(None))
     };
     let rules = called.rules.iter().map(rule).collect();
     let playbook = |(id, label): (&String, &Label)| {
@@ -286,7 +286,7 @@ fn Offer(setup: Memo<Setup>, template: Template) -> impl IntoView {
     };
     let playbooks = called.playbooks.iter().map(playbook).collect();
     let brings = view! {
-        <div class="br">{parts("유형", kinds)}{parts("규칙", rules)}{parts("플레이북", playbooks)}</div>
+        <div class="br">{parts("유형", kinds)}{parts("상관분석", rules)}{parts("플레이북", playbooks)}</div>
     };
     let problems = move || {
         check.with(|check| {

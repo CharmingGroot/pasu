@@ -8,7 +8,7 @@ use leptos::prelude::*;
 use super::parts::Icon;
 use super::setup::{called, file_name, file_order, Draft};
 use super::Shared;
-use crate::api::{Check, Setup, Touched};
+use crate::api::{Check, Touched};
 use crate::names;
 use crate::web::{Node, Stage};
 use crate::yaml::{self, Side};
@@ -20,14 +20,13 @@ const MOST: usize = 400;
 
 #[component]
 pub fn Review(
-    setup: Memo<Setup>,
     #[prop(into)] draft: Signal<Option<Draft>>,
     #[prop(into)] check: Signal<Option<Check>>,
 ) -> impl IntoView {
     view! {
         <div class="rw">
             <div class="df">{move || draft.get().map(|draft| files(&draft))}</div>
-            <div class="fx">{move || check.get().map(|check| view! { <Effects setup check/> })}</div>
+            <div class="fx">{move || check.get().map(|check| view! { <Effects check/> })}</div>
         </div>
     }
 }
@@ -84,7 +83,7 @@ fn files(draft: &Draft) -> impl IntoView {
 }
 
 #[component]
-fn Effects(setup: Memo<Setup>, check: Check) -> impl IntoView {
+fn Effects(check: Check) -> impl IntoView {
     let shared = expect_context::<Shared>();
     let automatic = check.automatic.into_iter().map(|one| {
         let actions: Vec<_> = one.actions.iter().map(|id| shared.action(id).0).collect();
@@ -100,7 +99,7 @@ fn Effects(setup: Memo<Setup>, check: Check) -> impl IntoView {
             _ => Stage::Playbook,
         };
         let node = Node::new(stage, &one.id);
-        let (name, icon) = setup.with_untracked(|setup| called(shared, setup, &node));
+        let (name, icon) = called(shared, &node);
         let how = match one.how.as_str() {
             "added" => "추가",
             "changed" => "수정",
@@ -117,7 +116,7 @@ fn Effects(setup: Memo<Setup>, check: Check) -> impl IntoView {
     };
     view! {
         {(!automatic.is_empty()).then(|| view! { <h3 class="hot">"승인 없이 실행"</h3><ul>{automatic}</ul> })}
-        {part("kind", "유형")}{part("rule", "상관분석")}{part("playbook", "대응")}
+        {part("kind", "유형")}{part("rule", "상관분석")}{part("playbook", "플레이북")}
         {check.effects.is_empty().then(|| view! { <h3>"영향받는 설정"</h3><p class="no">"없음"</p> })}
     }
 }

@@ -20,6 +20,9 @@ pub const WIDEN: &str = "M8 8l-4 4 4 4M16 8l4 4-4 4M4 12h16";
 pub const NARROW: &str = "M3 12h6M6 9l3 3-3 3M21 12h-6M18 9l-3 3 3 3";
 pub const OFFLINE: &str = "M3.5 9.5c5-4.5 12-4.5 17 0M7 13c3-2.5 7-2.5 10 0M12 17.5v.1M4.5 4l15 16";
 
+/// Several things that come together: what correlation does.
+pub const RULE: &str = "M3.5 6h3.5c5 0 3.5 6 8.5 6M3.5 18h3.5c5 0 3.5-6 8.5-6M18 9.5a2.5 2.5 0 1 0 0 5a2.5 2.5 0 0 0 0-5";
+
 /// Three things that are linked.
 pub const ASSETS: &str = "M12 3a2.6 2.6 0 1 0 0 5.2a2.6 2.6 0 0 0 0-5.2M5.6 15.4a2.6 2.6 0 1 0 0 5.2a2.6 2.6 0 0 0 0-5.2M18.4 15.4a2.6 2.6 0 1 0 0 5.2a2.6 2.6 0 0 0 0-5.2M10.8 7.9 6.9 15.6M13.2 7.9l3.9 7.7M8.2 18h7.6";
 
@@ -40,6 +43,9 @@ pub const CLOCK: &str = "M12 4a8 8 0 1 0 0 16a8 8 0 0 0 0-16M12 8v4.5l3 2";
 /// Work that stopped.
 pub const STOPPED: &str = "M12 4a8 8 0 1 0 0 16a8 8 0 0 0 0-16M10 9.2v5.6M14 9.2v5.6";
 pub const CHECK: &str = "M5 12.5l4.5 4.5L19 7.5";
+const BAN: &str = "M12 4a8 8 0 1 0 0 16a8 8 0 0 0 0-16M6.4 6.4l11.2 11.2";
+/// Something without an icon of its own.
+const PLAIN: &str = "M12 7a5 5 0 1 0 0 10a5 5 0 0 0 0-10";
 const ALERT: &str = "M12 3a9 9 0 1 0 0 18a9 9 0 0 0 0-18M12 7v6M12 16v.1";
 pub const LINK: &str = "M9 15l6-6M8 11l-2 2a4 4 0 0 0 5.5 5.5l2-2M16 13l2-2a4 4 0 0 0-5.5-5.5l-2 2";
 const CHAT: &str = "M4 5h16v11h-9l-4 4v-4H4z";
@@ -51,6 +57,7 @@ pub const GROUPS: [&str; 3] = ["에이전트 기록", "외부 기록", "사용�
 fn icon(name: &str) -> &'static str {
     match name {
         "alert" => ALERT,
+        "ban" => BAN,
         "bell" => BELL,
         "bot" => BOT,
         "case" => CASE,
@@ -65,7 +72,7 @@ fn icon(name: &str) -> &'static str {
         "tool" => TOOL,
         "user" => USER,
         "wall" => WALL,
-        _ => LINK,
+        _ => PLAIN,
     }
 }
 
@@ -76,7 +83,7 @@ pub fn shown(label: Option<&Label>, id: &str) -> (String, &'static str) {
             label.name.clone(),
             icon(label.icon.as_deref().unwrap_or_default()),
         ),
-        None => (id.to_owned(), LINK),
+        None => (id.to_owned(), PLAIN),
     }
 }
 
@@ -116,7 +123,6 @@ pub fn group(id: &str) -> usize {
     }
 }
 
-/// The fields of a subject, in the order in which one acts on the next.
 /// What stopped on the server, in a few words.
 pub fn stalled(work: &[String]) -> Option<String> {
     let name = match work.first()?.as_str() {
@@ -133,6 +139,7 @@ pub fn stalled(work: &[String]) -> Option<String> {
     })
 }
 
+/// The fields of a subject, in the order in which one acts on the next.
 pub const SUBJECTS: [(&str, &str, &str); 6] = [
     ("src_ip", "출발지", GLOBE),
     ("user", "계정", USER),
@@ -141,6 +148,31 @@ pub const SUBJECTS: [(&str, &str, &str); 6] = [
     ("host", "장비", HOST),
     ("dst_ip", "도착지", GLOBE),
 ];
+
+/// The other fields that the shipped connectors have in common with others.
+const FIELDS: [(&str, &str); 15] = [
+    ("action", "동작"),
+    ("agent", "수집한 장비"),
+    ("call", "호출 ID"),
+    ("dst_port", "도착지 포트"),
+    ("layer", "판정한 단계"),
+    ("message", "내용"),
+    ("model", "모델"),
+    ("operation", "작업"),
+    ("path", "경로"),
+    ("rule_id", "소스의 규칙 번호"),
+    ("status", "결과"),
+    ("subject", "요청한 내용"),
+    ("tool", "도구"),
+    ("url", "URL"),
+    ("verdict", "정책 판정"),
+];
+
+/// What a field of an event is called, or its id.
+pub fn field(id: &str) -> &str {
+    let one = FIELDS.iter().find(|one| one.0 == id);
+    one.map_or(id, |one| one.1)
+}
 
 /// The states with their names, and the class of their mark in the styles.
 pub const STATES: [(State, &str, &str); 3] = [
@@ -163,7 +195,7 @@ pub fn state(state: State) -> (&'static str, &'static str) {
 
 /// The kinds of assets with their names and icons.
 pub const KINDS: [(AssetKind, &str, &str); 3] = [
-    (AssetKind::Host, "서버", HOST),
+    (AssetKind::Host, "장비", HOST),
     (AssetKind::User, "계정", USER),
     (AssetKind::Agent, "에이전트", BOT),
 ];
@@ -274,11 +306,45 @@ mod tests {
         .unwrap();
         assert_eq!(labels.kind("a"), ("가".to_owned(), KEY));
         // An icon that a later version has.
-        assert_eq!(labels.kind("b"), ("나".to_owned(), LINK));
-        assert_eq!(labels.kind("c"), ("다".to_owned(), LINK));
-        assert_eq!(labels.kind("other"), ("other".to_owned(), LINK));
+        assert_eq!(labels.kind("b"), ("나".to_owned(), PLAIN));
+        assert_eq!(labels.kind("c"), ("다".to_owned(), PLAIN));
+        assert_eq!(labels.kind("other"), ("other".to_owned(), PLAIN));
         assert_eq!(labels.kind(""), (UNCLASSIFIED.to_owned(), DOTS));
         assert_eq!(labels.rule("r"), "라");
         assert_eq!(labels.connector("mine").0, "mine");
+    }
+
+    #[test]
+    fn every_field_of_a_shipped_connector_has_a_name() {
+        // These are shown in another way.
+        const OWN: [&str; 7] = [
+            "occurred_at",
+            "severity",
+            "source_severity",
+            "kind",
+            "rule",
+            "techniques",
+            "event",
+        ];
+        let shipped = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../crates/pasu-server/connectors"
+        );
+        let mut seen = 0;
+        for bundle in std::fs::read_dir(shipped).unwrap() {
+            let file = bundle.unwrap().path().join("normalize.yaml");
+            let text = std::fs::read_to_string(file).unwrap();
+            // The assets of a list are not events.
+            if !text.contains("name: occurred_at") {
+                continue;
+            }
+            for (_, rest) in text.lines().filter_map(|line| line.split_once("{name: ")) {
+                let id = rest.split([',', '}']).next().unwrap();
+                let named = SUBJECTS.iter().any(|one| one.0 == id) || field(id) != id;
+                assert!(named || OWN.contains(&id), "{id}");
+                seen += 1;
+            }
+        }
+        assert!(seen > 50, "{seen}");
     }
 }
