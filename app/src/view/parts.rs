@@ -5,7 +5,7 @@ use leptos::prelude::*;
 use wasm_bindgen::JsCast;
 
 use super::Shared;
-use crate::api::{Numbered, Period, Resource};
+use crate::api::{Numbered, Overview, Period, Resource};
 use crate::text::{actor, clock, day, number, target, time};
 use crate::{api, names};
 
@@ -71,7 +71,18 @@ pub fn Reason(note: RwSignal<String>) -> impl IntoView {
 #[component]
 pub fn Live() -> impl IntoView {
     let shared = expect_context::<Shared>();
-    let problem = move || shared.problem.get();
+    let problem = move || {
+        let stalled = || {
+            let of =
+                |all: &Overview| names::stalled(&all.stalled).map(|text| (names::STOPPED, text));
+            shared.overview.with(|all| all.as_ref().and_then(of))
+        };
+        let own = shared
+            .problem
+            .get()
+            .map(|problem| (names::OFFLINE, problem.text().to_owned()));
+        own.or_else(stalled)
+    };
     view! {
         <button class="lv" class:bad=move || problem().is_some()
             aria-pressed=move || shared.live.get().to_string()
@@ -83,7 +94,7 @@ pub fn Live() -> impl IntoView {
                 // A new element restarts the ring.
                 shared.tick.track();
                 match (problem(), shared.live.get()) {
-                    (Some(_), _) => view! { <Icon path=names::OFFLINE/> }.into_any(),
+                    (Some((icon, _)), _) => view! { <Icon path=icon/> }.into_any(),
                     (None, live) => view! {
                         <svg class="ring" class:go=live viewBox="0 0 16 16" aria-hidden="true">
                             <circle cx="8" cy="8" r="6"/><circle class="r" cx="8" cy="8" r="6" pathLength="1"/>
@@ -92,9 +103,9 @@ pub fn Live() -> impl IntoView {
                 }
             }}
             {move || match (problem(), shared.live.get()) {
-                (Some(problem), _) => problem.text(),
-                (None, true) => "5초마다 갱신",
-                (None, false) => "갱신 멈춤",
+                (Some((_, text)), _) => text,
+                (None, true) => "5초마다 갱신".to_owned(),
+                (None, false) => "갱신 멈춤".to_owned(),
             }}
         </button>
     }

@@ -5,6 +5,11 @@ database: /data/pasu-server.db
 api_token_file: secrets/api-token
 # Days until a record is removed. The events of a finding stay.
 retention_days: 90
+# A service that tells someone when the signals of the server stop to come.
+# The file has one line, the address, which is a secret.
+# heartbeat:
+#   url_file: secrets/heartbeat-url
+#   every_seconds: 60
 connectors:
   - bundle: /usr/share/pasu-server/connectors/generic-alert
     token_file: secrets/generic-alert-token

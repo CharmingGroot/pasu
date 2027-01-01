@@ -286,6 +286,9 @@ pub struct Overview {
     pub automation: Automation,
     #[serde(default)]
     pub storage: Room,
+    /// Kinds of work that stopped on the server.
+    #[serde(default)]
+    pub stalled: Vec<String>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]

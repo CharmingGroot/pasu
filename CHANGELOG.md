@@ -105,6 +105,12 @@ All notable changes to pasu are documented here. The format follows
   the room, the size of the database and how many records were removed or
   refused, and the desktop app shows them under 저장 공간. `pasu-server compact`
   makes the file smaller. The database moves to schema 12.
+- **A server that stops its work is noticed.** `GET /v1/health` says for
+  normalization, correlation, playbooks and retention whether it goes on, when
+  it was last done and why it fails; `/readyz` stays about taking records. With
+  `heartbeat` in the configuration, `pasu-server` sends a request to an address
+  at an interval while all of them go on, so that a service outside can tell
+  someone when the requests end. The desktop app shows what stopped.
 - **Settings in the desktop app.** The page 관리 edits every file of a connector
   bundle. It checks a change before it is used, shows the file and the line of
   a problem and how the last records would be classified, and opens earlier
