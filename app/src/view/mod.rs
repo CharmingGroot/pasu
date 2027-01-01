@@ -63,6 +63,8 @@ pub struct OpenGroup {
 pub struct Shared {
     pub page: RwSignal<Page>,
     pub period: RwSignal<Period>,
+    /// How new the last event of an open incident must be, if that was chosen.
+    pub active: RwSignal<Option<Period>>,
     pub overview: RwSignal<Option<Overview>>,
     pub model: RwSignal<Model>,
     pub names: Memo<Labels>,
@@ -105,6 +107,7 @@ impl Shared {
         Self {
             page: RwSignal::new(Page::Status),
             period: RwSignal::new(search::USUAL),
+            active: RwSignal::new(None),
             overview,
             names: Memo::new(move |_| {
                 overview.with(|one| {
@@ -169,6 +172,16 @@ impl Shared {
         }
     }
 
+    /// Chooses the period of the list that is on the screen.
+    pub fn choose(self, period: Period) {
+        let incidents = self.page.get_untracked() == Page::Incidents;
+        if incidents && self.state.get_untracked() != State::Resolved {
+            self.active.set(Some(period));
+        } else {
+            self.period.set(period);
+        }
+    }
+
     pub fn refresh(self) {
         self.tick.update(|tick| *tick = tick.wrapping_add(1));
     }
@@ -196,10 +209,21 @@ impl Shared {
 
     pub fn show_incidents(self, state: State) {
         self.in_incidents.clear();
+        self.active.set(None);
         self.group.set(None);
         self.state.set(state);
         self.incident.set(None);
         self.page.set(Page::Incidents);
+    }
+
+    /// Changes the list of the incident page to another state.
+    pub fn show_state(self, state: State) {
+        // Its button shows another period there, and would not say why the open
+        // ones are so few.
+        if state == State::Resolved {
+            self.active.set(None);
+        }
+        self.state.set(state);
     }
 
     /// Opens the settings of a connector, a kind, a rule or a playbook.

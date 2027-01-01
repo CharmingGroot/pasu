@@ -163,13 +163,22 @@ impl Field {
 pub fn Search(
     sought: Sought,
     #[prop(into)] fields: Signal<Vec<Field>>,
-    /// Whether the list has only what is of the period.
-    #[prop(optional, into)]
-    dated: Signal<bool>,
+    #[prop(optional, into)] dated: Signal<Time>,
 ) -> impl IntoView {
     view! {
         <div class="sr"><Filter sought fields dated/><Find words=sought.words/></div>
     }
+}
+
+/// What the period does to a list.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub enum Time {
+    #[default]
+    None,
+    /// There is always one, the same for all lists.
+    Usual,
+    /// Everything is shown until one is chosen: what is old still needs someone.
+    Any,
 }
 
 /// The period alone, for a page without a list.
@@ -177,7 +186,7 @@ pub fn Search(
 pub fn Dated() -> impl IntoView {
     let none = Signal::derive(Vec::new);
     view! {
-        <div class="sr"><Filter sought=Sought::new() fields=none dated=Signal::derive(|| true)/></div>
+        <div class="sr"><Filter sought=Sought::new() fields=none dated=Signal::stored(Time::Usual)/></div>
     }
 }
 
@@ -193,16 +202,27 @@ pub const USUAL: Period = Period::Day;
 const TALL: usize = 8;
 
 /// The values to choose from. Several of one field widen the list, and another
-/// field narrows it. There is always one period, which the closed button shows:
-/// no number is without its time.
+/// field narrows it. The closed button always shows the period: no number is
+/// without its time.
 #[component]
-fn Filter(sought: Sought, fields: Signal<Vec<Field>>, dated: Signal<bool>) -> impl IntoView {
+fn Filter(sought: Sought, fields: Signal<Vec<Field>>, dated: Signal<Time>) -> impl IntoView {
     let shared = expect_context::<Shared>();
-    let (open, period) = (shared.filtering, shared.period);
+    let open = shared.filtering;
+    // Without a period, and without one that was chosen.
+    let period = move || match dated.get() {
+        Time::None => None,
+        Time::Usual => Some(Some(shared.period.get())),
+        Time::Any => Some(shared.active.get()),
+    };
+    let choose = move |one: Option<Period>| match dated.get_untracked() {
+        Time::None => {}
+        Time::Usual => shared.period.set(one.unwrap_or(USUAL)),
+        Time::Any => shared.active.set(one),
+    };
     let lasts = move || {
-        let now = period.get();
-        let name = PERIODS.iter().find(|one| one.0 == now)?.1;
-        dated.get().then_some(name)
+        let now = period()?;
+        let name = PERIODS.iter().find(|one| Some(one.0) == now);
+        Some(name.map_or("전체 기간", |one| one.1))
     };
     super::parts::close_outside(".flt", open);
     let chosen = Memo::new(move |_| {
@@ -219,25 +239,32 @@ fn Filter(sought: Sought, fields: Signal<Vec<Field>>, dated: Signal<bool>) -> im
         })
     });
     let any = Memo::new(move |_| {
-        sought.chosen.with(|all| !all.is_empty()) || dated.get() && period.get() != USUAL
+        sought.chosen.with(|all| !all.is_empty())
+            || match dated.get() {
+                Time::None => false,
+                Time::Usual => shared.period.get() != USUAL,
+                Time::Any => shared.active.with(Option::is_some),
+            }
     });
     let clear = move |_| {
         sought.chosen.set(BTreeMap::new());
-        if dated.get_untracked() {
-            period.set(USUAL);
-        }
+        choose(None);
     };
     let periods = move || {
-        let one = |(one, name): (Period, &'static str)| {
+        let one = |(one, name): (Option<Period>, &'static str)| {
             view! {
-                <button class="fa" aria-pressed=move || (period.get() == one).to_string()
-                    on:click=move |_| period.set(one)><span>{name}</span></button>
+                <button class="fa" aria-pressed=move || (period() == Some(one)).to_string()
+                    on:click=move |_| choose(one)><span>{name}</span></button>
             }
         };
+        let all = (dated.get() == Time::Any).then_some((None, "전체"));
+        let all = all
+            .into_iter()
+            .chain(PERIODS.map(|(one, name)| (Some(one), name)));
         view! {
             <div role="group" aria-label="기간">
                 <h3>"기간"</h3>
-                <div class="ch plain">{PERIODS.map(one).collect_view()}</div>
+                <div class="ch plain">{all.map(one).collect_view()}</div>
             </div>
         }
     };
@@ -279,7 +306,7 @@ fn Filter(sought: Sought, fields: Signal<Vec<Field>>, dated: Signal<bool>) -> im
             </Show>
             <Show when=move || open.get()>
                 <div class="pop">
-                    {move || dated.get().then(periods)}
+                    {move || (dated.get() != Time::None).then(periods)}
                     {move || fields.get().into_iter().filter(|field| !field.choices.is_empty()).map(column).collect_view()}
                 </div>
             </Show>

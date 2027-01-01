@@ -591,6 +591,9 @@ async fn incidents_of_one_rule_are_a_group() {
         ]
     );
     assert_eq!(count("period=hour".to_owned()).await, 6);
+    // Their events are older than a week, which is no matter for the resolved one.
+    assert_eq!(count("active=week".to_owned()).await, 1);
+    assert_eq!(groups("active=week").await[0]["state"], "resolved");
     assert_eq!(groups("state=resolved").await[0]["count"], 1);
 
     let (status, _) = server.send("/v1/incidents/groups", "", None).await;
@@ -709,6 +712,7 @@ async fn every_error_has_the_same_form() {
     let server = Server::new(1);
     for (path, body, expected) in [
         ("/v1/overview?period=year", None, StatusCode::BAD_REQUEST),
+        ("/v1/incidents?active=year", None, StatusCode::BAD_REQUEST),
         ("/v1/events?before=9", None, StatusCode::BAD_REQUEST),
         (
             "/v1/events?order=newest&after=1",

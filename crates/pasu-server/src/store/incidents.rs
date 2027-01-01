@@ -64,6 +64,8 @@ pub struct IncidentFilter {
     pub rule: Option<String>,
     /// Leaves out those that were resolved before.
     pub resolved_since: Option<Millis>,
+    /// Leaves out those that are not resolved and have no event since then.
+    pub active_since: Option<Millis>,
     pub search: Option<Search>,
     /// The most severe first, and of those the one with the newest event.
     /// There is only a first page then.
@@ -96,6 +98,9 @@ impl IncidentFilter {
         }
         if self.resolved_since.is_some() {
             only += "(state<>'resolved' OR state_since>=?9) AND ";
+        }
+        if let Some(since) = self.active_since {
+            only += &format!("(state='resolved' OR last_at>={since}) AND ");
         }
         if let Some(search) = &self.search {
             only += &incident_condition(search);

@@ -12,7 +12,7 @@ use super::course::Way;
 use super::events::{Fields, Severity};
 use super::handling::{self, Handling, Open, Pointed};
 use super::parts::{Icon, Live, Reason};
-use super::search::{Choice, Field, Nothing, Search, Sign, Sought};
+use super::search::{Choice, Field, Nothing, Search, Sign, Sought, Time};
 use super::{OpenGroup, Shared};
 use crate::api::{
     self, Event, Group, Incident, IncidentStory, Named, Numbered, Progress, Resource, Run,
@@ -65,7 +65,7 @@ fn All() -> impl IntoView {
     // Of every state, for the numbers to say where something was found.
     let asked = Asked::new(Some(sought));
     let count = move |state: State| {
-        if sought.any() {
+        if sought.any() || shared.active.with(Option::is_some) {
             return asked.groups.with(|groups| {
                 let of_state = groups.as_ref()?.iter().filter(|one| one.state == state);
                 Some(number(of_state.map(|one| one.count).sum()))
@@ -112,17 +112,21 @@ fn All() -> impl IntoView {
             },
         ]
     });
+    // Those that are not resolved are shown whatever their age, unless asked.
+    let dated = Signal::derive(move || match shared.state.get() {
+        State::Resolved => Time::Usual,
+        _ => Time::Any,
+    });
     view! {
         <main class="page" id="incidents">
             <header>
                 <h1>"인시던트"</h1>
-                // Those that are not resolved are shown whatever their age.
-                <Search sought fields dated=Signal::derive(move || shared.state.get() == State::Resolved)/><Live/>
+                <Search sought fields dated/><Live/>
             </header>
             <aside>
                 {STATES.into_iter().map(|(state, name, class)| view! {
                     <button class="wn" aria-pressed=move || (shared.state.get() == state).to_string()
-                        on:click=move |_| shared.state.set(state)>
+                        on:click=move |_| shared.show_state(state)>
                         <span><i class=class></i>{name}</span>
                         <b>{move || count(state)}</b>
                     </button>
@@ -209,6 +213,7 @@ impl Asked {
                 verdict: values("verdict"),
                 q: sought.and_then(Sought::words),
                 period: shared.period.get(),
+                active: sought.and_then(|_| shared.active.get()),
             }
         });
         let answer = RwSignal::new(None);
@@ -249,13 +254,19 @@ fn Table(asked: Asked, any: bool) -> impl IntoView {
     });
     let worst_first = move || any || shared.state.get() != State::Resolved;
     let narrowed = Signal::derive(move || {
-        let hurried = || shared.state.get() == State::Resolved && shared.hurried();
+        let hurried = || match shared.state.get() {
+            State::Resolved => shared.hurried(),
+            _ => shared.active.with(Option::is_some),
+        };
         asked.sought.is_some_and(|sought| sought.any() || hurried())
     });
     let clear = move || {
         if let Some(sought) = asked.sought {
             sought.clear();
-            shared.take_time();
+            match shared.state.get_untracked() {
+                State::Resolved => shared.take_time(),
+                _ => shared.active.set(None),
+            }
         }
     };
     view! {
@@ -394,6 +405,7 @@ fn Members(
                 q: sought.and_then(Sought::words),
                 rule: Some(rule.clone()),
                 period: Some(shared.period.get()),
+                active: sought.and_then(|_| shared.active.get()),
                 worst_first: state != State::Resolved,
                 before: None,
                 limit: limit.get(),

@@ -369,6 +369,27 @@ fn a_result_with_events_of_a_resolved_incident_names_it() {
 }
 
 #[test]
+fn an_open_incident_without_a_new_event_can_be_left_out() {
+    let server = Server::new();
+    server.events(&BURST);
+    server.at(3);
+    let last = server.incidents()[0].last_at;
+    let active = |since| {
+        let wanted = IncidentFilter {
+            active_since: Some(since),
+            ..IncidentFilter::default()
+        };
+        let store = server.store.lock().unwrap();
+        let listed = store.incidents(Page::After(0, 100), &wanted).unwrap();
+        (listed.len(), store.incident_groups(&wanted).unwrap().len())
+    };
+    assert_eq!((active(last), active(last + 1)), ((1, 1), (0, 0)));
+    // It is for the open ones alone.
+    server.resolve(1, 4);
+    assert_eq!(active(last + 1), (1, 1));
+}
+
+#[test]
 fn what_happens_after_the_end_is_a_new_incident() {
     let server = Server::new();
     server.events(&BURST);
