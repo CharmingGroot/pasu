@@ -50,6 +50,14 @@ p.no { padding: 12px; }
 .connect label { display: grid; gap: 4px; color: var(--sub); font-size: 13px; }
 .connect input { font: inherit; font-size: 15px; color: var(--text); background: none; border: 0; border-bottom: 1.5px solid var(--dim); outline: 0; padding: 7px 0; user-select: text; }
 .connect input:focus { border-color: var(--text); }
+.secret { position: relative; display: grid; }
+.secret input { padding-right: 34px; }
+.secret button, #rail .secret button { position: absolute; right: 0; top: 4px; width: 28px; height: 28px; display: grid; place-items: center; padding: 0; color: var(--dim); transition: color .15s, opacity .15s; }
+.secret button:hover, #rail .secret button:hover { background: none; color: var(--text); }
+.secret button.none { opacity: 0; pointer-events: none; }
+/* A line through the eye, drawn when the text is hidden again. */
+.secret button::after { content: ""; position: absolute; left: 50%; top: 50%; margin: -.8px 0 0 -10.5px; width: 21px; height: 1.6px; background: currentColor; rotate: -45deg; transition: scale .18s; }
+.secret button[aria-pressed="true"]::after { scale: 0 1; }
 .connect .b { justify-self: start; padding: 8px 20px; }
 .connect p { min-height: 21px; }
 .ways { display: flex; gap: 18px; padding-top: 16px; border-top: 1px solid var(--line); }

@@ -92,6 +92,9 @@ All notable changes to pasu are documented here. The format follows
   a problem and how the last records would be classified, and opens earlier
   versions. Before a change is used, one more step shows the lines that differ
   and the kinds, rules and playbooks that it reaches.
+- **The sign-in form does not ask for the address of the server.** The app
+  uses `http://127.0.0.1:8787`, where the server listens by default.
+  `--address` names another one. Password fields can show their text.
 - **Light on the main screen goes all the way.** It passes from the
   connectors over the event types and the rules to the incidents without a
   break, also when a result joins an incident that there was.

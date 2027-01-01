@@ -15,11 +15,15 @@ use serde::{Deserialize, Serialize};
 use server::{Approval, Bundle, Credentials, Decision, Files, Problem, Resource, Server, Step};
 use tauri::{Manager, State};
 
+/// Where the server listens when its configuration does not say otherwise.
+const ADDRESS: &str = "http://127.0.0.1:8787";
+
 /// The session in use.
 struct Connection {
     server: Mutex<Option<Arc<Server>>>,
-    /// The address from the command line. Its session is not saved.
-    given: Option<String>,
+    address: String,
+    /// Not with an address from the command line, which is for a trial.
+    saves: bool,
     directory: PathBuf,
 }
 
@@ -39,7 +43,6 @@ impl Connection {
 /// What the page knows about the session.
 #[derive(Serialize)]
 struct Known {
-    address: Option<String>,
     name: Option<String>,
     connected: bool,
 }
@@ -49,11 +52,8 @@ fn known(connection: State<'_, Connection>) -> Known {
     if let Some(server) = connection.get() {
         return Known::of(&server);
     }
-    let last = saved::last(&connection.directory);
-    let (address, name) = last.map_or((None, None), |last| (Some(last.address), last.name));
     Known {
-        address: connection.given.clone().or(address),
-        name,
+        name: saved::name(&connection.directory),
         connected: false,
     }
 }
@@ -61,7 +61,6 @@ fn known(connection: State<'_, Connection>) -> Known {
 impl Known {
     fn of(server: &Server) -> Self {
         Self {
-            address: Some(server.address().to_owned()),
             name: Some(server.name().to_owned()),
             connected: true,
         }
@@ -87,14 +86,11 @@ struct Permission {
 #[tauri::command]
 async fn sign_in(
     connection: State<'_, Connection>,
-    address: String,
     credentials: Credentials,
     permission: Option<Permission>,
 ) -> Result<Known, Problem> {
-    let directory = connection
-        .given
-        .is_none()
-        .then(|| connection.directory.clone());
+    let address = connection.address.clone();
+    let directory = connection.saves.then(|| connection.directory.clone());
     let server = blocking(move || {
         let server = Server::at(&address)?;
         server.check()?;
@@ -120,7 +116,7 @@ async fn sign_in(
 #[tauri::command]
 async fn sign_out(connection: State<'_, Connection>) -> Result<(), Problem> {
     if let Some(server) = connection.get() {
-        let saved = connection.given.is_none();
+        let saved = connection.saves;
         blocking(move || {
             if saved {
                 saved::forget(server.address())?;
@@ -261,11 +257,12 @@ fn main() {
         // Without the keychain, a person signs in again.
         let server = match given {
             Some(_) => None,
-            None => saved::load(&directory).ok().flatten(),
+            None => saved::load(&directory, ADDRESS).ok().flatten(),
         };
         app.manage(Connection {
             server: Mutex::new(server.map(Arc::new)),
-            given,
+            saves: given.is_none(),
+            address: given.unwrap_or_else(|| ADDRESS.to_owned()),
             directory,
         });
         Ok(())
