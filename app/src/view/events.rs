@@ -135,7 +135,7 @@ pub fn Events() -> impl IntoView {
     });
     view! {
         <main class="page" id="events">
-            <header><h1>"이벤트"</h1><Periods/><Search sought=shared.in_events fields=Signal::stored(vec![Field::severity("심각도")])/><Live/></header>
+            <header><h1>"이벤트"</h1><Search sought=shared.in_events fields=Signal::stored(vec![Field::severity("심각도")])/><Periods/><Live/></header>
             <aside>
                 <Facet title="커넥터" flows chosen=shared.connector other=shared.kind connector=true/>
                 <Facet title="유형" flows chosen=shared.kind other=shared.connector connector=false/>

@@ -23,7 +23,7 @@ p.no { padding: 12px; }
 .b:disabled { opacity: .35; cursor: default; }
 
 /* Menu */
-#rail { background: var(--rail); display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 18px 0 16px; }
+#rail { background: var(--rail); border-right: 1px solid var(--line); display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 18px 0 16px; }
 #rail .mark { margin-bottom: 20px; }
 #rail button { width: 52px; padding: 8px 0 6px; display: flex; flex-direction: column; align-items: center; gap: 3px; font-size: 11px; color: var(--dim); border-radius: 8px; }
 #rail button:hover, #rail [aria-expanded=true] { color: var(--text); background: var(--hov); }
@@ -132,7 +132,13 @@ header { display: flex; align-items: center; padding: 0 32px; gap: 26px; white-s
 .pd button:hover { color: var(--text); }
 .pd [aria-pressed=true] { color: var(--text); font-weight: 600; border-color: var(--text); }
 .sr { position: relative; margin-left: auto; min-width: 0; display: flex; align-items: center; gap: 10px; }
-.sr + .lv { margin-left: 0; }
+.per { flex: none; margin-left: auto; display: flex; height: 34px; padding: 2px; gap: 2px; border-radius: 8px; background: var(--rail); border: 1px solid var(--line); }
+.per button { padding: 0 12px; border-radius: 6px; color: var(--sub); }
+.per button:hover:enabled { color: var(--text); }
+.per [aria-pressed=true] { background: var(--sel); color: var(--text); font-weight: 600; }
+.per button:disabled { color: var(--dim); background: none; cursor: default; }
+.sr + .per { margin-left: -12px; }
+.sr + .lv, .per + .lv { margin-left: 0; }
 .flt { min-width: 0; display: flex; height: 34px; border-radius: 8px; color: var(--sub); }
 .flt > button { display: flex; align-items: center; gap: 8px; min-width: 0; max-width: 260px; padding: 0 11px; border-radius: 8px; }
 .flt > button:hover, .flt > [aria-expanded=true] { background: var(--hov); color: var(--text); }
@@ -293,10 +299,13 @@ footer h2 { display: flex; align-items: center; gap: 9px; word-break: keep-all; 
 
 /* Pages */
 .page { grid-template: 72px minmax(0, 1fr) / 264px minmax(0, 1fr); }
-.page > header { grid-column: 1 / -1; }
-.page > aside { overflow: auto; padding: 6px 14px 24px 20px; }
+.page > header { grid-column: 1 / -1; border-bottom: 1px solid var(--line); }
+/* What is chosen here decides what the rest shows, so it has the ground of the
+   menu. */
+.page > aside { overflow: auto; padding: 14px 14px 24px 20px; background: var(--rail); border-right: 1px solid var(--line); }
 .page > section { min-width: 0; min-height: 0; display: grid; }
 #events > section { grid-template-rows: auto minmax(0, 1fr); }
+#events > section, #incidents > section, #assets > section { padding-top: 12px; }
 .page aside h3 { margin: 18px 12px 6px; }
 .page aside h3:first-child { margin-top: 4px; }
 .fa { display: grid; grid-template-columns: 20px minmax(0, 1fr) auto; gap: 10px; align-items: center; width: 100%; padding: 7px 12px; border-radius: 7px; color: var(--sub); white-space: nowrap; }
@@ -345,7 +354,7 @@ h3 small { margin-left: 10px; font-weight: 400; color: var(--sub); }
 #incident { grid-template: 72px auto minmax(0, 1fr) / 320px minmax(0, 1fr) 340px; }
 
 /* How far it is. The names stay in their places from the plan to the end. */
-.way { grid-column: 1 / -1; display: flex; padding: 16px 28px 15px; border-block: 1px solid var(--line); transition: background-color .4s; }
+.way { grid-column: 1 / -1; display: flex; padding: 16px 28px 15px; border-bottom: 1px solid var(--line); transition: background-color .4s; }
 .way.on { background: var(--rail); }
 .way li { flex: 1 1 0; min-width: 0; display: grid; grid-template-columns: 34px minmax(0, 1fr); align-items: center; align-content: start; color: var(--dim); animation: come .3s; transition: color .3s var(--d, 0s); }
 .way li:last-child { flex: 0 1 112px; }
@@ -381,8 +390,8 @@ h3 small { margin-left: 10px; font-weight: 400; color: var(--sub); }
 .way.many li:not(.now, .failed, :first-child, :last-child) { flex: 0 1 62px; }
 .way.many li:not(.now, .failed, :first-child, :last-child) :is(b, small) { visibility: hidden; }
 .way.many .ln { margin: 0 4px; }
-#incident > aside { border-right: 1px solid var(--line); padding: 16px 16px 24px 20px; }
-#incident > .about { border: 0; border-left: 1px solid var(--line); padding: 16px 20px; }
+#incident > aside { padding: 16px 16px 24px 20px; }
+#incident > .about { background: none; border: 0; border-left: 1px solid var(--line); padding: 16px 20px; }
 .about h3 { margin: 10px 12px 12px; }
 .about .kinds { padding: 0 12px; }
 /* A playbook: the steps in order, with a mark for what became of each. */
@@ -416,7 +425,7 @@ h3 small { margin-left: 10px; font-weight: 400; color: var(--sub); }
 .tl small { grid-area: 2 / 2 / 3 / 4; color: var(--sub); font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tl time { grid-area: 1 / 3; color: var(--dim); font-size: 12.5px; }
 .tl li:not(:last-child)::before { content: ""; position: absolute; left: 19.5px; top: 34px; bottom: -6px; border-left: 1.5px solid var(--dim); opacity: .5; }
-.off { opacity: .2; }
+.off { opacity: .35; }
 .gr { padding: 16px 20px 20px; grid-template-rows: auto minmax(0, 1fr); }
 .gr svg { width: 100%; height: 100%; min-height: 0; }
 .gr text { text-anchor: middle; paint-order: stroke; stroke: var(--bg); stroke-width: 5px; }
@@ -448,7 +457,8 @@ h3 small { margin-left: 10px; font-weight: 400; color: var(--sub); }
 .hit { display: flex; align-items: baseline; gap: 10px; margin-left: 14px; color: var(--sub); }
 .hit b { color: var(--s4); }
 .map { position: relative; min-width: 0; min-height: 0; overflow: hidden; }
-.map > svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+/* The last line is for what the lines mean. */
+.map > svg { position: absolute; inset: 0; width: 100%; height: calc(100% - 30px); }
 .map > .no { position: absolute; inset: 0; display: grid; place-items: center; }
 .map text { text-anchor: middle; paint-order: stroke; stroke: var(--bg); stroke-width: 4px; stroke-linejoin: round; }
 .map .t { font-size: 12.5px; font-weight: 500; }
@@ -456,6 +466,11 @@ h3 small { margin-left: 10px; font-weight: 400; color: var(--sub); }
 .map .end { text-anchor: start; }
 .map .tm { fill: var(--dim); font-size: 12.5px; text-anchor: start; }
 .map .tm.mid { text-anchor: middle; }
+.map .sum { font-size: 17px; font-weight: 600; stroke: none; }
+.map .on .sum { fill: var(--bg); }
+.lg { position: absolute; right: 20px; bottom: 10px; display: flex; align-items: center; gap: 8px; color: var(--dim); font-size: 12.5px; pointer-events: none; }
+.lg i { width: 22px; border-top: 1.5px solid var(--sub); }
+.lg i + span + i { margin-left: 10px; border-top-style: dashed; }
 .tms, .map .ed { transition: opacity .2s; }
 .map .ed { stroke-width: 1.1; stroke-opacity: .7; }
 .map .seen { stroke-dasharray: 3 4; }
@@ -511,8 +526,7 @@ footer h3 .to { float: right; font-size: 12.5px; color: var(--sub); }
 .vs .u { color: var(--dim); }
 
 /* Settings */
-#setup > section { grid-template-rows: 48px auto auto minmax(0, 1fr) auto; border-left: 1px solid var(--line); }
-#setup > header { border-bottom: 1px solid var(--line); }
+#setup > section { grid-template-rows: 48px auto auto minmax(0, 1fr) auto; }
 .hd { display: flex; align-items: center; gap: 11px; padding: 6px 24px 0; min-width: 0; white-space: nowrap; }
 .hd h2 { overflow: hidden; text-overflow: ellipsis; }
 .u { color: var(--sub); }

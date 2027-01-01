@@ -27,16 +27,20 @@ pub fn Mark(size: u32) -> impl IntoView {
 }
 
 #[component]
-pub fn Periods() -> impl IntoView {
+pub fn Periods(
+    /// Whether it changes nothing of what is shown.
+    #[prop(optional, into)]
+    off: Signal<bool>,
+) -> impl IntoView {
     let shared = expect_context::<Shared>();
     let one = move |period: Period, name: &'static str| {
         view! {
-            <button aria-pressed=move || (shared.period.get() == period).to_string()
+            <button disabled=off aria-pressed=move || (shared.period.get() == period).to_string()
                 on:click=move |_| shared.period.set(period)>{name}</button>
         }
     };
     view! {
-        <div class="pd">
+        <div class="per" role="group" aria-label="기간">
             {one(Period::Hour, "1시간")}
             {one(Period::Day, "24시간")}
             {one(Period::Week, "7일")}

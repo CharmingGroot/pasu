@@ -119,7 +119,11 @@ fn All() -> impl IntoView {
     let current = Signal::derive(move || list(shared.state.get()).current.get());
     view! {
         <main class="page" id="incidents">
-            <header><h1>"인시던트"</h1><Periods/><Search sought fields/><Live/></header>
+            <header>
+                <h1>"인시던트"</h1><Search sought fields/>
+                // Those that are not resolved are shown whatever their age.
+                <Periods off=Signal::derive(move || shared.state.get() != State::Resolved)/><Live/>
+            </header>
             <aside>
                 {STATES.into_iter().map(|(state, name, class)| view! {
                     <button class="wn" aria-pressed=move || (shared.state.get() == state).to_string()

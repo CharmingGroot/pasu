@@ -14,10 +14,11 @@ use crate::api::{
     self, Asset, AssetKind, AssetRecord, AssetStory, Doubt, Incident, Inventory, Link, Resource,
     Watched,
 };
-use crate::map::{self, Around, Map, Side, Size};
+use crate::map::{self, Around, Map, Side, Size, PILE};
 use crate::names::{self, KINDS};
 use crate::text::{left, number, short, time, width};
 
+const UNLISTED: &str = "이벤트에만 나온 장비";
 /// A longer list on the left is cut.
 const ROWS: usize = 100;
 /// Rows of a list at the bottom.
@@ -27,8 +28,6 @@ const NAMED: usize = 14;
 /// The widest name next to an asset.
 const LONG: f64 = 150.0;
 const CLOSEST: f64 = 10.0;
-/// With more links than this, only those between assets with a name are drawn.
-const LINES: usize = 300;
 
 /// What is pointed out among all assets.
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -37,6 +36,8 @@ enum Only {
     Source(String),
     Kind(AssetKind),
     Incidents,
+    /// Only events know it.
+    Unlisted,
 }
 
 impl Only {
@@ -46,6 +47,7 @@ impl Only {
             Self::Source(source) => asset.sources.contains(source),
             Self::Kind(kind) => asset.kind == *kind,
             Self::Incidents => !asset.incidents.is_empty(),
+            Self::Unlisted => asset.sources.is_empty(),
         }
     }
 }
@@ -73,6 +75,8 @@ struct Screen {
     only: RwSignal<Option<Only>>,
     /// What is searched for, by number. `None` without a search.
     found: Memo<Option<HashMap<i64, Asset>>>,
+    /// The assets that are one pile among all.
+    piled: Memo<HashSet<i64>>,
     /// The asset under the pointer.
     over: RwSignal<Option<i64>>,
     /// Shows what would fail with the open asset.
@@ -92,6 +96,16 @@ impl Screen {
                 let found = found.as_ref();
                 found.is_none_or(|found| found.contains_key(&asset.number))
             })
+    }
+
+    /// What is pointed at among all assets. The pile stays so when it is pressed.
+    fn pointed(self) -> Option<i64> {
+        let pressed = || self.only.with(|only| *only == Some(Only::Unlisted));
+        match self.over.get() {
+            Some(one) if self.piled.with(|piled| piled.contains(&one)) => Some(PILE),
+            None if pressed() && self.piled.with(|piled| !piled.is_empty()) => Some(PILE),
+            over => over,
+        }
     }
 
     fn press(self, only: Only) {
@@ -175,6 +189,7 @@ pub fn Assets() -> impl IntoView {
         story,
         only: RwSignal::new(None),
         found,
+        piled: Memo::new(move |_| all.with(|all| map::piled(&all.assets))),
         over: RwSignal::new(None),
         failed: RwSignal::new(false),
     };
@@ -341,24 +356,43 @@ fn Listed(screen: Screen) -> impl IntoView {
         assets.retain(|one| !one.doubts.is_empty());
         assets
     });
+    let unlisted = Memo::new(move |_| {
+        let mut assets = screen.all.with(|all| all.assets.clone());
+        screen
+            .piled
+            .with(|piled| assets.retain(|one| piled.contains(&one.number)));
+        assets
+    });
+    let listed = move || {
+        let mut assets = look.get();
+        screen
+            .piled
+            .with(|piled| assets.retain(|one| !piled.contains(&one.number)));
+        assets
+    };
     let of = move |kind: AssetKind| {
         let mut assets = screen.all.with(|all| all.assets.clone());
         assets.retain(|one| one.kind == kind);
         assets
     };
-    let kind = move |(kind, name, icon): (AssetKind, &'static str, &'static str)| {
-        let assets = Memo::new(move |_| of(kind));
-        let only = Only::Kind(kind);
-        let (pressed, press) = (only.clone(), only.clone());
+    // A name that shows its assets when it is pressed.
+    let group = move |only: Only,
+                      name: &'static str,
+                      icon: &'static str,
+                      assets: Memo<Vec<Asset>>| {
+        let (pressed, press, open) = (only.clone(), only.clone(), only.clone());
         view! {
             <button class="fa" aria-expanded=move || screen.pressed(&only)
                 aria-pressed=move || (shared.asset.get().is_none() && screen.pressed(&pressed) == "true").to_string()
                 on:click=move |_| { screen.press(press.clone()); shared.asset.set(None); }>
                 <Icon path=icon/><span>{name}</span><small>{move || number(assets.with(Vec::len) as i64)}</small>
             </button>
-            {move || (screen.only.get() == Some(Only::Kind(kind)))
+            {move || (screen.only.with(|only| only.as_ref() == Some(&open)))
                 .then(|| view! { <div class="in">{rows(screen, assets.get())}</div> })}
         }
+    };
+    let kind = move |(kind, name, icon): (AssetKind, &'static str, &'static str)| {
+        group(Only::Kind(kind), name, icon, Memo::new(move |_| of(kind)))
     };
     view! {
         {move || match screen.found.get() {
@@ -369,7 +403,10 @@ fn Listed(screen: Screen) -> impl IntoView {
             None => view! {
                 <Show when=move || look.with(|look| !look.is_empty())>
                     <h3>"확인이 필요한 자산 "{move || number(look.with(Vec::len) as i64)}</h3>
-                    {move || rows(screen, look.get())}
+                    {move || rows(screen, listed())}
+                </Show>
+                <Show when=move || unlisted.with(|unlisted| !unlisted.is_empty())>
+                    {group(Only::Unlisted, UNLISTED, names::LIST, unlisted)}
                 </Show>
                 <h3>"종류"</h3>
                 {KINDS.into_iter().map(kind).collect_view()}
@@ -511,7 +548,7 @@ fn Picture(screen: Screen) -> impl IntoView {
     let items = Memo::new(move |_| screen.all.with(|all| map::items(&all.assets, &all.links)));
     let whole = Memo::new(move |_| {
         let size = size.get()?;
-        Some(items.with(|items| map::all(items, size)))
+        Some(items.with(|items| screen.piled.with(|piled| map::all(items, piled, size))))
     });
     let near = Memo::new(move |_| around(screen));
     // Until the answer comes, the picture stays as it is.
@@ -557,11 +594,14 @@ fn Picture(screen: Screen) -> impl IntoView {
         places
     });
     let links = Memo::new(move |_| screen.all.with(|all| all.links.clone()));
+    let folded = Memo::new(move |_| {
+        links.with(|links| screen.piled.with(|piled| map::folded(links, piled)))
+    });
     // The asset under the pointer and those it is linked to.
     let beside = Memo::new(move |_| {
-        let over = screen.over.get().filter(|_| one.with(Option::is_none))?;
+        let over = screen.pointed().filter(|_| one.with(Option::is_none))?;
         let mut beside = HashSet::from([over]);
-        links.with(|links| {
+        folded.with(|links| {
             for link in links {
                 if link.from == over {
                     beside.insert(link.to);
@@ -613,14 +653,12 @@ fn Picture(screen: Screen) -> impl IntoView {
                     .filter(|l| l.observed == observed)
                     .for_each(&mut add)
             });
-        } else {
+        } else if !observed {
+            // The other lines are drawn for the asset under the pointer.
             place.with(|places| {
                 let named = |number: i64| places.get(&number).is_some_and(|spot| spot.big);
-                links.with(|links| {
-                    let few = links.len() <= LINES;
-                    let drawn = |link: &&Link| {
-                        link.observed == observed && (few || named(link.from) && named(link.to))
-                    };
+                folded.with(|links| {
+                    let drawn = |link: &&Link| !link.observed && named(link.from) && named(link.to);
                     links.iter().filter(drawn).for_each(&mut add);
                 });
             });
@@ -634,11 +672,11 @@ fn Picture(screen: Screen) -> impl IntoView {
                 || screen.found.with(Option::is_some))
     };
     let lit = move || {
-        let over = screen.over.get();
+        let over = screen.pointed();
         let of = |link: &&Link| Some(link.from) == over || Some(link.to) == over;
         let lit: Vec<Link> = match one.with(Option::is_some) {
             false if over.is_some() => {
-                links.with(|links| links.iter().filter(of).copied().collect())
+                folded.with(|links| links.iter().filter(of).copied().collect())
             }
             true if screen.failed.get() => lines.with(|links| {
                 let chosen = shared.asset.get();
@@ -683,7 +721,7 @@ fn Picture(screen: Screen) -> impl IntoView {
                 false => title.text,
             };
             view! {
-                <text class="tm" class:mid=centered x=title.x y=title.y>{name}<tspan dx="7">{number(title.count as i64)}</tspan></text>
+                <text class="tm" class:mid=centered x=title.x y=title.y>{name}{(title.count > 0).then(|| view! { <tspan dx="7">{number(title.count as i64)}</tspan> })}</text>
             }
         });
         let more = more.into_iter().map(|(x, y, count)| {
@@ -693,6 +731,7 @@ fn Picture(screen: Screen) -> impl IntoView {
     };
     let numbers = Memo::new(move |_| {
         let mut numbers: Vec<_> = place.with(|places| places.keys().copied().collect());
+        numbers.retain(|number| *number != PILE);
         numbers.sort_unstable();
         numbers
     });
@@ -749,14 +788,72 @@ fn Picture(screen: Screen) -> impl IntoView {
             <g class="tms" class:faint=faint>{titles}</g>
             <For each=move || numbers.get() key=|number| *number let:number>
                 <Node number screen place one=Signal::derive(move || one.with(|one| one.as_ref().map(|one| one.0)))
-                    inside=Signal::derive(move || one.with(|one| one.as_ref().is_none_or(|(_, map)| map.spots.contains_key(&number))))
+                    inside=Signal::derive(move || one.with(|one| one.as_ref().map(|(_, map)| map.spots.contains_key(&number)))
+                        .unwrap_or_else(|| !screen.piled.with(|piled| piled.contains(&number))))
                     near beside/>
             </For>
+            <Pile screen place beside away=Signal::derive(move || one.with(Option::is_some))/>
         </svg>
+        <p class="lg"><i></i><span>"사용"</span><i></i><span>"접속 기록"</span></p>
         <Show when=move || one.with(Option::is_none) && zoom.get() != WHOLE>
             <button class="fold" aria-label="전체 맞추기" on:click=move |_| { go.set(true); zoom.set(WHOLE); }>
                 <Icon path=names::NARROW/>
             </button>
+        </Show>
+    }
+}
+
+/// The assets that only events know, as one.
+#[component]
+fn Pile(
+    screen: Screen,
+    place: Memo<HashMap<i64, map::Spot>>,
+    beside: Memo<Option<HashSet<i64>>>,
+    /// Whether one asset is open.
+    away: Signal<bool>,
+) -> impl IntoView {
+    let spot = Memo::new(move |_| place.with(|places| places.get(&PILE).copied()));
+    let any = Memo::new(move |_| spot.with(Option::is_some));
+    let radius = move || spot.get().map_or(0.0, |spot| spot.radius);
+    let level = Memo::new(move |_| {
+        screen.all.with(|all| {
+            screen.piled.with(|piled| {
+                let piled = all.assets.iter().filter(|one| piled.contains(&one.number));
+                let levels = piled.filter_map(|one| one.severity.as_deref());
+                levels.map(|id| names::severity(id).1).max()
+            })
+        })
+    });
+    let wanted = move || {
+        screen.all.with(|all| {
+            screen.piled.with(|piled| {
+                let mut piled = all.assets.iter().filter(|one| piled.contains(&one.number));
+                piled.any(|one| screen.wanted(one))
+            })
+        })
+    };
+    let off = move || {
+        !away.get()
+            && match beside.with(|beside| beside.as_ref().map(|beside| beside.contains(&PILE))) {
+                Some(beside) => !beside,
+                None => !wanted(),
+            }
+    };
+    view! {
+        <Show when=move || any.get()>
+            <g class="as look missing" role="button" tabindex="-1" aria-label=UNLISTED
+                class:off=off class:none=away class:on=move || screen.pressed(&Only::Unlisted) == "true"
+                style:transform=move || spot.get().map(|spot| format!("translate({:.1}px,{:.1}px)", spot.x, spot.y))
+                on:mouseenter=move |_| screen.over.set(Some(PILE))
+                on:mouseleave=move |_| screen.over.set(None)
+                on:click=move |_| screen.press(Only::Unlisted)>
+                <circle class="hit" r=move || radius() + 6.0/>
+                <circle class="o" r=radius/>
+                <text class="sum" y="6">{move || number(screen.piled.with(HashSet::len) as i64)}</text>
+                {move || level.get().map(|level| view! {
+                    <circle class=format!("lv{level} lev") r="4.5" cx=move || radius() * 0.74 cy=move || radius() * -0.74/>
+                })}
+            </g>
         </Show>
     }
 }
