@@ -19,7 +19,6 @@ extern "C" {
 #[serde(rename_all = "snake_case")]
 pub enum Problem {
     NotConnected,
-    Address,
     Unreachable,
     Session,
     Token,
@@ -41,7 +40,6 @@ impl Problem {
     pub fn text(self) -> &'static str {
         match self {
             Self::NotConnected => "연결된 서버 없음",
-            Self::Address => "https 주소 필요",
             Self::Unreachable => "서버 응답 없음",
             Self::Session => "다시 로그인 필요",
             Self::Token => "API 토큰이 맞지 않음",
@@ -744,10 +742,9 @@ pub struct Unread {
     pub reason: Option<String>,
 }
 
-/// Who was or is signed in, and where.
+/// Who was or is signed in.
 #[derive(Clone, Default, Deserialize)]
 pub struct Known {
-    pub address: Option<String>,
     pub name: Option<String>,
     pub connected: bool,
 }
@@ -848,7 +845,6 @@ pub struct Permission {
 }
 
 pub async fn sign_in(
-    address: String,
     name: String,
     password: String,
     permission: Option<Permission>,
@@ -860,12 +856,10 @@ pub async fn sign_in(
     }
     #[derive(Serialize)]
     struct SignIn {
-        address: String,
         credentials: Credentials,
         permission: Option<Permission>,
     }
     let one = SignIn {
-        address,
         credentials: Credentials { name, password },
         permission,
     };

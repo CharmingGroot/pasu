@@ -14,11 +14,11 @@ use super::{set_theme, stored_theme, Shared};
 use crate::api::{self, Known, Permission, Problem, Purpose};
 use crate::names;
 
-/// Where a server listens without a configuration for it.
-const HERE: &str = "http://127.0.0.1:8787";
 /// The app and the server have the same limits.
 const MIN_PASSWORD: &str = "12";
 const MAX_PASSWORD: &str = "128";
+const NEW: &str = "새 비밀번호 (12자 이상)";
+const AGAIN: &str = "새 비밀번호 확인";
 
 /// How long the form takes to leave. The styles have the same time.
 const LEAVING: Duration = Duration::from_millis(180);
@@ -35,7 +35,6 @@ pub fn SignIn(
     let shared = expect_context::<Shared>();
     let before = known.get_untracked();
     let returns = before.name.is_some();
-    let address = RwSignal::new(before.address.unwrap_or_else(|| HERE.to_owned()));
     let name = RwSignal::new(before.name.unwrap_or_default());
     let password = RwSignal::new(String::new());
     let again = RwSignal::new(String::new());
@@ -66,13 +65,8 @@ pub fn SignIn(
                 purpose,
                 token: token.get_untracked(),
             });
-            let answer = api::sign_in(
-                address.get_untracked(),
-                name.get_untracked(),
-                password.get_untracked(),
-                permission,
-            )
-            .await;
+            let answer =
+                api::sign_in(name.get_untracked(), password.get_untracked(), permission).await;
             match answer {
                 Ok(now) => {
                     shared.problem.set(None);
@@ -123,26 +117,17 @@ pub fn SignIn(
                 Some(Purpose::Add) => "계정 만들기",
                 Some(Purpose::Reset) => "비밀번호 재설정",
             }}</h1>
-            <label>"서버 주소"
-                <input readonly=busy type="url" required spellcheck="false" autocomplete="off" bind:value=address/>
-            </label>
             <Show when=move || mode.get().is_some()>
-                <label>"서버의 API 토큰"
-                    <input readonly=busy type="password" required autocomplete="off" bind:value=token/>
-                </label>
+                <Secret name="서버의 API 토큰" value=token busy/>
             </Show>
             <label>"이름"
                 <input readonly=busy type="text" required maxlength="64" spellcheck="false" autocomplete="off"
                     node_ref=at_name bind:value=name/>
             </label>
-            <label>{move || if mode.get().is_some() { "새 비밀번호 (12자 이상)" } else { "비밀번호" }}
-                <input readonly=busy type="password" required minlength=minimum maxlength=MAX_PASSWORD autocomplete="off"
-                    node_ref=at_password bind:value=password/>
-            </label>
+            <Secret name=Signal::derive(move || if mode.get().is_some() { NEW } else { "비밀번호" })
+                value=password busy at=at_password minimum=Signal::derive(minimum)/>
             <Show when=move || mode.get().is_some()>
-                <label>"새 비밀번호 확인"
-                    <input readonly=busy type="password" required autocomplete="off" bind:value=again/>
-                </label>
+                <Secret name=AGAIN value=again busy/>
             </Show>
             <Send busy name=Signal::derive(move || match mode.get() {
                 None => "로그인",
@@ -162,6 +147,35 @@ pub fn SignIn(
                 </Show>
             </div>
         </form>
+    }
+}
+
+/// A field that hides its text until the person wants to see it.
+#[component]
+fn Secret(
+    #[prop(into)] name: Signal<&'static str>,
+    value: RwSignal<String>,
+    busy: RwSignal<bool>,
+    #[prop(optional)] at: NodeRef<html::Input>,
+    #[prop(optional)] minimum: Signal<Option<&'static str>>,
+) -> impl IntoView {
+    let shown = RwSignal::new(false);
+    view! {
+        <label>{name}
+            <span class="secret">
+                <input readonly=busy type=move || if shown.get() { "text" } else { "password" } required
+                    minlength=minimum maxlength=MAX_PASSWORD autocomplete="off" autocapitalize="off"
+                    spellcheck="false" node_ref=at bind:value=value/>
+                <button type="button" class:none=move || value.with(String::is_empty)
+                    title=move || if shown.get() { "숨기기" } else { "보기" }
+                    aria-pressed=move || shown.get().to_string()
+                    // The field keeps the cursor.
+                    on:mousedown=|event| event.prevent_default()
+                    on:click=move |_| shown.update(|shown| *shown = !*shown)>
+                    <Icon path=names::EYE/>
+                </button>
+            </span>
+        </label>
     }
 }
 
@@ -205,7 +219,6 @@ pub fn User(known: RwSignal<Known>) -> impl IntoView {
         <Show when=move || open.get()>
             <div class="pop who" on:click=|event| event.stop_propagation()>
                 <b>{name}</b>
-                <small>{move || known.with(|known| known.address.clone())}</small>
                 <Show when=move || changing.get() fallback=move || view! {
                     <button on:click=move |_| {
                         light.update(|light| *light = !*light);
@@ -255,16 +268,9 @@ fn NewPassword(done: impl Fn() + Copy + Send + Sync + 'static) -> impl IntoView 
     };
     view! {
         <form class="connect" on:submit=submit>
-            <label>"현재 비밀번호"
-                <input readonly=busy type="password" required autocomplete="off" bind:value=current/>
-            </label>
-            <label>"새 비밀번호 (12자 이상)"
-                <input readonly=busy type="password" required minlength=MIN_PASSWORD maxlength=MAX_PASSWORD
-                    autocomplete="off" bind:value=password/>
-            </label>
-            <label>"새 비밀번호 확인"
-                <input readonly=busy type="password" required autocomplete="off" bind:value=again/>
-            </label>
+            <Secret name="현재 비밀번호" value=current busy/>
+            <Secret name=NEW value=password busy minimum=Signal::derive(|| Some(MIN_PASSWORD))/>
+            <Secret name=AGAIN value=again busy/>
             <Show when=move || said.get().is_some()>
                 <p class="bad" role="alert">{said}</p>
             </Show>

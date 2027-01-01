@@ -1,5 +1,5 @@
-//! The session that the app goes on with when it starts. The address and the
-//! name are a file, the token is in the keychain of the system.
+//! The session that the app goes on with when it starts. The name is
+//! in a file, the token is in the keychain of the system.
 
 use std::path::Path;
 
@@ -12,32 +12,26 @@ const FILE: &str = "server.json";
 const SERVICE: &str = "io.pasu.app";
 
 #[derive(Deserialize, Serialize)]
-pub struct Saved {
-    pub address: String,
-    /// `None` in a file from before there were accounts.
-    pub name: Option<String>,
+struct Saved {
+    name: String,
 }
 
 /// `None` when no session was saved.
-pub fn load(directory: &Path) -> Result<Option<Server>, Problem> {
-    let Some(Saved {
-        address,
-        name: Some(name),
-    }) = last(directory)
-    else {
+pub fn load(directory: &Path, address: &str) -> Result<Option<Server>, Problem> {
+    let Some(name) = name(directory) else {
         return Ok(None);
     };
-    match entry(&address)?.get_password() {
-        Ok(token) => Server::new(&address, &name, &token).map(Some),
+    match entry(address)?.get_password() {
+        Ok(token) => Server::new(address, &name, &token).map(Some),
         Err(Error::NoEntry) => Ok(None),
         Err(_) => Err(Problem::Keychain),
     }
 }
 
-/// Who was signed in last, and where.
-pub fn last(directory: &Path) -> Option<Saved> {
+/// Who was signed in last.
+pub fn name(directory: &Path) -> Option<String> {
     let text = std::fs::read_to_string(directory.join(FILE)).ok()?;
-    serde_json::from_str(&text).ok()
+    serde_json::from_str(&text).ok().map(|Saved { name }| name)
 }
 
 pub fn store(directory: &Path, server: &Server) -> Result<(), Problem> {
@@ -45,8 +39,7 @@ pub fn store(directory: &Path, server: &Server) -> Result<(), Problem> {
         .set_password(server.token())
         .map_err(|_| Problem::Keychain)?;
     let saved = Saved {
-        address: server.address().to_owned(),
-        name: Some(server.name().to_owned()),
+        name: server.name().to_owned(),
     };
     let text = serde_json::to_string(&saved).map_err(|_| Problem::Failed)?;
     std::fs::create_dir_all(directory)
@@ -54,7 +47,7 @@ pub fn store(directory: &Path, server: &Server) -> Result<(), Problem> {
         .map_err(|_| Problem::Failed)
 }
 
-/// Forgets the token. The address and the name stay, to be offered again.
+/// Forgets the token. The name stays, to be offered again.
 pub fn forget(address: &str) -> Result<(), Problem> {
     match entry(address)?.delete_credential() {
         Ok(()) | Err(Error::NoEntry) => Ok(()),
