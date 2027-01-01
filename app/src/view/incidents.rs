@@ -65,6 +65,7 @@ fn All() -> impl IntoView {
                 run: sought.values("run"),
                 verdict: sought.values("verdict"),
                 q: sought.words(),
+                worst_first: state != State::Resolved,
                 before: None,
                 limit: LIMIT,
             })
@@ -134,7 +135,7 @@ fn All() -> impl IntoView {
                 }).collect_view()}
                 <Automatic/>
             </aside>
-            <section><Table rows current any=false/></section>
+            <section><Table rows current any=false worst_first=Signal::derive(move || shared.state.get() != State::Resolved)/></section>
         </main>
     }
 }
@@ -177,7 +178,7 @@ fn Automatic() -> impl IntoView {
                 })}</h3>
                 <ul class="kinds">{names}</ul>
                 <button class="b" disabled=busy on:click=turn>
-                    {move || if stopped.get() { "다시 켜기" } else { "모두 멈추기" }}
+                    {move || if stopped.get() { "자동 실행 다시 켜기" } else { "자동 실행 모두 멈추기" }}
                 </button>
                 {move || failed.get().map(|text| view! { <p class="bad" role="alert">{text}</p> })}
             </div>
@@ -191,7 +192,7 @@ fn Mark(state: State) -> impl IntoView {
     view! { <span class="state"><i class=class></i>{name}</span> }
 }
 
-/// Incidents that the server is asked for, the newest first. Resolved ones are
+/// Incidents that the server is asked for. Resolved ones are
 /// those of the period.
 #[derive(Clone, Copy)]
 struct Asked {
@@ -249,12 +250,16 @@ fn Table(
     #[prop(into)] rows: Signal<Option<Vec<Incident>>>,
     #[prop(into)] current: Signal<bool>,
     any: bool,
+    /// Instead of the newest first.
+    #[prop(into, optional)]
+    worst_first: Signal<bool>,
 ) -> impl IntoView {
     let shown = move || rows.get().unwrap_or_default();
     view! {
         <div class="tw cases" class:all=any>
             <div class="tr th">
-                <span>"인시던트"</span><span>"대상"</span><span>"심각도"</span>
+                <span>"인시던트"</span><span>"대상"</span>
+                <span>"심각도"{move || worst_first.get().then(|| view! { <i class="by" role="img" aria-label="높은 순">"↓"</i> })}</span>
                 {any.then(|| view! { <span>"상태"</span> })}
                 <span>"플레이북"</span><span>"마지막 이벤트"</span>
             </div>
@@ -285,10 +290,13 @@ fn Row(one: Incident, any: bool) -> impl IntoView {
         let rule = rule.clone();
         move || shared.rule(&rule)
     };
+    let kinds: Vec<_> = one.kinds.keys().cloned().collect();
     let icons = move || {
         shared.model.with(|model| {
             let known = model.rules.iter().find(|one| one.id == rule);
-            let icons = known.map(|one| one.icons.clone()).unwrap_or_default();
+            // The rule can be gone, but not the events.
+            let of_kinds = || kinds.iter().map(|id| shared.kind(id).1).collect();
+            let icons = known.map_or_else(of_kinds, |one| one.icons.clone());
             icons
                 .into_iter()
                 .take(3)
@@ -739,6 +747,15 @@ fn About(
                 one.note.clone(),
             ));
         }
+    }
+    for run in &runs {
+        let (Some(left), Some(at)) = (run.unwatched(), run.ended_at) else {
+            continue;
+        };
+        let by = changes.iter().find(|one| one.at == at);
+        let who = by.map(|one| names::who(&one.actor, one.name.as_deref()));
+        let text = format!("재발 확인 중단, {} 남음", length(left));
+        log.push((at, text, who.unwrap_or_default(), None));
     }
     if let Some(held) = held {
         let text = names::held(&held.reason).to_owned();

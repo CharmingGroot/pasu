@@ -25,7 +25,7 @@ pub struct Checked {
 }
 
 /// A second press of the same place does not confirm by accident.
-const SETTLED: Duration = Duration::from_millis(500);
+pub const SETTLED: Duration = Duration::from_millis(500);
 
 #[component]
 pub fn Applying(setup: Memo<Setup>) -> impl IntoView {

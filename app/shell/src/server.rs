@@ -30,10 +30,11 @@ pub enum Resource {
         severity: Option<String>,
         /// Words to find.
         q: Option<String>,
+        /// The number of the asset that they are about.
+        asset: Option<String>,
         before: Option<i64>,
         limit: u32,
     },
-    /// Newest first.
     Incidents {
         state: Option<State>,
         /// Several with a comma between them, as in the next three.
@@ -44,6 +45,8 @@ pub enum Resource {
         verdict: Option<String>,
         /// Words to find.
         q: Option<String>,
+        /// The most severe first instead of the newest, without `before`.
+        worst_first: bool,
         before: Option<i64>,
         limit: u32,
     },
@@ -52,6 +55,7 @@ pub enum Resource {
         period: Period,
         severity: Option<String>,
         q: Option<String>,
+        asset: Option<String>,
     },
     Incident {
         number: i64,
@@ -436,10 +440,12 @@ impl Server {
                 period,
                 severity,
                 q,
+                asset,
             } => {
                 let mut query = vec![period.query()];
                 query.extend(severity.map(|some| ("severity", some)));
                 query.extend(q.map(|words| ("q", words)));
+                query.extend(asset.map(|number| ("asset", number)));
                 self.get("v1/flows", &query)
             }
             Resource::Events {
@@ -448,12 +454,14 @@ impl Server {
                 period,
                 severity,
                 q,
+                asset,
                 before,
                 limit,
             } => {
                 let mut query = vec![newest, ("limit", limit.to_string()), period.query()];
                 query.extend(severity.map(|some| ("severity", some)));
                 query.extend(q.map(|words| ("q", words)));
+                query.extend(asset.map(|number| ("asset", number)));
                 query.extend(connector.map(|name| ("connector", name)));
                 query.extend(kind.map(|name| ("kind", name)));
                 query.extend(before.map(|number| ("before", number.to_string())));
@@ -466,10 +474,15 @@ impl Server {
                 run,
                 verdict,
                 q,
+                worst_first,
                 before,
                 limit,
             } => {
-                let mut query = vec![newest, ("limit", limit.to_string())];
+                let order = match worst_first {
+                    true => ("order", "severity".to_owned()),
+                    false => newest,
+                };
+                let mut query = vec![order, ("limit", limit.to_string())];
                 let narrow = [
                     ("severity", severity),
                     ("kind", kind),
@@ -804,6 +817,7 @@ pub mod tests {
             period: Period::Week,
             severity: Some("high,low".into()),
             q: Some("10% 로".into()),
+            asset: Some("4".into()),
             before: Some(7),
             limit: 50,
         };
@@ -816,6 +830,7 @@ pub mod tests {
             run: Some("none".into()),
             verdict: None,
             q: None,
+            worst_first: true,
             before: None,
             limit: 9,
         };
@@ -826,14 +841,14 @@ pub mod tests {
         server.read(assets).unwrap();
         let asked = asked.join().unwrap();
         assert!(asked[0].starts_with(
-            "GET /v1/events?order=newest&limit=50&period=week&severity=high%2Clow&q=10%25+%EB%A1%9C&connector=a%26kind%3Db&kind=&before=7 "
+            "GET /v1/events?order=newest&limit=50&period=week&severity=high%2Clow&q=10%25+%EB%A1%9C&asset=4&connector=a%26kind%3Db&kind=&before=7 "
         ));
         assert!(asked[0]
             .to_ascii_lowercase()
             .contains("authorization: bearer token\r\n"));
         assert!(asked[1].starts_with("GET /v1/incidents/3 "));
         assert!(asked[2].starts_with(
-            "GET /v1/incidents?order=newest&limit=9&kind=a%2Cb&run=none&state=waiting "
+            "GET /v1/incidents?order=severity&limit=9&kind=a%2Cb&run=none&state=waiting "
         ));
         assert!(asked[3].starts_with("GET /v1/assets?q=a+b "));
     }

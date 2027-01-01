@@ -10,7 +10,7 @@ use leptos::task::spawn_local;
 use super::opening::{place_of, Place};
 use super::parts::{Icon, Mark, Send};
 use super::setup::on_escape;
-use super::{set_theme, stored_theme, Shared};
+use super::{set_theme, stored_theme, Page, Shared};
 use crate::api::{self, Known, Level, Permission, Problem, Purpose, Resource, Storage};
 use crate::names;
 use crate::text::{day, number, size};
@@ -238,7 +238,19 @@ pub fn User(known: RwSignal<Known>) -> impl IntoView {
             shared.problem.set(answer.err());
         });
     };
+    let stopped = move || {
+        let by = shared.overview.with(|all| {
+            let automation = &all.as_ref()?.automation;
+            automation.stopped.then(|| automation.name.clone())
+        })?;
+        Some(view! {
+            <button class="end room" title=by on:click=move |_| shared.show(Page::Incidents)>
+                <Icon path=names::STOPPED/><span>"자동 실행 멈춤"</span>
+            </button>
+        })
+    };
     view! {
+        {stopped}
         {move || {
             let level = shared.overview.with(|all| all.as_ref().map(|all| all.storage.level));
             let (bad, name) = match level.unwrap_or_default() {

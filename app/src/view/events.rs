@@ -29,6 +29,7 @@ pub fn Events() -> impl IntoView {
         period: shared.period.get(),
         severity: shared.in_events.values("severity"),
         q: shared.in_events.words(),
+        asset: shared.in_events.values("asset"),
         before,
         limit: PAGE,
     };
@@ -106,6 +107,7 @@ pub fn Events() -> impl IntoView {
                 period: shared.period.get(),
                 severity: shared.in_events.values("severity"),
                 q: shared.in_events.words(),
+                asset: shared.in_events.values("asset"),
             })
         },
         move |flows| found.set(Some(flows)),
@@ -133,9 +135,17 @@ pub fn Events() -> impl IntoView {
                 .map(|flow| &flow.bars))
         })
     });
+    let fields = Signal::derive(move || {
+        let asset = Field {
+            id: "asset",
+            name: "자산",
+            choices: shared.about.get().into_iter().collect(),
+        };
+        vec![asset, Field::severity("심각도")]
+    });
     view! {
         <main class="page" id="events">
-            <header><h1>"이벤트"</h1><Search sought=shared.in_events fields=Signal::stored(vec![Field::severity("심각도")])/><Periods/><Live/></header>
+            <header><h1>"이벤트"</h1><Search sought=shared.in_events fields/><Periods/><Live/></header>
             <aside>
                 <Facet title="커넥터" flows chosen=shared.connector other=shared.kind connector=true/>
                 <Facet title="유형" flows chosen=shared.kind other=shared.connector connector=false/>

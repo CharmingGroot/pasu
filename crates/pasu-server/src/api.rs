@@ -23,7 +23,7 @@ use serde_json::json;
 use tokio::sync::{Notify, Semaphore};
 
 use crate::account::{Account, Gate};
-use crate::asset::{AssetSource, Inventory};
+use crate::asset::{AssetSource, Called, Inventory};
 use crate::bus::{lock, Bus, PublishError};
 use crate::event::{Event, Millis, Severity};
 use crate::health::{Health, Outside, Work};
@@ -191,6 +191,8 @@ enum Order {
     #[default]
     Oldest,
     Newest,
+    /// The most severe first. Only for incidents.
+    Severity,
 }
 
 /// A list continues after the last number of a page, or before it when the
@@ -214,6 +216,8 @@ struct List {
     period: Option<Period>,
     /// Words to find.
     q: Option<String>,
+    /// Only events about the asset with this number.
+    asset: Option<i64>,
 }
 
 impl List {
@@ -222,6 +226,10 @@ impl List {
         match (&self.order, self.after, self.before) {
             (Order::Oldest, after, None) => Ok(Page::After(after.unwrap_or(0), limit)),
             (Order::Newest, None, before) => Ok(Page::Before(before, limit)),
+            (Order::Severity, ..) => Err(Failure(
+                StatusCode::BAD_REQUEST,
+                "the most severe first is for incidents, without `after` and `before`",
+            )),
             _ => Err(Failure(
                 StatusCode::BAD_REQUEST,
                 "`after` is for the oldest first, `before` for the newest first",
@@ -232,10 +240,10 @@ impl List {
     /// Both read from the newest event back.
     fn search(&self, app: &App) -> Result<Option<Search>, Failure> {
         let narrowed = self.q.is_some() || self.period.is_some() || self.severity.is_some();
-        if narrowed && !matches!(self.order, Order::Newest) {
+        if (narrowed || self.asset.is_some()) && matches!(self.order, Order::Oldest) {
             return Err(Failure(
                 StatusCode::BAD_REQUEST,
-                "`q`, `period` and `severity` are for the newest first",
+                "`q`, `period`, `severity` and `asset` are not for the oldest first",
             ));
         }
         search(app, self.q.as_deref())
@@ -495,7 +503,7 @@ async fn overview(
     );
     let front = Front {
         overview,
-        names: &setup.names,
+        names: &setup.known,
         automation: Automation::new(&setup, switch),
         storage: app.bus.space().room(),
         stalled: app.health.stalled(),
@@ -514,7 +522,7 @@ async fn candidates(State(app): State<Arc<App>>, headers: HeaderMap) -> Result<R
 fn search(app: &App, text: Option<&str>) -> Result<Option<Search>, Failure> {
     let setup = app.current.get();
     let connectors: Vec<_> = setup.sources.keys().map(String::as_str).collect();
-    Search::new(text.unwrap_or_default(), &setup.names, &connectors)
+    Search::new(text.unwrap_or_default(), &setup.known, &connectors)
         .map_err(|reason| Failure(StatusCode::BAD_REQUEST, reason))
 }
 
@@ -535,6 +543,7 @@ struct Found {
     period: Period,
     severity: Option<String>,
     q: Option<String>,
+    asset: Option<i64>,
 }
 
 /// How many events of a period are found, by connector and kind.
@@ -547,11 +556,12 @@ async fn flows(
     let bars = found.period.bars(log::now());
     let search = search(&app, found.q.as_deref())?;
     let severity: Vec<Severity> = several(found.severity.as_deref())?;
+    let about = about(&app, found.asset).await?;
     let flows = stored(&app, move |store| {
-        if search.is_none() && severity.is_empty() {
+        if search.is_none() && severity.is_empty() && about.is_none() {
             return Ok(store.totals(bars)?.flows);
         }
-        store.flows(bars, search.as_ref(), &severity)
+        store.flows(bars, search.as_ref(), &severity, about.as_ref())
     })
     .await?;
     Ok(Json(flows).into_response())
@@ -570,9 +580,18 @@ async fn events(
         since: list.period.map(|period| period.bars(log::now()).since),
         connector: list.connector,
         kind: list.kind,
+        about: about(&app, list.asset).await?,
     };
     let rows = stored(&app, move |store| store.events(page, &filter)).await?;
     Ok(Json(numbered(&rows)).into_response())
+}
+
+/// What events call the asset with this number.
+async fn about(app: &Arc<App>, asset: Option<i64>) -> Result<Option<Called>, Failure> {
+    Ok(match asset {
+        Some(number) => Some(inventory(app).await?.called(number)),
+        None => None,
+    })
 }
 
 fn numbered(rows: &[(i64, Event)]) -> Vec<serde_json::Value> {
@@ -628,7 +647,13 @@ async fn incidents(
     Query(list): Query<List>,
 ) -> Result<Response, Failure> {
     authorize(&app, &headers).await?;
-    let page = list.page()?;
+    let worst_first = matches!(list.order, Order::Severity);
+    let page = match worst_first {
+        true if list.after.is_none() && list.before.is_none() => {
+            Page::Before(None, list.limit.unwrap_or(MAX_PAGE).clamp(1, MAX_PAGE))
+        }
+        _ => list.page()?,
+    };
     let runs = several::<String>(list.run.as_deref())?;
     let runs = runs.iter().map(|run| match run.as_str() {
         "none" => Ok(vec![None]),
@@ -641,6 +666,7 @@ async fn incidents(
         kinds: several(list.kind.as_deref())?,
         runs: runs.collect::<Result<Vec<Vec<_>>, Failure>>()?.concat(),
         search: list.search(&app)?,
+        worst_first,
     };
     let rows = stored(&app, move |store| store.incidents(page, &wanted)).await?;
     Ok(Json(rows).into_response())

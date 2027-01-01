@@ -130,8 +130,12 @@ impl Server {
     }
 
     async fn get(&self, path: &str) -> (StatusCode, Value) {
+        self.list(&format!("/v1/assets{path}")).await
+    }
+
+    async fn list(&self, path: &str) -> (StatusCode, Value) {
         let request = Request::builder()
-            .uri(format!("/v1/assets{path}"))
+            .uri(path)
             .header(header::AUTHORIZATION, format!("Bearer {API}"))
             .body(Body::empty())
             .unwrap();
@@ -351,6 +355,57 @@ async fn an_asset_names_the_rules_that_wait_with_its_events() {
     assert_eq!(one.as_array().unwrap().len(), 1, "{one}");
     assert_eq!(one[0]["rule"], "generic-alert-login-after-failures");
     assert_eq!(one[0]["kinds"], json!({"repeated_login_failures": 1}));
+}
+
+#[tokio::test]
+async fn the_events_of_an_asset_are_found_by_every_name_it_has() {
+    let server = Server::new();
+    server.receive("asset-list", LIST, 9);
+    // One address is in use twice and says nothing.
+    let more = "id,kind,name,mac,ip,team,uses
+A-5,host,old-01,02-00-5E-00-00-05,192.0.2.50,,
+A-6,host,old-02,02-00-5E-00-00-06,192.0.2.50,,
+";
+    server.receive("asset-list", more, 9);
+    server.protected(&[("S-2", "database-01", "02:00:5e:00:00:02")], 9);
+    for (id, body) in [
+        ("short", json!({"host": "DB-01"})),
+        ("long", json!({"host": "database-01.example.com"})),
+        ("address", json!({"source_ip": "192.0.2.21"})),
+        ("longer", json!({"host": "db-010"})),
+        ("account", json!({"user": "db-01"})),
+        (
+            "text",
+            json!({"host": "dev-07", "message": "Failed login to db-01"}),
+        ),
+        ("shared", json!({"source_ip": "192.0.2.50"})),
+    ] {
+        server.alert(id, &body, 5);
+    }
+    let number = async |name: &str| {
+        let all = server.assets().await;
+        named(&all, name)["number"].clone()
+    };
+    let events = async |number: &Value, more: &str| {
+        let path = format!("/v1/events?order=newest&asset={number}{more}");
+        let (status, found) = server.list(&path).await;
+        assert_eq!(status, StatusCode::OK, "{found}");
+        found.as_array().unwrap().len()
+    };
+    let (database, old) = (number("db-01").await, number("old-01").await);
+    assert_eq!(events(&database, "").await, 3);
+    assert_eq!(events(&database, "&kind=login_failed&limit=2").await, 2);
+    assert_eq!(events(&database, "&q=192.0.2.21").await, 1);
+    assert_eq!(events(&number("dev-07").await, "").await, 1);
+    assert_eq!(events(&old, "").await, 0);
+    assert_eq!(events(&json!(99), "").await, 0);
+
+    let (_, flows) = server
+        .list(&format!("/v1/flows?period=hour&asset={database}"))
+        .await;
+    assert_eq!(flows[0]["events"], 3, "{flows}");
+    let (status, _) = server.list(&format!("/v1/events?asset={database}")).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
 }
 
 #[tokio::test]

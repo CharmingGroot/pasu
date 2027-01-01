@@ -396,14 +396,16 @@ fn Running(
             view! { <Step step=step.clone() state run=run.number now hand over/> }
         })
         .collect_view();
+    let cut = run.unwatched();
     let watch = run.quiet_for.map(|quiet| {
         let until = run.watched_from.filter(|_| state == RunState::Watching);
         let text = match until {
             Some(from) => format!("{}까지", time(from + quiet)),
             None if state == RunState::Recurred => "다시 발생함".to_owned(),
+            None if cut.is_some() => "중단됨".to_owned(),
             None => length(quiet),
         };
-        let done = state == RunState::Finished;
+        let done = state == RunState::Finished && cut.is_none();
         let icon = if done { names::CHECK } else { names::EYE };
         view! {
             <li class:dn=done class:now=state == RunState::Watching class:er=state == RunState::Recurred>
@@ -411,9 +413,10 @@ fn Running(
             </li>
         }
     });
+    let said = cut.map_or(names::run(state), |_| "재발 확인 중단");
     view! {
         <div class="plan" class:live=run.at_work()>
-            <div class="pt"><b>{move || title(shared, &name, undo)}</b><small class:bad=bad>{automatic.then_some("자동, ")}{names::run(state)}</small></div>
+            <div class="pt"><b>{move || title(shared, &name, undo)}</b><small class:bad=bad>{automatic.then_some("자동, ")}{said}</small></div>
             <ol class="sp">{steps}{watch}</ol>
         </div>
     }

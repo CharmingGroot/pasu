@@ -29,10 +29,12 @@ impl Sought {
         }
     }
 
-    /// Searches for these words only.
-    pub fn find(self, words: String) {
-        self.clear();
-        self.words.set(words);
+    /// Only this value of the field.
+    pub fn choose(self, field: &'static str, value: &str) {
+        let only = BTreeSet::from([value.to_owned()]);
+        self.chosen.update(|all| {
+            all.insert(field, only);
+        });
     }
 
     pub fn clear(self) {

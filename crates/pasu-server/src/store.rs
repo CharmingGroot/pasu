@@ -18,6 +18,7 @@ use std::path::{Path, PathBuf};
 
 use sqlite::{Connection, OpenFlags, State, Statement};
 
+use crate::asset::Called;
 use crate::detect::Match;
 use crate::event::{Event, Millis, Outcome, Raw, Severity};
 use crate::search::Search;
@@ -278,6 +279,8 @@ pub struct Filter {
     pub severity: Vec<Severity>,
     /// Goes from the start of the page only so far back.
     pub search: Option<Search>,
+    /// Only events about this asset, as far back.
+    pub about: Option<Called>,
 }
 
 /// Equal parts of a period, to show how a number changed.
@@ -646,7 +649,11 @@ impl Store {
         if let Some(search) = &filter.search {
             sql += &search::event_condition(search);
         }
-        if filter.since.is_some() || filter.search.is_some() || !filter.severity.is_empty() {
+        if let Some(about) = &filter.about {
+            sql += &search::about_condition(about);
+        }
+        let narrowed = filter.since.is_some() || filter.search.is_some();
+        if narrowed || filter.about.is_some() || !filter.severity.is_empty() {
             sql += &format!(
                 "event.seq>min(?1,(SELECT max(seq) FROM event)+1)-{}-1 AND ",
                 search::REACH
@@ -673,6 +680,9 @@ impl Store {
         search::bind_severity(&mut rows, &filter.severity)?;
         if let Some(search) = &filter.search {
             search::bind(&mut rows, search, false)?;
+        }
+        if let Some(about) = &filter.about {
+            search::bind_about(&mut rows, about)?;
         }
         numbered(&mut rows)
     }

@@ -11,6 +11,7 @@ use serde::Deserialize;
 use crate::event::Millis;
 use crate::health::Heartbeat;
 use crate::ingest::Source;
+use crate::names::Names;
 use crate::normalize::{Connector, ConnectorError, Files};
 use crate::setup::Setup;
 use crate::store::{Error, Origin, Store};
@@ -229,6 +230,11 @@ impl Config {
             problems.join("\n")
         })?;
         setup.passed_over = passed_over;
+        if let Some(store) = store {
+            let past = store.past_names();
+            let past = past.map_err(|error| format!("the names of earlier bundles: {error}"))?;
+            setup.recall(Names::past(&past));
+        }
         Ok(Start { setup, taken })
     }
 }

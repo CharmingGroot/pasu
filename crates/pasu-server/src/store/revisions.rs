@@ -129,6 +129,20 @@ impl Store {
         Ok(found)
     }
 
+    /// Every `names.yaml` that a bundle ever had, with its connector, the newest
+    /// first.
+    pub fn past_names(&self) -> Result<Vec<(String, String)>, Error> {
+        let mut rows = self.db.prepare(
+            "SELECT connector,json_extract(files,'$.\"names.yaml\"') AS names FROM bundle_revision
+             WHERE names IS NOT NULL GROUP BY connector,names ORDER BY max(number) DESC",
+        )?;
+        let mut found = Vec::new();
+        while rows.next()? == State::Row {
+            found.push((rows.read(0)?, rows.read(1)?));
+        }
+        Ok(found)
+    }
+
     /// Stores bundles that are used from now on, with the playbooks that then
     /// start without a person. All or none. Without `by`, they come from the
     /// directory.

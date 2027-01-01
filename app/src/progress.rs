@@ -25,7 +25,7 @@ pub enum Look {
     Watched,
     Done,
     Failed,
-    /// Not done, and the incident is resolved.
+    /// Not done, or not to its end, and the incident is resolved.
     Skipped,
 }
 
@@ -149,6 +149,7 @@ fn of_run(run: &Run, state: State) -> Vec<Stage> {
     let watch = run.quiet_for.map(|_| {
         let look = match run.state {
             RunState::Watching => Look::Watched,
+            RunState::Finished if run.unwatched().is_some() => Look::Skipped,
             RunState::Finished => Look::Done,
             RunState::Recurred => Look::Failed,
             RunState::Stopped if current.is_none() && state != State::Resolved => Look::Failed,
@@ -262,6 +263,22 @@ mod tests {
         let all = stages(&story, None);
         let passed: Vec<_> = all.iter().map(|one| one.passed).collect();
         assert_eq!(passed, [true, true, true, false, false, false]);
+    }
+
+    #[test]
+    fn a_watch_that_a_person_ended_is_not_done() {
+        let text = runs("finished", ["done"; 3]);
+        for (ended, left, look) in [
+            (1030, Some(30), Look::Skipped),
+            (1060, None, Look::Done),
+            (1075, None, Look::Done),
+        ] {
+            let watched = format!(r#""watched_from":1000,"ended_at":{ended}"#);
+            let text = text.replace(r#""watched_from":null"#, &watched);
+            let story = story("resolved", &text);
+            assert_eq!(story.runs[0].unwatched(), left);
+            assert_eq!(looks(&story, None)[4], look, "{ended}");
+        }
     }
 
     #[test]

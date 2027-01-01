@@ -8,6 +8,7 @@ use leptos::prelude::*;
 use leptos::task::spawn_local;
 use wasm_bindgen::prelude::*;
 
+use super::applying::SETTLED;
 use super::making::Own;
 use super::parts::{Icon, Reason};
 use super::setup::on_escape;
@@ -343,6 +344,8 @@ pub fn Connection(#[prop(into)] one: Signal<Option<Connected>>) -> impl IntoView
     let token = RwSignal::new(None::<String>);
     let sure = RwSignal::new(None::<Step>);
     let busy = RwSignal::new(false);
+    // A second press of a double click is not an answer.
+    let settled = RwSignal::new(true);
     let refused = RwSignal::new(None::<Problem>);
     super::parts::close_outside(".cn", open);
     let id = Memo::new(move |_| one.with(|one| one.as_ref().map(|one| one.id.clone())));
@@ -362,6 +365,14 @@ pub fn Connection(#[prop(into)] one: Signal<Option<Connected>>) -> impl IntoView
     let take = move |step: Step| {
         if sure.get_untracked() != Some(step) {
             sure.set(Some(step));
+            settled.set(false);
+            let settle = move || {
+                settled.try_set(true);
+            };
+            set_timeout(settle, SETTLED);
+            return;
+        }
+        if !settled.get_untracked() {
             return;
         }
         let Some(id) = id.get_untracked() else { return };
@@ -383,7 +394,8 @@ pub fn Connection(#[prop(into)] one: Signal<Option<Connected>>) -> impl IntoView
     };
     let step = move |step: Step, name: &'static str, asked: &'static str| {
         view! {
-            <button class="b" class:bad=move || sure.get() == Some(step) disabled=busy on:click=move |_| take(step)>
+            <button class="b" class:bad=move || sure.get() == Some(step)
+                disabled=move || busy.get() || sure.get() == Some(step) && !settled.get() on:click=move |_| take(step)>
                 {move || if sure.get() == Some(step) { asked } else { name }}
             </button>
         }

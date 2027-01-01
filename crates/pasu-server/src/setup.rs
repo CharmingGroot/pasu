@@ -11,7 +11,7 @@ use serde::Serialize;
 use crate::correlate::Correlation;
 use crate::detect::Detector;
 use crate::ingest::Source;
-use crate::names::Names;
+use crate::names::{Names, Sort};
 use crate::normalize::{Connector, ConnectorError};
 use crate::playbook::{Automatic, Playbooks};
 
@@ -97,6 +97,9 @@ pub struct Setup {
     pub correlation: Correlation,
     pub playbooks: Playbooks,
     pub names: Names,
+    /// Also those of what is not in use any more: old events and incidents still
+    /// show it.
+    pub known: Names,
     /// What does not keep the bundles from being used.
     pub warnings: Vec<Problem>,
     /// Connectors whose directory has other files than the server took.
@@ -143,11 +146,37 @@ impl Setup {
             correlation: Correlation::new(detector, lateness_seconds),
             sources,
             playbooks,
+            known: names.clone(),
             names,
             warnings,
             passed_over: BTreeSet::new(),
             lateness_seconds,
         })
+    }
+
+    /// Keeps the names of what is not in use any more. Something in use has only
+    /// the name that its bundle gives.
+    pub fn recall(&mut self, past: Names) {
+        let connectors = || self.sources.values().map(|source| &*source.connector);
+        let rules = self.correlation.rules();
+        let mut kinds: BTreeSet<&String> = connectors().flat_map(Connector::kinds).collect();
+        kinds.extend(rules.iter().flat_map(|rule| &rule.reads));
+        kinds.extend(rules.iter().filter_map(|rule| rule.creates.as_ref()));
+        let acts = |id: &str| {
+            let (connector, action) = id.split_once('.').unwrap_or_default();
+            let source = self.sources.get(connector);
+            source.is_some_and(|source| source.connector.actions().contains_key(action))
+        };
+        self.known.add(past, |sort, id| {
+            let in_use = match sort {
+                Sort::Connector => self.sources.contains_key(id),
+                Sort::Kind => kinds.iter().any(|kind| *kind == id),
+                Sort::Rule => rules.iter().any(|rule| rule.name == id),
+                Sort::Playbook => self.playbooks.names().contains(&id),
+                Sort::Action => acts(id),
+            };
+            !in_use
+        });
     }
 
     /// The same with another bundle for one connector.
@@ -166,10 +195,10 @@ impl Setup {
     ) -> Result<Self, Vec<Problem>> {
         let mut sources = self.sources.clone();
         change(&mut sources);
-        Ok(Self {
-            passed_over: self.passed_over.clone(),
-            ..Self::new(sources, self.lateness_seconds)?
-        })
+        let mut setup = Self::new(sources, self.lateness_seconds)?;
+        setup.passed_over.clone_from(&self.passed_over);
+        setup.recall(self.known.clone());
+        Ok(setup)
     }
 
     /// Playbooks that start without a person and did not in `before`, or that

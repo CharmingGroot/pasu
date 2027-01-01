@@ -2,8 +2,8 @@
 body, h1, h2, h3, p, ul, ol, dl, dd { margin: 0; padding: 0; }
 ul, ol { list-style: none; }
 button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; text-align: left; }
-[data-t=dark] { color-scheme: dark; --bg: #0b0d0f; --rail: #0f1214; --pop: #13171a; --text: #f1f3f4; --sub: #a3abb2; --dim: #79828a; --line: #1f2529; --g0: #ee8f3c; --g1: #5b9cf0; --g2: #d062c8; --glint: #fff; --s4: #ff5a52; --s3: #f0918a; --ok: #5cc09a; --hov: #1a1f23; --sel: #2a3238; }
-[data-t=light] { color-scheme: light; --bg: #fbfbfa; --rail: #f3f4f4; --pop: #fff; --text: #111518; --sub: #545d64; --dim: #6b747b; --line: #e1e4e6; --g0: #d06a14; --g1: #2f74cc; --g2: #b0399f; --glint: #fff; --s4: #cb2a21; --s3: #c65d54; --ok: #1b8557; --hov: #eceeef; --sel: #dde2e5; }
+[data-t=dark] { color-scheme: dark; --bg: #0b0d0f; --rail: #0f1214; --pop: #13171a; --text: #f1f3f4; --sub: #a3abb2; --dim: #828b93; --line: #1f2529; --g0: #ee8f3c; --g1: #5b9cf0; --g2: #d062c8; --glint: #fff; --s4: #ff4d52; --s3: #ee7a45; --s2: #d3bd5c; --inc: #f0918a; --ok: #5cc09a; --hov: #1a1f23; --sel: #2a3238; }
+[data-t=light] { color-scheme: light; --bg: #fbfbfa; --rail: #f3f4f4; --pop: #fff; --text: #111518; --sub: #545d64; --dim: #626b72; --line: #e1e4e6; --g0: #d06a14; --g1: #2f74cc; --g2: #b0399f; --glint: #fff; --s4: #c4222a; --s3: #cf5a18; --s2: #94801f; --inc: #c65d54; --ok: #1b8557; --hov: #eceeef; --sel: #dde2e5; }
 html, body { height: 100%; }
 body { display: grid; grid-template-columns: 64px minmax(0, 1fr); background: var(--bg); color: var(--text); font: 14px/1.5 "Pretendard Variable", Pretendard, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; -webkit-font-smoothing: antialiased; font-variant-numeric: tabular-nums; overflow: hidden; user-select: none; cursor: default; }
 :focus-visible { outline: 2px solid var(--g1); outline-offset: 2px; border-radius: 4px; }
@@ -17,6 +17,7 @@ p.no { padding: 12px; }
 .gone { display: none; }
 /* What is chosen looks the same everywhere: a fuller ground and a mark at the start. */
 .tr.on, .ck > button:not(.b)[aria-pressed=true], .rk [aria-pressed=true], .fa[aria-pressed=true], .wn[aria-pressed=true], .tl .on, #rail [aria-current] { background: linear-gradient(var(--text), var(--text)) 0 50% / 3px calc(100% - 12px) no-repeat var(--sel) !important; color: var(--text); }
+.tr.on small, .ck > [aria-pressed=true] small, .rk [aria-pressed=true] small, .rk [aria-pressed=true] time, .fa[aria-pressed=true] small, .wn[aria-pressed=true] small, .tl .on small, .tl .on time { color: var(--sub); }
 .b { padding: 6px 13px; border-radius: 7px; font-weight: 600; background: var(--hov); white-space: nowrap; }
 .b:hover { box-shadow: inset 0 0 0 1px var(--dim); }
 .b.p { background: var(--text); color: var(--bg); }
@@ -41,7 +42,7 @@ p.no { padding: 12px; }
 #rail .room { margin-bottom: 2px; animation: come .3s both; }
 #rail .room .i { color: var(--s3); }
 #rail .room.bad .i { color: var(--s4); }
-#rail .room span { white-space: normal; word-break: keep-all; overflow: visible; line-height: 1.25; }
+#rail .room span { white-space: normal; word-break: keep-all; overflow: visible; line-height: 1.25; text-align: center; }
 #rail .room + .end { margin-top: 0; }
 #rail .who .gauge { height: 4px; margin: 10px 10px 2px; border-radius: 2px; background: var(--line); overflow: hidden; }
 #rail .who .gauge i { display: block; height: 100%; border-radius: 2px; background: var(--sub); }
@@ -319,11 +320,14 @@ footer h2 { display: flex; align-items: center; gap: 9px; word-break: keep-all; 
 #events .tr { grid-template-columns: 150px minmax(130px, 1fr) minmax(120px, 1.1fr) minmax(160px, 1.8fr) 80px; }
 .more { margin: 14px 12px; }
 .sv { display: flex; align-items: center; gap: 8px; }
-.sv i { width: 8px; height: 8px; border-radius: 50%; background: var(--dim); }
+/* The shape says as much as the colour: the fuller, the worse. */
+.sv i { width: 8px; height: 8px; margin: 1px; border-radius: 50%; border: 1.5px solid var(--dim); flex: none; }
 .sv.v0 { color: var(--sub); }
-.sv.v2 i { background: var(--g0); }
-.sv.v3 i { background: var(--s3); }
-.sv.v4 i { background: var(--s4); }
+.sv.v0 i { width: 4px; height: 4px; margin: 3px; border: 0; background: var(--dim); }
+.sv.v2 i { border: 2.5px solid var(--s2); }
+.sv.v3 i { border: 0; background: var(--s3); }
+.sv.v4 i { border: 0; background: var(--s4); box-shadow: 0 0 0 3px color-mix(in srgb, var(--s4) 32%, transparent); }
+.by { margin-left: 3px; font-style: normal; color: var(--sub); }
 .fl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 6px 18px; padding: 10px 12px 18px; user-select: text; }
 .fl dt { color: var(--dim); }
 .fl dd { overflow-wrap: anywhere; }
@@ -386,7 +390,7 @@ h3 small { margin-left: 10px; font-weight: 400; color: var(--sub); }
 .way .failed b { font-weight: 650; }
 .way .failed small { color: var(--s4); }
 .way .failed .at { border-color: var(--s4); }
-.way .skipped { opacity: .55; }
+.way .skipped:not(.cut) { opacity: .55; }
 .way.many li:not(.now, .failed, :first-child, :last-child) { flex: 0 1 62px; }
 .way.many li:not(.now, .failed, :first-child, :last-child) :is(b, small) { visibility: hidden; }
 .way.many .ln { margin: 0 4px; }
@@ -499,9 +503,11 @@ h3 small { margin-left: 10px; font-weight: 400; color: var(--sub); }
 .map .fails.on .o { fill: var(--s4); }
 .map .late .o { transition-delay: .4s; }
 .lev { stroke: var(--bg); stroke-width: 2; fill: var(--dim); }
-.lv2 { fill: var(--g0); }
-.lv3 { fill: var(--s3); }
-.lv4 { fill: var(--s4); }
+.lv0 { r: 3px; }
+.lv1 { fill: var(--bg); stroke: var(--dim); stroke-width: 1.5; r: 3.5px; }
+.lv2 { fill: var(--bg); stroke: var(--s2); stroke-width: 2.2; r: 3.6px; }
+.lv3 { fill: var(--s3); r: 5.7px; }
+.lv4 { fill: var(--s4); r: 7px; }
 .rk { display: grid; gap: 1px; margin: 0 -10px; }
 .rk button { display: flex; align-items: center; gap: 10px; width: 100%; min-width: 0; padding: 4px 10px; border-radius: 7px; white-space: nowrap; }
 .rk button:hover { background: var(--hov); }

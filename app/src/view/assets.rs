@@ -1069,11 +1069,16 @@ fn One(screen: Screen) -> impl IntoView {
     let shared = expect_context::<Shared>();
     let story = Memo::new(move |_| screen.story.get());
     let events = move |kind: Option<String>| {
-        if let Some(name) =
-            story.with_untracked(|one| one.as_ref().map(|one| one.asset.called().to_owned()))
-        {
-            shared.show_events(None, kind);
-            shared.in_events.find(name);
+        let asset = story.with_untracked(|one| {
+            let asset = &one.as_ref()?.asset;
+            Some(Choice {
+                id: asset.number.to_string(),
+                name: asset.called().to_owned(),
+                sign: Sign::Icon(names::kind(asset.kind).1),
+            })
+        });
+        if let Some(asset) = asset {
+            shared.show_events_of(asset, kind);
         }
     };
     let rule = move |one: Watched| {

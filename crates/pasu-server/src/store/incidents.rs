@@ -61,7 +61,14 @@ pub struct IncidentFilter {
     /// The state of the last playbook, or `None` for an incident without one.
     pub runs: Vec<Option<RunState>>,
     pub search: Option<Search>,
+    /// The most severe first, and of those the one with the newest event.
+    /// There is only a first page then.
+    pub worst_first: bool,
 }
+
+/// The place of a severity in that order.
+const RANK: &str = "CASE severity WHEN 'critical' THEN 4 WHEN 'high' THEN 3
+    WHEN 'medium' THEN 2 WHEN 'low' THEN 1 ELSE 0 END";
 
 impl IncidentFilter {
     /// The number of the value, the condition that reads it and the value.
@@ -463,11 +470,20 @@ impl Store {
         if let Some(search) = &wanted.search {
             only += &incident_condition(search);
         }
+        let listed = if wanted.worst_first {
+            // Chosen before anything is counted for them.
+            let worst = format!("{RANK} DESC,last_at DESC,number DESC");
+            format!(
+                "number IN (SELECT number FROM incident WHERE {only}number<?1
+                     ORDER BY {worst} LIMIT ?2) ORDER BY {worst}"
+            )
+        } else {
+            only + &page.sql("number")
+        };
         let mut rows = self.db.prepare(format!(
             "SELECT number,entity,severity,state,state_since,verdict,first_at,last_at,opened_at,
                  previous,(SELECT count(*) FROM incident_event WHERE incident=number)
-             FROM incident WHERE {only}{}",
-            page.sql("number")
+             FROM incident WHERE {listed}"
         ))?;
         page.bind(&mut rows)?;
         if let Some(state) = wanted.state {

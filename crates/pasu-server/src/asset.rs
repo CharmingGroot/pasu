@@ -245,6 +245,17 @@ pub struct Link {
     pub observed: bool,
 }
 
+/// The names and addresses of one asset in the subjects of events.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Called {
+    /// The field that has the names.
+    pub field: &'static str,
+    /// As [`key`] has them.
+    pub names: BTreeSet<String>,
+    /// Those that no other asset has.
+    pub ips: BTreeSet<String>,
+}
+
 /// All assets at one time.
 #[derive(Debug, Default)]
 pub struct Inventory {
@@ -339,6 +350,28 @@ impl Inventory {
         let mut rules: Vec<_> = rules.into_values().collect();
         rules.sort_by_key(|one| Reverse(one.kinds.len()));
         rules
+    }
+
+    /// What the events call the asset `number`. An asset that is not there has
+    /// nothing, and no event is about it.
+    #[must_use]
+    pub fn called(&self, number: i64) -> Called {
+        let records = self.records.get(&number).map_or(&[][..], Vec::as_slice);
+        let mut called = Called {
+            field: records.first().map_or("", |one| one.record.kind.word()),
+            ..Called::default()
+        };
+        for one in records {
+            let kind = one.record.kind;
+            if self.places.name(kind, &one.record.name) == Some(number) {
+                called.names.insert(key(kind, &one.record.name));
+            }
+            let own = |ip: &&String| self.places.ip(ip) == Some(number);
+            called
+                .ips
+                .extend(one.record.ips.iter().filter(own).cloned());
+        }
+        called
     }
 
     /// The assets that fail with `number`.
