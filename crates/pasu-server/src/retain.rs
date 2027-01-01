@@ -96,6 +96,12 @@ impl Disk {
             None
         }
     }
+
+    /// Whether a file can be added without old records being removed for it.
+    #[must_use]
+    pub fn has_room_for(self, bytes: u64) -> bool {
+        self.free.saturating_sub(bytes) >= CLEARING.of(self.total).max(LEAST_FREE)
+    }
 }
 
 /// The room there is for records.

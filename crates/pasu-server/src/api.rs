@@ -24,6 +24,7 @@ use tokio::sync::{Notify, Semaphore};
 
 use crate::account::{Account, Gate};
 use crate::asset::{AssetSource, Called, Inventory};
+use crate::backup::Backups;
 use crate::bus::{lock, Bus, PublishError};
 use crate::event::{Event, Millis, Severity};
 use crate::health::{Health, Outside, Work};
@@ -38,7 +39,9 @@ use crate::retain::Room;
 use crate::run::{Decision, RunState};
 use crate::search::Search;
 use crate::setup::{Current, Setup};
-use crate::store::{Error, Filter, Handled, IncidentFilter, Page, Stepped, Store, Switch};
+use crate::store::{
+    Error, Filter, Handled, IncidentFilter, Page, Restoration, Stepped, Store, Switch,
+};
 use crate::token::Token;
 
 /// Raised when an older client can no longer read the answers.
@@ -74,6 +77,7 @@ pub struct App {
     pub token: Token,
     pub gate: Gate,
     pub health: Arc<Health>,
+    pub backups: Arc<Backups>,
     pub started_at: Millis,
 }
 
@@ -434,6 +438,8 @@ struct Front<'a> {
     storage: Room,
     /// Kinds of work that stopped.
     stalled: Vec<Work>,
+    /// Times that the database knows nothing of.
+    restorations: Vec<Restoration>,
 }
 
 /// Whether each kind of work goes on. Answers without the database too, which
@@ -466,8 +472,13 @@ async fn alerts(
 /// The room there is, and how many records were removed or not taken.
 async fn storage(State(app): State<Arc<App>>, headers: HeaderMap) -> Result<Response, Failure> {
     authorize(&app, &headers).await?;
-    let (size, oldest, losses) = stored(&app, |store| {
-        Ok((store.size()?, store.oldest_receipt()?, store.losses()?))
+    let (size, oldest, losses, restorations) = stored(&app, |store| {
+        Ok((
+            store.size()?,
+            store.oldest_receipt()?,
+            store.losses()?,
+            store.restorations()?,
+        ))
     })
     .await?;
     Ok(Json(json!({
@@ -475,6 +486,8 @@ async fn storage(State(app): State<Arc<App>>, headers: HeaderMap) -> Result<Resp
         "database": size,
         "oldest_received_at": oldest,
         "losses": losses,
+        "backup": app.backups.status(),
+        "restorations": restorations,
     }))
     .into_response())
 }
@@ -488,8 +501,8 @@ async fn overview(
     authorize(&app, &headers).await?;
     let now = log::now();
     let bars = since.period.bars(now);
-    let (totals, switch) = stored(&app, move |store| {
-        Ok((store.totals(bars)?, store.switch()?))
+    let (totals, switch, restorations) = stored(&app, move |store| {
+        Ok((store.totals(bars)?, store.switch()?, store.restorations()?))
     })
     .await?;
     let setup = app.current.get();
@@ -507,6 +520,7 @@ async fn overview(
         automation: Automation::new(&setup, switch),
         storage: app.bus.space().room(),
         stalled: app.health.stalled(),
+        restorations,
     };
     Ok(Json(front).into_response())
 }

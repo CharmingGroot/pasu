@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use tokio::sync::watch;
 
+use crate::backup::Backups;
 use crate::bus::lock;
 use crate::event::{Millis, Severity};
 use crate::health::{Health, Outside, Work};
@@ -41,6 +42,8 @@ pub enum Kind {
     Work,
     /// The disk has little room.
     Storage,
+    /// There is no new copy of the database.
+    Backup,
 }
 
 /// Something that needs a person now.
@@ -51,7 +54,7 @@ pub struct Need {
     pub kind: Kind,
     pub severity: Severity,
     pub incident: Option<i64>,
-    /// The connector, the work or the level of the room.
+    /// The connector, the work, the level of the room or why there is no copy.
     pub subject: Option<String>,
 }
 
@@ -102,6 +105,7 @@ pub struct Alerter {
     pub current: Arc<Current>,
     pub space: Arc<Space>,
     pub health: Arc<Health>,
+    pub backups: Arc<Backups>,
     /// Without it, alerts are stored only.
     pub endpoint: Option<Endpoint>,
     pub client: Client,
@@ -150,6 +154,13 @@ impl Alerter {
         };
         if let Some(severity) = severity {
             needs.push(Need::of_server(Kind::Storage, word(&level)?, severity)?);
+        }
+        if let Some(reason) = self.backups.problem(now) {
+            needs.push(Need::of_server(
+                Kind::Backup,
+                word(&reason)?,
+                Severity::High,
+            )?);
         }
         let opened = store.note_alerts(&needs, unread.is_none(), now)?;
         if opened > 0 {

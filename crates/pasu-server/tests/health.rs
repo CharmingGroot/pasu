@@ -75,6 +75,7 @@ impl Server {
             token: Token::new(API).unwrap(),
             gate: Gate::default(),
             health: Arc::new(Health::new(LIMIT)),
+            backups: Arc::default(),
             started_at: log::now(),
         });
         let (stop, _) = watch::channel(false);
@@ -113,6 +114,7 @@ impl Server {
             current: current(),
             space: Arc::clone(app.bus.space()),
             health: health(),
+            backups: Arc::default(),
             endpoint: None,
             client: webhook::client().unwrap(),
             started_at: app.started_at,

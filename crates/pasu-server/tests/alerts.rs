@@ -10,6 +10,7 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::routing::post;
 use axum::Router;
 use pasu_server::alert::{Alert, Alerter, Kind};
+use pasu_server::backup::{self, Plan};
 use pasu_server::event::{Millis, Raw, Severity};
 use pasu_server::health::{Health, Outside, Work};
 use pasu_server::ingest::Source;
@@ -20,6 +21,7 @@ use pasu_server::store::{Page, Size, Store};
 use pasu_server::token::Token;
 use pasu_server::webhook::{self, Endpoint};
 use serde_json::{json, Value};
+use tokio::sync::watch;
 
 const SECRET: &str = "whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw";
 const SECOND: Millis = 1000;
@@ -86,6 +88,7 @@ impl Server {
             current: Arc::new(Current::new(setup.ok().unwrap())),
             space: Arc::new(Space::default()),
             health: Arc::new(Health::default()),
+            backups: Arc::default(),
             endpoint: Some(Endpoint::new(url, SECRET).unwrap()),
             client: webhook::client().unwrap(),
             started_at,
@@ -189,6 +192,43 @@ async fn an_incident_that_goes_on_is_one_alert_also_after_a_restart() {
     server.step(START + 7 * MINUTE).await;
     assert_eq!(server.alerts()[0].resolved_at, Some(START + 7 * MINUTE));
     assert_eq!(server.requests().len(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_backup_that_fails_is_one_alert_until_one_is_made() {
+    let server = Server::new().await;
+    let directory = server.database.with_file_name("backups");
+    // No directory can be there.
+    std::fs::write(&directory, "").unwrap();
+    let plan = Plan {
+        database: server.database.clone(),
+        directory: directory.clone(),
+        every: 60 * MINUTE,
+        keep: 2,
+    };
+    let backups = Arc::clone(&server.alerter.backups);
+    for (works, state) in [(false, None), (true, Some(START + MINUTE))] {
+        if works {
+            std::fs::remove_file(&directory).unwrap();
+        }
+        let (stop, stopped) = watch::channel(false);
+        let run = tokio::spawn(backup::run(plan.clone(), Arc::clone(&backups), stopped));
+        let is_done = || {
+            let status = backups.status();
+            status.is_some_and(|one| one.failure.is_some() || one.count > 0)
+        };
+        while !is_done() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        stop.send(true).unwrap();
+        run.await.unwrap();
+        server.step(START + i64::from(works) * MINUTE).await;
+        let alerts = server.alerts();
+        assert_eq!(alerts.len(), 1);
+        assert_eq!(alerts[0].kind, Kind::Backup);
+        assert_eq!(alerts[0].subject.as_deref(), Some("failed"));
+        assert_eq!(alerts[0].resolved_at, state);
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]

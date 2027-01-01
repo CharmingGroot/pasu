@@ -326,6 +326,12 @@ impl Store {
     /// Steps that were sent when the server stopped. Called once at the start.
     pub fn interrupt_steps(&mut self, now: Millis) -> Result<(), Error> {
         let tx = Transaction::begin(&self.db)?;
+        self.interrupt(now)?;
+        tx.commit()
+    }
+
+    /// The caller has a transaction.
+    pub(super) fn interrupt(&self, now: Millis) -> Result<(), Error> {
         let mut rows = self
             .db
             .prepare("SELECT run,number FROM run_step WHERE state='sending'")?;
@@ -337,7 +343,7 @@ impl Store {
         for (run, step) in sent {
             self.close_step(run, step, Answer::Unknown(Reason::Interrupted), now)?;
         }
-        tx.commit()
+        Ok(())
     }
 
     /// Ends the runs whose incident happened again, or stayed quiet for long

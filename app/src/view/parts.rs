@@ -158,11 +158,38 @@ pub fn Bars(
             format!("{} {}–{}", day(from), clock(from), clock(to))
         })
     };
+    // What a restored server does not know, in bars from the first one.
+    let gaps = Memo::new(move |_| {
+        shared.overview.with(|overview| {
+            let Some(overview) = overview else {
+                return Vec::new();
+            };
+            let place = |at: i64| (at - overview.since) as f64 / overview.bar_width.max(1) as f64;
+            let end = values.with(Vec::len) as f64;
+            let all = overview.restorations.iter();
+            all.map(|one| {
+                (
+                    place(one.backup_at).max(0.0),
+                    place(one.restored_at).min(end),
+                )
+            })
+            .filter(|(from, to)| from < to)
+            .collect::<Vec<_>>()
+        })
+    });
     Effect::new(move |_| {
         let tip = hover.get().and_then(|at| {
             let count = values.with(|values| values.get(at).copied())?;
             let (x, y) = place.get();
-            Some((x, y, format!("{}\n{}건", time_of(at), number(count))))
+            let gap = if gaps.with(|gaps| {
+                gaps.iter()
+                    .any(|(from, to)| *from < (at + 1) as f64 && *to > at as f64)
+            }) {
+                "\n복원으로 빠진 기간"
+            } else {
+                ""
+            };
+            Some((x, y, format!("{}\n{}건{gap}", time_of(at), number(count))))
         });
         // Another chart can show its own text already.
         if tip.is_some() || shared.tip.with_untracked(Option::is_some) {
@@ -218,6 +245,9 @@ pub fn Bars(
             style:height=format!("{height}px")
             viewBox=move || format!("0 0 {} 100", values.with(Vec::len).max(1) * 10)
             on:pointermove=moved on:pointerleave=move |_| hover.set(None)>
+            {move || gaps.get().into_iter().map(|(from, to)| view! {
+                <rect class="gap" x=from * 10.0 y="0" width=((to - from) * 10.0).max(1.5) height="100"/>
+            }).collect_view()}
             {bars}
         </svg>
         {axis.then(|| view! { <div class="ax"><span>{move || edge(false)}</span><span>{move || edge(true)}</span></div> })}

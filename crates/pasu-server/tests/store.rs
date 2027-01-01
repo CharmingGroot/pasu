@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 use pasu_server::bus::{Bus, PublishError};
 use pasu_server::event::{Class, Event, Outcome, Raw, Severity, Subject};
 use pasu_server::store::{
-    restore, verify, Appended, Bars, Error, Filter, Flow, Page, Store, TALLY_PERIOD,
+    restore, verify, Appended, Bars, Error, Filter, Flow, Page, Reader, Store, TALLY_PERIOD,
 };
 
 fn raw(id: &str, body: &str) -> Raw {
@@ -183,16 +183,63 @@ fn one_process_owns_the_file() {
 fn a_backup_taken_in_use_restores_and_overwrites_nothing() {
     let dir = tempfile::tempdir().unwrap();
     let file = |name: &str| dir.path().join(name);
+    let copy = |to: &str| Reader::open(&file("db")).unwrap().copy(&file(to), 20);
     let mut store = open(&file("db"));
     store.append(&[raw("1", "a")]).unwrap();
-    store.backup(&file("copy")).unwrap();
+    copy("copy").unwrap();
     store.append(&[raw("2", "b")]).unwrap();
-    assert!(store.backup(&file("copy")).is_err());
-    assert!(restore(&file("copy"), &file("db")).is_err());
-
-    restore(&file("copy"), &file("new")).unwrap();
-    assert_eq!(open(&file("new")).read_after(0, 9).unwrap().len(), 1);
+    assert!(copy("copy").is_err());
+    assert!(matches!(
+        restore(&file("copy"), &file("db"), 30),
+        Err(Error::InUse)
+    ));
     assert_eq!(store.read_after(0, 9).unwrap().len(), 2);
+
+    let done = restore(&file("copy"), &file("new"), 30).unwrap();
+    assert_eq!((done.backup_at, done.replaced), (20, None));
+    assert_eq!(open(&file("new")).read_after(0, 9).unwrap().len(), 1);
+    let mut names: Vec<_> = std::fs::read_dir(dir.path())
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .filter(|name| !name.starts_with("db"))
+        .collect();
+    names.sort_unstable();
+    assert_eq!(names, ["copy", "new", "new.lock"]);
+}
+
+#[test]
+fn a_restored_backup_does_not_take_the_journal_of_the_one_before() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = |name: &str| dir.path().join(name);
+    let mut store = open(&file("live"));
+    store.append(&[raw("1", "a")]).unwrap();
+    let reader = Reader::open(&file("live")).unwrap();
+    reader.copy(&file("copy"), 20).unwrap();
+    drop(reader);
+    store.append(&[raw("2", "b"), raw("3", "c")]).unwrap();
+    // As a server that was killed leaves it: the last records are in the
+    // journal only.
+    for end in ["", "-wal"] {
+        std::fs::copy(file(&format!("live{end}")), file(&format!("db{end}"))).unwrap();
+    }
+    assert!(std::fs::metadata(file("db-wal")).unwrap().len() > 0);
+
+    let done = restore(&file("copy"), &file("db"), 30).unwrap();
+    assert_eq!(open(&file("db")).read_after(0, 9).unwrap().len(), 1);
+    let old = done.replaced.unwrap();
+    assert_eq!(open(&old).read_after(0, 9).unwrap().len(), 3);
+}
+
+#[test]
+fn a_database_that_is_no_backup_is_restored_up_to_its_last_record() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = |name: &str| dir.path().join(name);
+    open(&file("db")).append(&[raw("1", "a")]).unwrap();
+    let done = restore(&file("db"), &file("new"), 30).unwrap();
+    assert_eq!(done.backup_at, 10);
+    let gap = open(&file("new")).settle_restored(40).unwrap().unwrap();
+    assert_eq!((gap.backup_at, gap.restored_at), (10, 40));
+    assert_eq!(open(&file("db")).settle_restored(40).unwrap(), None);
 }
 
 #[test]
@@ -214,12 +261,15 @@ fn a_foreign_or_damaged_file_is_refused() {
             .append(&[raw(&id.to_string(), &"x".repeat(200))])
             .unwrap();
     }
-    store.backup(&file("copy")).unwrap();
+    Reader::open(&file("db"))
+        .unwrap()
+        .copy(&file("copy"), 20)
+        .unwrap();
     let mut bytes = std::fs::read(file("copy")).unwrap();
     let middle = bytes.len() / 2;
     bytes[middle..middle + 4096].fill(0xff);
     std::fs::write(file("bad"), bytes).unwrap();
-    assert!(restore(&file("bad"), &file("new")).is_err());
+    assert!(restore(&file("bad"), &file("new"), 30).is_err());
     assert!(!file("new").exists());
 }
 
@@ -230,7 +280,10 @@ fn files_are_readable_by_their_owner_only() {
     let dir = tempfile::tempdir().unwrap();
     let mut store = open(&dir.path().join("db"));
     store.append(&[raw("1", "a")]).unwrap();
-    store.backup(&dir.path().join("copy")).unwrap();
+    Reader::open(&dir.path().join("db"))
+        .unwrap()
+        .copy(&dir.path().join("copy"), 20)
+        .unwrap();
     for entry in std::fs::read_dir(dir.path()).unwrap() {
         let entry = entry.unwrap();
         let mode = entry.metadata().unwrap().permissions().mode() & 0o777;

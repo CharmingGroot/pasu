@@ -8,6 +8,7 @@ use std::time::Duration;
 
 use serde::Deserialize;
 
+use crate::backup::{self, Plan};
 use crate::event::Millis;
 use crate::health::Heartbeat;
 use crate::ingest::Source;
@@ -40,11 +41,34 @@ pub struct Config {
     /// How long records and events are kept. Those of a finding stay.
     #[serde(default = "default_retention")]
     pub retention_days: u32,
+    #[serde(default)]
+    pub backup: BackupConfig,
     /// Without it, nobody learns from the server that it stopped.
     pub heartbeat: Option<HeartbeatConfig>,
     /// Without it, alerts are in the API only.
     pub alerts: Option<EndpointConfig>,
     pub connectors: Vec<ConnectorConfig>,
+}
+
+/// Copies of the database that the server makes while it works.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct BackupConfig {
+    /// Without it, `backups` beside the database. Another disk is better.
+    pub directory: Option<PathBuf>,
+    pub every_hours: u32,
+    /// With 0, none are made, and those that are there stay.
+    pub keep: u32,
+}
+
+impl Default for BackupConfig {
+    fn default() -> Self {
+        Self {
+            directory: None,
+            every_hours: 24,
+            keep: 7,
+        }
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -121,9 +145,18 @@ impl Config {
                 path.display()
             ));
         }
+        if config.backup.every_hours == 0 {
+            return Err(format!(
+                "{}: `every_hours` must be at least 1",
+                path.display()
+            ));
+        }
         let base = path.parent().unwrap_or(Path::new("."));
         config.database = base.join(&config.database);
         config.api_token_file = base.join(&config.api_token_file);
+        if let Some(directory) = &mut config.backup.directory {
+            *directory = base.join(&*directory);
+        }
         if let Some(heartbeat) = &mut config.heartbeat {
             heartbeat.url_file = base.join(&heartbeat.url_file);
             if heartbeat.every_seconds < MIN_EVERY {
@@ -144,6 +177,24 @@ impl Config {
             }
         }
         Ok(config)
+    }
+
+    /// How to copy the database. `None` when nobody wants copies.
+    #[must_use]
+    pub fn backup(&self) -> Option<Plan> {
+        let BackupConfig {
+            directory,
+            every_hours,
+            keep,
+        } = &self.backup;
+        (*keep > 0).then(|| Plan {
+            database: self.database.clone(),
+            directory: directory
+                .clone()
+                .unwrap_or_else(|| backup::beside(&self.database)),
+            every: Millis::from(*every_hours) * 60 * 60 * 1000,
+            keep: usize::try_from(*keep).unwrap_or(usize::MAX),
+        })
     }
 
     pub fn heartbeat(&self) -> Result<Option<Heartbeat>, String> {

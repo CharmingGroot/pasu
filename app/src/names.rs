@@ -232,6 +232,7 @@ pub fn who(actor: &str, name: Option<&str>) -> String {
         "person" => "사람",
         "program" => "API",
         "playbook" => "플레이북",
+        "restore" => "백업 복원",
         _ => "상관분석",
     };
     name.unwrap_or(kind).to_owned()

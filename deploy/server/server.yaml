@@ -5,6 +5,12 @@ database: /data/pasu-server.db
 api_token_file: secrets/api-token
 # Days until a record is removed. The events of a finding stay.
 retention_days: 90
+# The server copies its database once a day to `backups` beside it, and keeps 7.
+# A directory on another disk also helps when this one breaks.
+# backup:
+#   directory: /backups
+#   every_hours: 24
+#   keep: 7
 # A service that tells someone when the signals of the server stop to come.
 # The file has one line, the address, which is a secret.
 # heartbeat:

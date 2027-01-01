@@ -13,7 +13,7 @@ use super::setup::on_escape;
 use super::{set_theme, stored_theme, Page, Shared};
 use crate::api::{self, Known, Level, Permission, Problem, Purpose, Resource, Storage};
 use crate::names;
-use crate::text::{day, number, size};
+use crate::text::{clock, day, number, size};
 
 /// The app and the server have the same limits.
 const MIN_PASSWORD: &str = "12";
@@ -363,10 +363,33 @@ fn Room() -> impl IntoView {
                     <dt>"기간 지나 삭제"</dt><dd>{number(lost("age"))}</dd>
                     <dt>"앞당겨 삭제"</dt><dd>{number(lost("space"))}</dd>
                     <dt>"수신 거부"</dt><dd>{number(lost("refused"))}</dd>
+                    {storage.backup.map(backup)}
+                    {storage.restorations.first().map(|one| view! {
+                        <dt>"복원으로 빠진 기간"</dt>
+                        <dd>{moment(one.backup_at)}" – "<br/>{moment(one.restored_at)}</dd>
+                    })}
                 </dl>
             }
             .into_any(),
         )
+    }
+}
+
+fn moment(at: i64) -> String {
+    format!("{} {}", day(at), clock(at))
+}
+
+/// The last copy of the database, and why there is no newer one.
+fn backup(known: api::Backup) -> impl IntoView {
+    let failed = known.failure.map(|one| match one.reason.as_str() {
+        "space" => "공간 부족",
+        _ => "저장 오류",
+    });
+    view! {
+        <dt>"마지막 백업"</dt>
+        <dd>{known.last.map_or("없음".to_owned(), |last| moment(last.at))}</dd>
+        <dt>"보관 중인 백업"</dt><dd>{known.count}"개"</dd>
+        {failed.map(|why| view! { <dt>"백업 실패"</dt><dd class="bad">{why}</dd> })}
     }
 }
 

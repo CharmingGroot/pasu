@@ -5,6 +5,7 @@ mod alerts;
 mod assets;
 mod automatic;
 mod connectors;
+mod copies;
 mod incidents;
 mod retention;
 mod revisions;
@@ -22,7 +23,10 @@ use crate::asset::Called;
 use crate::detect::Match;
 use crate::event::{Event, Millis, Outcome, Raw, Severity};
 use crate::search::Search;
+use crate::{log, stamp};
 pub use automatic::Switch;
+pub(crate) use copies::remove;
+pub use copies::{restore, verify, Reader, Restoration, Restored};
 pub use incidents::{IncidentFilter, IncidentTotal, StateCount, Stepped};
 pub use retention::{Cause, Loss, Old, Size, Swept};
 pub use revisions::{Origin, Revision};
@@ -95,6 +99,7 @@ const MIGRATIONS: &[&str] = &[
     connectors::TABLES,
     retention::TABLES,
     alerts::TABLES,
+    copies::TABLES,
 ];
 
 #[derive(Debug)]
@@ -356,7 +361,6 @@ pub struct Totals {
 
 pub struct Store {
     db: Connection,
-    path: PathBuf,
     _lock: File,
 }
 
@@ -390,17 +394,11 @@ impl Store {
     /// Creates the file if there is none. An older schema is copied to a
     /// backup beside the file before it is changed.
     pub fn open(path: &Path) -> Result<Self, Error> {
-        Self::open_with(path, MIGRATIONS)
+        Self::open_with(path, MIGRATIONS, true)
     }
 
-    fn open_with(path: &Path, migrations: &[&str]) -> Result<Self, Error> {
-        let lock = private(OpenOptions::new().write(true).create(true).truncate(false))
-            .open(beside(path, "lock"))?;
-        match lock.try_lock() {
-            Ok(()) => {}
-            Err(TryLockError::WouldBlock) => return Err(Error::InUse),
-            Err(TryLockError::Error(error)) => return Err(error.into()),
-        }
+    fn open_with(path: &Path, migrations: &[&str], keeps_old: bool) -> Result<Self, Error> {
+        let lock = lock_file(path)?;
         // SQLite gives its journal files the mode of the database.
         private(OpenOptions::new().write(true).create(true).truncate(false)).open(path)?;
 
@@ -408,11 +406,12 @@ impl Store {
         db.set_busy_timeout(BUSY_TIMEOUT_MS)?;
         let version = check_identity(&db, migrations.len())?;
         db.execute("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON;")?;
-        let store = Self {
-            db,
-            path: path.to_path_buf(),
-            _lock: lock,
-        };
+        let store = Self { db, _lock: lock };
+        if keeps_old && version > 0 && version < migrations.len() {
+            let now = log::now();
+            let name = format!("schema-{version}.{}.backup", stamp::short(now));
+            Reader::open(path)?.copy(&beside(path, &name), now)?;
+        }
         store.migrate(version, migrations)?;
         Ok(store)
     }
@@ -420,9 +419,6 @@ impl Store {
     fn migrate(&self, version: usize, migrations: &[&str]) -> Result<(), Error> {
         if version == migrations.len() {
             return Ok(());
-        }
-        if version > 0 {
-            self.backup(&beside(&self.path, &format!("schema-{version}.backup")))?;
         }
         let tx = Transaction::begin(&self.db)?;
         for step in &migrations[version..] {
@@ -433,16 +429,6 @@ impl Store {
             migrations.len()
         ))?;
         tx.commit()
-    }
-
-    /// Writes a consistent copy while the store is in use, then checks it.
-    /// An existing file is never overwritten.
-    pub fn backup(&self, to: &Path) -> Result<(), Error> {
-        private(OpenOptions::new().write(true).create_new(true)).open(to)?;
-        let mut statement = self.db.prepare("VACUUM INTO ?")?;
-        statement.bind((1, to.to_string_lossy().as_ref()))?;
-        while statement.next()? != State::Done {}
-        verify(to)
     }
 
     /// Stores records before they are acknowledged, all or none.
@@ -999,28 +985,15 @@ impl Store {
     }
 }
 
-/// Puts a checked copy of a backup where no database exists.
-pub fn restore(from: &Path, to: &Path) -> Result<(), Error> {
-    verify(from)?;
-    let mut target = private(OpenOptions::new().write(true).create_new(true)).open(to)?;
-    std::io::copy(&mut File::open(from)?, &mut target)?;
-    target.sync_all()?;
-    verify(to)
-}
-
-/// Checks that a file is a complete store this version can read.
-pub fn verify(path: &Path) -> Result<(), Error> {
-    let db = Connection::open_with_flags(path, OpenFlags::new().with_read_only())?;
-    if check_identity(&db, usize::MAX)? == 0 {
-        return Err(Error::NotAStore);
+/// One process at a time has a database open for writing.
+fn lock_file(path: &Path) -> Result<File, Error> {
+    let lock = private(OpenOptions::new().write(true).create(true).truncate(false))
+        .open(beside(path, "lock"))?;
+    match lock.try_lock() {
+        Ok(()) => Ok(lock),
+        Err(TryLockError::WouldBlock) => Err(Error::InUse),
+        Err(TryLockError::Error(error)) => Err(error.into()),
     }
-    let mut check = db.prepare("PRAGMA integrity_check(1)")?;
-    check.next()?;
-    let answer: String = check.read(0)?;
-    if answer != "ok" {
-        return Err(Error::Damaged(answer));
-    }
-    Ok(())
 }
 
 /// The schema version, or 0 for an empty file.
@@ -1112,6 +1085,7 @@ mod tests {
         MIGRATIONS[10],
         MIGRATIONS[11],
         MIGRATIONS[12],
+        MIGRATIONS[13],
         "ALTER TABLE raw ADD COLUMN note TEXT",
     ];
 
@@ -1128,7 +1102,7 @@ mod tests {
     fn an_upgrade_counts_what_the_incidents_are_about() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("db");
-        let mut store = Store::open_with(&path, &MIGRATIONS[..3]).unwrap();
+        let mut store = Store::open_with(&path, &MIGRATIONS[..3], true).unwrap();
         let raws = ["1", "2", "3", "4", "5"].map(raw);
         store.append(&raws).unwrap();
         store
@@ -1164,12 +1138,20 @@ mod tests {
         let path = dir.path().join("db");
         Store::open(&path).unwrap().append(&[raw("a")]).unwrap();
 
-        let store = Store::open_with(&path, NEXT).unwrap();
+        let store = Store::open_with(&path, NEXT, true).unwrap();
         assert_eq!(store.read_after(0, 9).unwrap().len(), 1);
         drop(store);
 
-        let backup = dir.path().join("db.schema-13.backup");
-        assert!(matches!(Store::open(&path), Err(Error::TooNew(14))));
+        let mut names = std::fs::read_dir(dir.path()).unwrap();
+        let is_backup =
+            |name: &str| name.starts_with("db.schema-14.") && name.ends_with("Z.backup");
+        let backup = names
+            .find_map(|entry| {
+                let entry = entry.unwrap();
+                is_backup(entry.file_name().to_str()?).then(|| entry.path())
+            })
+            .unwrap();
+        assert!(matches!(Store::open(&path), Err(Error::TooNew(15))));
         assert_eq!(
             Store::open(&backup)
                 .unwrap()
@@ -1184,7 +1166,7 @@ mod tests {
     fn an_older_run_says_what_started_it() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("db");
-        let old = Store::open_with(&path, &MIGRATIONS[..9]).unwrap();
+        let old = Store::open_with(&path, &MIGRATIONS[..9], true).unwrap();
         old.db
             .execute(
                 "PRAGMA foreign_keys=OFF;
@@ -1202,7 +1184,7 @@ mod tests {
     fn old_records_of_an_earlier_version_go_too() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("db");
-        let mut old = Store::open_with(&path, &MIGRATIONS[..11]).unwrap();
+        let mut old = Store::open_with(&path, &MIGRATIONS[..11], true).unwrap();
         old.append(&["a", "b", "c"].map(raw)).unwrap();
         old.db
             .execute(
@@ -1242,9 +1224,10 @@ mod tests {
             MIGRATIONS[10],
             MIGRATIONS[11],
             MIGRATIONS[12],
+            MIGRATIONS[13],
             "CREATE TABLE extra(x); not sql",
         ];
-        assert!(Store::open_with(&path, broken).is_err());
+        assert!(Store::open_with(&path, broken, true).is_err());
         assert_eq!(
             Store::open(&path).unwrap().read_after(0, 9).unwrap().len(),
             1

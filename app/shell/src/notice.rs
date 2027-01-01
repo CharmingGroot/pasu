@@ -53,6 +53,7 @@ enum Kind {
     Connector,
     Work,
     Storage,
+    Backup,
     /// Of a newer server.
     #[serde(other)]
     Other,
@@ -65,7 +66,7 @@ impl Kind {
             Self::Approval => Topic::Approval,
             Self::Step => Topic::Step,
             Self::Connector => Topic::Connector,
-            Self::Work | Self::Storage | Self::Other => Topic::Server,
+            Self::Work | Self::Storage | Self::Backup | Self::Other => Topic::Server,
         }
     }
 }
@@ -179,6 +180,13 @@ impl News {
                     _ => "여유 공간 확인 필요",
                 };
                 ("서버 디스크 부족".to_owned(), effect.to_owned())
+            }
+            Kind::Backup => {
+                let reason = match subject.as_str() {
+                    "space" => "디스크 여유 부족",
+                    _ => "저장 공간에서 상태 확인",
+                };
+                ("서버 백업 실패".to_owned(), reason.to_owned())
             }
             Kind::Other => ("서버 상태".to_owned(), format!("{severity}, 확인 필요")),
         };
@@ -613,6 +621,9 @@ mod tests {
             of("connector", Some("방화벽")),
             ("방화벽".to_owned(), "수신 멈춤".to_owned(), connector)
         );
+        let (title, body, target) = of("backup", None);
+        assert_eq!((title.as_str(), target), ("서버 백업 실패", Target::Status));
+        assert_eq!(body, "저장 공간에서 상태 확인");
         assert_eq!(of("of_a_newer_server", None).2, Target::Status);
 
         let some = vec![alert(1, "incident"), alert(2, "incident"), alert(3, "work")];
