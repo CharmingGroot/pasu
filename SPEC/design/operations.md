@@ -115,6 +115,63 @@ pasu-server와 앱을 배포하고, 감시하고, 복구하는 기준임. "확�
 
 플레이북 자동 실행을 한 번에 멈추는 스위치는 인시던트 메뉴와 `PATCH /v1/automation`에 있음([자동 실행](incidents.md#자동-실행)).
 
+## 안정성 점검 (2027-01-01)
+
+코드를 읽고 확인한 현재 동작과 부족한 점임. 부하와 장애 시험은 아직 하지 않음.
+
+| 영역 | 현재 동작 | 부족한 점 | 이슈 |
+|---|---|---|---|
+| 용량 | 원본과 이벤트를 삭제하지 않음. 시험 데이터 166,189건에서 DB 214MB(건당 약 1.3KB) | 초당 10건이면 하루 약 1.1GB 증가. 디스크가 차면 모든 처리가 멈춤 | [#275](https://github.com/CharmingGroot/pasu/issues/275) |
+| 정지 감지 | `/readyz`는 DB 쓰기만 확인 | 정규화나 상관분석이 멈춰도 정상으로 응답. 서버가 멈추면 알릴 방법 없음 | [#276](https://github.com/CharmingGroot/pasu/issues/276) |
+| 알림 | 앱 화면에만 표시 | 앱을 보지 않으면 승인 요청과 인시던트를 놓침 | [#277](https://github.com/CharmingGroot/pasu/issues/277), [#278](https://github.com/CharmingGroot/pasu/issues/278) |
+| 지표 | `/v1/status`에 현재 건수 | 지연의 분포와 실패율을 알 수 없어 목표를 측정하지 못함 | [#279](https://github.com/CharmingGroot/pasu/issues/279) |
+| 보내는 요청의 재시도 | 연결 실패, 429, 503만 2초, 10초, 30초, 60초 뒤 재전송. 결과를 모르는 단계는 재전송하지 않음 | 약 100초보다 긴 중단에서 모두 실패. `Retry-After`와 무작위 간격, 커넥터별 차단 없음 | [#280](https://github.com/CharmingGroot/pasu/issues/280) |
+| 받는 요청의 재시도 | 저장한 뒤 성공 응답, 대기열이 차면 503과 `Retry-After`, 고정 번호로 중복 제거 | 대기열을 모든 커넥터가 함께 사용해 한 커넥터가 나머지를 막음 | [#281](https://github.com/CharmingGroot/pasu/issues/281) |
+| 백업 | 업그레이드 전 자동 백업, 수동 명령 | 정기 백업 없음. 명령은 서버를 멈춰야 실행됨 | [#282](https://github.com/CharmingGroot/pasu/issues/282) |
+| 실행 환경 | 컨테이너 파일, 정상 종료 처리 | 재시작 구성과 CI의 이미지 빌드 없음. 열린 연결이 종료를 늦출 수 있음 | [#283](https://github.com/CharmingGroot/pasu/issues/283) |
+| 장애 대응 | 강제 종료 뒤 유실과 중복 테스트 | 디스크 부족, 급증, 중단 시험과 대응 문서 없음 | [#284](https://github.com/CharmingGroot/pasu/issues/284) |
+
+변환할 수 없는 기록은 격리하고 다음 기록을 처리하므로, 잘못된 기록 하나가 전체를 막지 않음.
+
+### 처리 순서
+
+번호 순서로 하나씩 진행함(제안). 유실과 조용한 정지를 먼저 막고, 알림은 서버의 판정이 준비된 뒤 앱에 표시함.
+
+| 순서 | 이슈 | 먼저 하는 이유 |
+|---|---|---|
+| 1 | [#275](https://github.com/CharmingGroot/pasu/issues/275) 보관 기간과 디스크 | 시간이 지나면 반드시 발생하고, 발생하면 전체가 멈춤 |
+| 2 | [#276](https://github.com/CharmingGroot/pasu/issues/276) 정지 감지와 외부 신호 | 알림과 지표가 사용할 판정 기준 |
+| 3 | [#277](https://github.com/CharmingGroot/pasu/issues/277) 알림 기준과 외부 전송 | 앱이 꺼져 있어도 전달 |
+| 4 | [#278](https://github.com/CharmingGroot/pasu/issues/278) macOS 알림 | 3번의 알림을 앱에 표시 |
+| 5 | [#282](https://github.com/CharmingGroot/pasu/issues/282) 정기 백업 | 1번의 삭제가 추가된 뒤 복구 수단 확보 |
+| 6 | [#280](https://github.com/CharmingGroot/pasu/issues/280) 플레이북 재시도 | 커넥터 점검 중 대응 실패 방지 |
+| 7 | [#279](https://github.com/CharmingGroot/pasu/issues/279) 지표 | 8번의 상한을 측정값으로 정함 |
+| 8 | [#281](https://github.com/CharmingGroot/pasu/issues/281) 커넥터별 상한 | 커넥터가 늘어날 때 필요 |
+| 9 | [#283](https://github.com/CharmingGroot/pasu/issues/283) 상시 실행 구성 | 다른 장비에 설치하기 전 |
+| 10 | [#284](https://github.com/CharmingGroot/pasu/issues/284) 장애 시험과 문서 | 앞의 결과를 함께 확인 |
+
+### 알림 경로
+
+경로마다 전달하지 못하는 상황이 달라 세 가지를 함께 사용함(제안).
+
+| 경로 | 전달하는 상황 | 전달하지 못하는 상황 |
+|---|---|---|
+| 앱이 표시하는 macOS 알림 | 앱이 실행 중이거나 메뉴 막대에 있을 때 | 앱 종료, PC 절전 |
+| 서버가 보내는 웹훅 | 앱과 PC의 상태와 무관 | 서버 정지, 네트워크 단절 |
+| 외부 주소의 신호 끊김 감지 | 서버나 장비가 멈췄을 때 | 외부 서비스 중단 |
+
+- 앱의 알림은 서버에서 읽은 내용을 앱이 직접 표시하는 방식임. Apple의 푸시 서버(APNs)는 사용하지 않음.
+- 알림은 사람의 조치가 필요한 상태에만 보냄. 이벤트마다 보내지 않음.
+
+### 목표 (제안)
+
+| 항목 | 목표 |
+|---|---|
+| 수신 | 요청의 99.9%가 저장 성공 또는 재시도 응답. 성공으로 응답한 이벤트의 유실 0건 |
+| 분류 지연 | 수신한 이벤트의 95%를 10초 안에 분류 |
+| 정지 감지 | 처리가 멈춘 뒤 2분 안에 알림 |
+| 복구 | 30분 이내. 백업에서 복원할 때의 유실은 최대 하루 |
+
 ## 단계별 범위
 
 | 작업 단계 | 운영 항목 |
