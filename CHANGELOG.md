@@ -92,6 +92,9 @@ All notable changes to pasu are documented here. The format follows
   a problem and how the last records would be classified, and opens earlier
   versions. Before a change is used, one more step shows the lines that differ
   and the kinds, rules and playbooks that it reaches.
+- **A release has an installer of the desktop app for macOS.** One `.dmg` for
+  both kinds of Mac, with macOS 13.1 or later, and its checksum. It has no
+  signature of an Apple developer, so macOS asks before the first start.
 - **The app says when there is a newer version.** The version in the menu then
   opens the page to download it. The app asks GitHub for the latest release when
   a person signs in and every six hours, and sends nothing about the person.

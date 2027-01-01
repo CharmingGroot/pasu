@@ -14,5 +14,18 @@
       "csp": "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; connect-src 'self' ipc: http://ipc.localhost; img-src 'self'"
     }
   },
-  "bundle": { "active": true, "targets": ["app"], "icon": ["icons/icon.png", "icons/icon.icns", "icons/icon.ico"] }
+  "bundle": {
+    "active": true,
+    "targets": ["app"],
+    "icon": ["icons/icon.png", "icons/icon.icns", "icons/icon.ico"],
+    "macOS": {
+      "minimumSystemVersion": "13.1",
+      "signingIdentity": "-",
+      "dmg": {
+        "windowSize": { "width": 560, "height": 340 },
+        "appPosition": { "x": 150, "y": 150 },
+        "applicationFolderPosition": { "x": 410, "y": 150 }
+      }
+    }
+  }
 }
