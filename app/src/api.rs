@@ -119,6 +119,8 @@ pub enum Resource {
         rule: Option<String>,
         /// Leaves out those that were resolved before.
         period: Option<Period>,
+        /// Leaves out open ones without an event since then.
+        active: Option<Period>,
         /// The most severe first instead of the newest, without `before`.
         worst_first: bool,
         before: Option<i64>,
@@ -133,6 +135,7 @@ pub enum Resource {
         verdict: Option<String>,
         q: Option<String>,
         period: Period,
+        active: Option<Period>,
     },
     /// How many events of a period are found.
     Flows {
@@ -182,6 +185,7 @@ impl Resource {
             q: None,
             rule: None,
             period: None,
+            active: None,
             worst_first: false,
             before: None,
             limit,

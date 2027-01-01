@@ -223,6 +223,8 @@ struct List {
     rule: Option<String>,
     /// Only events since then, and only incidents that were not resolved before.
     period: Option<Period>,
+    /// Only open incidents with an event since then. Resolved ones stay.
+    active: Option<Period>,
     /// Words to find.
     q: Option<String>,
     /// Only events about the asset with this number.
@@ -700,6 +702,7 @@ async fn incident_groups(
 
 /// What a list of incidents is narrowed to, without the words.
 fn incident_filter(list: &List) -> Result<IncidentFilter, Failure> {
+    let since = |period: Option<Period>| period.map(|period| period.bars(log::now()).since);
     let runs = several::<String>(list.run.as_deref())?;
     let runs = runs.iter().map(|run| match run.as_str() {
         "none" => Ok(vec![None]),
@@ -712,7 +715,8 @@ fn incident_filter(list: &List) -> Result<IncidentFilter, Failure> {
         kinds: several(list.kind.as_deref())?,
         runs: runs.collect::<Result<Vec<Vec<_>>, Failure>>()?.concat(),
         rule: list.rule.clone(),
-        resolved_since: list.period.map(|period| period.bars(log::now()).since),
+        resolved_since: since(list.period),
+        active_since: since(list.active),
         ..IncidentFilter::default()
     })
 }

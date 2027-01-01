@@ -49,6 +49,8 @@ pub enum Resource {
         rule: Option<String>,
         /// Leaves out those that were resolved before.
         period: Option<Period>,
+        /// Leaves out open ones without an event since then.
+        active: Option<Period>,
         /// The most severe first instead of the newest, without `before`.
         worst_first: bool,
         before: Option<i64>,
@@ -63,6 +65,7 @@ pub enum Resource {
         verdict: Option<String>,
         q: Option<String>,
         period: Period,
+        active: Option<Period>,
     },
     /// How many events of a period are found.
     Flows {
@@ -214,12 +217,15 @@ pub enum Period {
 
 impl Period {
     fn query(self) -> (&'static str, String) {
-        let name = match self {
+        ("period", self.name().to_owned())
+    }
+
+    fn name(self) -> &'static str {
+        match self {
             Self::Hour => "hour",
             Self::Day => "day",
             Self::Week => "week",
-        };
-        ("period", name.to_owned())
+        }
     }
 }
 
@@ -498,6 +504,7 @@ impl Server {
                 q,
                 rule,
                 period,
+                active,
                 worst_first,
                 before,
                 limit,
@@ -516,6 +523,7 @@ impl Server {
                     ("rule", rule),
                 ]));
                 query.extend(period.map(Period::query));
+                query.extend(active.map(|one| ("active", one.name().to_owned())));
                 query.extend(state.map(|state| {
                     let name = match state {
                         State::Waiting => "waiting",
@@ -534,8 +542,10 @@ impl Server {
                 verdict,
                 q,
                 period,
+                active,
             } => {
                 let mut query = vec![period.query()];
+                query.extend(active.map(|one| ("active", one.name().to_owned())));
                 query.extend(given([
                     ("severity", severity),
                     ("kind", kind),
@@ -871,6 +881,7 @@ pub mod tests {
             q: None,
             rule: Some("r 1".into()),
             period: Some(Period::Hour),
+            active: None,
             worst_first: true,
             before: None,
             limit: 9,
@@ -887,6 +898,7 @@ pub mod tests {
             verdict: None,
             q: None,
             period: Period::Day,
+            active: Some(Period::Week),
         };
         server.read(groups).unwrap();
         let asked = asked.join().unwrap();
@@ -901,7 +913,9 @@ pub mod tests {
             "GET /v1/incidents?order=severity&limit=9&kind=a%2Cb&run=none&rule=r+1&period=hour&state=waiting "
         ));
         assert!(asked[3].starts_with("GET /v1/assets?q=a+b "));
-        assert!(asked[4].starts_with("GET /v1/incidents/groups?period=day&severity=high "));
+        assert!(
+            asked[4].starts_with("GET /v1/incidents/groups?period=day&active=week&severity=high ")
+        );
     }
 
     #[test]
