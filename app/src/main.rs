@@ -9,6 +9,7 @@ mod map;
 mod motion;
 mod names;
 mod progress;
+mod rows;
 mod text;
 mod view;
 mod web;
