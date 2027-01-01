@@ -10,6 +10,7 @@ mod handling;
 mod incidents;
 mod keys;
 mod moving;
+mod opening;
 mod parts;
 mod review;
 mod search;
@@ -27,6 +28,7 @@ use crate::data::Model;
 use crate::names;
 use crate::web::Node;
 use applying::Checked;
+use opening::{Opening, Place};
 use parts::Icon;
 use search::Sought;
 use setup::Settings;
@@ -208,13 +210,23 @@ pub fn App() -> impl IntoView {
         }
     });
     on_cleanup(move || seen.remove());
+    let place = RwSignal::new(Place::None);
+    let open = RwSignal::new(false);
     // A refused password leaves the form, and what was typed, as it is.
     let shown = Memo::new(move |_| asked.get().then(|| known.with(|known| known.connected)));
     view! {
         {move || match shown.get() {
             None => ().into_any(),
-            Some(false) => view! { <account::SignIn known/> }.into_any(),
-            Some(true) => view! { <Screens known/> }.into_any(),
+            Some(false) => view! { <account::SignIn known place/> }.into_any(),
+            Some(true) => {
+                open.set(false);
+                let from = place.get_untracked();
+                view! {
+                    <Screens known open/>
+                    <Show when=move || !open.get()><Opening from open/></Show>
+                }
+                .into_any()
+            }
         }}
         <Show when=move || shared.tip.with(Option::is_some)>
             <div id="tip" style:left=move || shared.tip.with(|tip| tip.as_ref().map(|tip| format!("{}px", tip.0)))
@@ -226,7 +238,7 @@ pub fn App() -> impl IntoView {
 }
 
 #[component]
-fn Screens(known: RwSignal<Known>) -> impl IntoView {
+fn Screens(known: RwSignal<Known>, open: RwSignal<bool>) -> impl IntoView {
     let shared = expect_context::<Shared>();
     api::poll(
         move || {
@@ -256,7 +268,7 @@ fn Screens(known: RwSignal<Known>) -> impl IntoView {
         }
     };
     view! {
-        <nav id="rail">
+        <nav id="rail" class:wait=move || !open.get()>
             <parts::Mark size=30/>
             {menu(Page::Status, "현황", names::FLOW)}
             {menu(Page::Incidents, "인시던트", names::CASE)}

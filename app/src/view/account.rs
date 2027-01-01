@@ -1,11 +1,14 @@
 //! Signing in, and who is signed in.
 
+use std::time::Duration;
+
 use leptos::ev;
 use leptos::html;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 
-use super::parts::{Icon, Mark};
+use super::opening::{place_of, Place};
+use super::parts::{Icon, Mark, Send};
 use super::setup::on_escape;
 use super::{set_theme, stored_theme, Shared};
 use crate::api::{self, Known, Permission, Problem, Purpose};
@@ -17,11 +20,18 @@ const HERE: &str = "http://127.0.0.1:8787";
 const MIN_PASSWORD: &str = "12";
 const MAX_PASSWORD: &str = "128";
 
+/// How long the form takes to leave. The styles have the same time.
+const LEAVING: Duration = Duration::from_millis(180);
+
 /// `None` signs in to an account that there is.
 type Mode = Option<Purpose>;
 
 #[component]
-pub fn SignIn(known: RwSignal<Known>) -> impl IntoView {
+pub fn SignIn(
+    known: RwSignal<Known>,
+    /// Where the sign is when the form leaves.
+    place: RwSignal<Place>,
+) -> impl IntoView {
     let shared = expect_context::<Shared>();
     let before = known.get_untracked();
     let returns = before.name.is_some();
@@ -33,6 +43,8 @@ pub fn SignIn(known: RwSignal<Known>) -> impl IntoView {
     let mode = RwSignal::new(None::<Purpose>);
     let busy = RwSignal::new(false);
     let differs = RwSignal::new(false);
+    let leaves = RwSignal::new(false);
+    let (at_name, at_password) = (NodeRef::<html::Input>::new(), NodeRef::<html::Input>::new());
     let turn = move |to: Mode| {
         mode.set(to);
         differs.set(false);
@@ -61,13 +73,23 @@ pub fn SignIn(known: RwSignal<Known>) -> impl IntoView {
                 permission,
             )
             .await;
-            busy.set(false);
             match answer {
                 Ok(now) => {
                     shared.problem.set(None);
-                    known.set(now);
+                    // Another server can have been open before.
+                    shared.overview.set(None);
+                    place.set(place_of(".connect .mark"));
+                    leaves.set(true);
+                    set_timeout(move || known.set(now), LEAVING);
                 }
                 Err(problem) => {
+                    busy.set(false);
+                    if let Some(field) = at_password.get_untracked() {
+                        if problem == Problem::Credentials {
+                            let _ = field.focus();
+                            field.select();
+                        }
+                    }
                     if problem == Problem::NoAccount {
                         mode.set(Some(Purpose::Add));
                     }
@@ -77,7 +99,6 @@ pub fn SignIn(known: RwSignal<Known>) -> impl IntoView {
         });
     };
     // The first field that has nothing yet.
-    let (at_name, at_password) = (NodeRef::<html::Input>::new(), NodeRef::<html::Input>::new());
     Effect::new(move |_| {
         let first = if returns { at_password } else { at_name };
         if let Some(field) = first.get() {
@@ -95,7 +116,7 @@ pub fn SignIn(known: RwSignal<Known>) -> impl IntoView {
     };
     let minimum = move || mode.get().map(|_| MIN_PASSWORD);
     view! {
-        <form class="connect" on:submit=submit>
+        <form class="connect" class:leaves=leaves on:submit=submit>
             <Mark size=52/>
             <h1>{move || match mode.get() {
                 None => "로그인",
@@ -103,41 +124,41 @@ pub fn SignIn(known: RwSignal<Known>) -> impl IntoView {
                 Some(Purpose::Reset) => "비밀번호 재설정",
             }}</h1>
             <label>"서버 주소"
-                <input type="url" required spellcheck="false" autocomplete="off" bind:value=address/>
+                <input readonly=busy type="url" required spellcheck="false" autocomplete="off" bind:value=address/>
             </label>
             <Show when=move || mode.get().is_some()>
                 <label>"서버의 API 토큰"
-                    <input type="password" required autocomplete="off" bind:value=token/>
+                    <input readonly=busy type="password" required autocomplete="off" bind:value=token/>
                 </label>
             </Show>
             <label>"이름"
-                <input type="text" required maxlength="64" spellcheck="false" autocomplete="off"
+                <input readonly=busy type="text" required maxlength="64" spellcheck="false" autocomplete="off"
                     node_ref=at_name bind:value=name/>
             </label>
             <label>{move || if mode.get().is_some() { "새 비밀번호 (12자 이상)" } else { "비밀번호" }}
-                <input type="password" required minlength=minimum maxlength=MAX_PASSWORD autocomplete="off"
+                <input readonly=busy type="password" required minlength=minimum maxlength=MAX_PASSWORD autocomplete="off"
                     node_ref=at_password bind:value=password/>
             </label>
             <Show when=move || mode.get().is_some()>
                 <label>"새 비밀번호 확인"
-                    <input type="password" required autocomplete="off" bind:value=again/>
+                    <input readonly=busy type="password" required autocomplete="off" bind:value=again/>
                 </label>
             </Show>
-            <button class="b p" disabled=busy>{move || match mode.get() {
+            <Send busy name=Signal::derive(move || match mode.get() {
                 None => "로그인",
                 Some(Purpose::Add) => "만들고 로그인",
                 Some(Purpose::Reset) => "바꾸고 로그인",
-            }}</button>
+            })/>
             <p class="bad" role="alert">{said}</p>
             <div class="ways">
                 <Show when=move || mode.get().is_some()>
-                    <button type="button" on:click=move |_| turn(None)>"로그인"</button>
+                    <button type="button" disabled=busy on:click=move |_| turn(None)>"로그인"</button>
                 </Show>
                 <Show when=move || mode.get() != Some(Purpose::Add)>
-                    <button type="button" on:click=move |_| turn(Some(Purpose::Add))>"계정 만들기"</button>
+                    <button type="button" disabled=busy on:click=move |_| turn(Some(Purpose::Add))>"계정 만들기"</button>
                 </Show>
                 <Show when=move || mode.get() != Some(Purpose::Reset)>
-                    <button type="button" on:click=move |_| turn(Some(Purpose::Reset))>"비밀번호 재설정"</button>
+                    <button type="button" disabled=busy on:click=move |_| turn(Some(Purpose::Reset))>"비밀번호 재설정"</button>
                 </Show>
             </div>
         </form>
@@ -235,19 +256,19 @@ fn NewPassword(done: impl Fn() + Copy + Send + Sync + 'static) -> impl IntoView 
     view! {
         <form class="connect" on:submit=submit>
             <label>"현재 비밀번호"
-                <input type="password" required autocomplete="off" bind:value=current/>
+                <input readonly=busy type="password" required autocomplete="off" bind:value=current/>
             </label>
             <label>"새 비밀번호 (12자 이상)"
-                <input type="password" required minlength=MIN_PASSWORD maxlength=MAX_PASSWORD
+                <input readonly=busy type="password" required minlength=MIN_PASSWORD maxlength=MAX_PASSWORD
                     autocomplete="off" bind:value=password/>
             </label>
             <label>"새 비밀번호 확인"
-                <input type="password" required autocomplete="off" bind:value=again/>
+                <input readonly=busy type="password" required autocomplete="off" bind:value=again/>
             </label>
             <Show when=move || said.get().is_some()>
                 <p class="bad" role="alert">{said}</p>
             </Show>
-            <button class="b p" disabled=busy>"변경"</button>
+            <Send busy name="변경"/>
         </form>
     }
 }

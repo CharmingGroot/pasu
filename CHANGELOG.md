@@ -92,6 +92,9 @@ All notable changes to pasu are documented here. The format follows
   a problem and how the last records would be classified, and opens earlier
   versions. Before a change is used, one more step shows the lines that differ
   and the kinds, rules and playbooks that it reaches.
+- **The desktop app shows that it is signing in and loading.** A ring turns in
+  the button, then a line runs around the logo until the first numbers are
+  there, also at a start with a saved session.
 - **Records name the person, and can say why.** A verdict, an approval of a
   playbook, a decision about a step and a changed bundle keep the name of the
   account and an optional reason of one line, which the API takes in `note`.
