@@ -7,6 +7,7 @@
 mod menu;
 mod saved;
 mod server;
+mod update;
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -14,6 +15,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use serde::{Deserialize, Serialize};
 use server::{Approval, Bundle, Credentials, Decision, Files, Problem, Resource, Server, Step};
 use tauri::{Manager, State};
+use update::Version;
 
 /// Where the server listens when its configuration does not say otherwise.
 const ADDRESS: &str = "http://127.0.0.1:8787";
@@ -200,6 +202,25 @@ async fn apply(
     blocking(move || server.apply_bundle(&connector, &bundle)).await
 }
 
+/// The newer version that the page was told of.
+#[derive(Default)]
+struct Newer(Mutex<Option<Version>>);
+
+#[tauri::command]
+async fn newer(known: State<'_, Newer>) -> Result<Option<String>, Problem> {
+    let found = blocking(update::newer).await?;
+    *known.0.lock().unwrap_or_else(PoisonError::into_inner) = found;
+    Ok(found.map(|version| version.to_string()))
+}
+
+/// Opens the page to download it. The page of the app names no address.
+#[tauri::command]
+async fn download(known: State<'_, Newer>) -> Result<(), Problem> {
+    let version = *known.0.lock().unwrap_or_else(PoisonError::into_inner);
+    let version = version.ok_or(Problem::Failed)?;
+    blocking(move || update::open_page(version)).await
+}
+
 async fn blocking<T, F>(work: F) -> Result<T, Problem>
 where
     T: Send + 'static,
@@ -250,8 +271,11 @@ fn main() {
         start,
         decide,
         check,
-        apply
+        apply,
+        newer,
+        download
     ])
+    .manage(Newer::default())
     .setup(move |app| {
         let directory = app.path().app_config_dir()?;
         // Without the keychain, a person signs in again.

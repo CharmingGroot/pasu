@@ -631,7 +631,7 @@ fn is_loopback(url: &Url) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use std::io::{Read, Write};
     use std::net::TcpListener;
     use std::thread::JoinHandle;
@@ -639,7 +639,7 @@ mod tests {
     use super::*;
 
     /// Answers one request after another and returns what it was asked.
-    fn answer(answers: Vec<&'static str>) -> (String, JoinHandle<Vec<String>>) {
+    pub fn answer(answers: Vec<&'static str>) -> (String, JoinHandle<Vec<String>>) {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let address = format!("http://{}", listener.local_addr().unwrap());
         let asked = std::thread::spawn(move || {

@@ -19,6 +19,7 @@ const MIN_PASSWORD: &str = "12";
 const MAX_PASSWORD: &str = "128";
 /// The account that a new server has.
 const FIRST: &str = "admin";
+const OWN: &str = concat!("v", env!("CARGO_PKG_VERSION"));
 const NEW: &str = "새 비밀번호 (12자 이상)";
 const AGAIN: &str = "새 비밀번호 확인";
 
@@ -178,20 +179,49 @@ fn Secret(
     }
 }
 
+/// How often to look for a newer version of the app.
+const LOOK: Duration = Duration::from_secs(6 * 60 * 60);
+
+/// What is open at the end of the menu.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Shown {
+    Person,
+    Version,
+}
+
 /// The end of the menu: who is signed in, and the version of the app.
 #[component]
 pub fn User(known: RwSignal<Known>) -> impl IntoView {
     let shared = expect_context::<Shared>();
     let light = RwSignal::new(stored_theme().as_deref() == Some("light"));
-    let open = RwSignal::new(false);
+    let open = RwSignal::new(None::<Shown>);
     let changing = RwSignal::new(false);
     let close = move || {
-        open.set(false);
+        open.set(None);
         changing.set(false);
+    };
+    let press = move |one: Shown, event: ev::MouseEvent| {
+        event.stop_propagation();
+        let was = open.get_untracked();
+        close();
+        open.set((was != Some(one)).then_some(one));
     };
     let outside = window_event_listener(ev::click, move |_| close());
     on_cleanup(move || outside.remove());
     on_escape(close);
+    let newer = RwSignal::new(None::<String>);
+    let look = move || {
+        spawn_local(async move {
+            // Without an answer, what was known stays.
+            if let Ok(found) = api::newer().await {
+                newer.try_set(found);
+            }
+        });
+    };
+    look();
+    if let Ok(timer) = set_interval_with_handle(look, LOOK) {
+        on_cleanup(move || timer.clear());
+    }
     let name = move || known.with(|known| known.name.clone());
     let leave = move |_| {
         spawn_local(async move {
@@ -207,15 +237,28 @@ pub fn User(known: RwSignal<Known>) -> impl IntoView {
         });
     };
     view! {
-        <button class="end" aria-expanded=move || open.get().to_string()
-            on:click=move |event| {
-                event.stop_propagation();
-                if open.get_untracked() { close() } else { open.set(true) }
-            }>
+        <button class="end" aria-expanded=move || (open.get() == Some(Shown::Person)).to_string()
+            on:click=move |event| press(Shown::Person, event)>
             <Icon path=names::USER/><span>{name}</span>
         </button>
-        <small>"v" {env!("CARGO_PKG_VERSION")}</small>
-        <Show when=move || open.get()>
+        {move || if newer.with(Option::is_some) {
+            view! {
+                <button class="ver" title="새 버전" aria-expanded=move || (open.get() == Some(Shown::Version)).to_string()
+                    on:click=move |event| press(Shown::Version, event)>
+                    <Icon path=names::DOWN/>{OWN}
+                </button>
+            }.into_any()
+        } else {
+            view! { <small>{OWN}</small> }.into_any()
+        }}
+        <Show when=move || open.get() == Some(Shown::Version)>
+            <div class="pop who" on:click=|event| event.stop_propagation()>
+                <b>"새 버전"</b>
+                <p class="vs">{OWN}<i>"→"</i><b>"v" {move || newer.get()}</b></p>
+                <NewVersion done=close/>
+            </div>
+        </Show>
+        <Show when=move || open.get() == Some(Shown::Person)>
             <div class="pop who" on:click=|event| event.stop_propagation()>
                 <b>{name}</b>
                 <Show when=move || changing.get() fallback=move || view! {
@@ -230,6 +273,25 @@ pub fn User(known: RwSignal<Known>) -> impl IntoView {
                 </Show>
             </div>
         </Show>
+    }
+}
+
+#[component]
+fn NewVersion(done: impl Fn() + Copy + Send + Sync + 'static) -> impl IntoView {
+    let failed = RwSignal::new(false);
+    let open = move |_| {
+        spawn_local(async move {
+            match api::download().await {
+                Ok(()) => done(),
+                Err(_) => {
+                    failed.try_set(true);
+                }
+            }
+        });
+    };
+    view! {
+        <Show when=move || failed.get()><p class="bad" role="alert">"페이지를 열지 못함"</p></Show>
+        <button class="b p" on:click=open>"내려받기"</button>
     }
 }
 

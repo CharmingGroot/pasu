@@ -870,6 +870,16 @@ pub async fn sign_out() -> Result<(), Problem> {
     call("sign_out", &()).await.map(|_| ())
 }
 
+/// The version to download, when it is newer than this app.
+pub async fn newer() -> Result<Option<String>, Problem> {
+    Ok(call("newer", &()).await?.as_string())
+}
+
+/// Opens the page to download it in the browser.
+pub async fn download() -> Result<(), Problem> {
+    call("download", &()).await.map(|_| ())
+}
+
 pub async fn change_password(current: String, password: String) -> Result<(), Problem> {
     #[derive(Serialize)]
     struct New {

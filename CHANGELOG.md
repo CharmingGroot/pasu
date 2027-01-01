@@ -92,6 +92,9 @@ All notable changes to pasu are documented here. The format follows
   a problem and how the last records would be classified, and opens earlier
   versions. Before a change is used, one more step shows the lines that differ
   and the kinds, rules and playbooks that it reaches.
+- **The app says when there is a newer version.** The version in the menu then
+  opens the page to download it. The app asks GitHub for the latest release when
+  a person signs in and every six hours, and sends nothing about the person.
 - **The event list opens with the counts of its filter.** With a filter on, the
   connectors and kinds of all events were there for a moment.
 - **A new `pasu-server` has an account to start with.** It is `admin` with the
