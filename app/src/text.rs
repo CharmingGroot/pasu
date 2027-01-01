@@ -91,6 +91,15 @@ pub fn time(at: i64) -> String {
     }
 }
 
+/// The end of a time that began at `from`, without the date when it is the same.
+pub fn until(from: i64, to: i64) -> String {
+    if day(from) == day(to) {
+        format!("{}:{:02}", clock(to), date(to).get_seconds())
+    } else {
+        time(to)
+    }
+}
+
 /// How long something took.
 pub fn length(milliseconds: i64) -> String {
     let seconds = milliseconds / 1000;

@@ -12,15 +12,20 @@ use super::Shared;
 use crate::api::{self, Event, Flow, Numbered, Resource};
 use crate::data::sum;
 use crate::names;
+use crate::rows::Rows;
 use crate::text::{actor, number, plain, target, time};
 
 const PAGE: u32 = 100;
 
+fn numbered(page: Vec<Numbered>) -> Vec<(i64, Event)> {
+    page.into_iter().map(|one| (one.seq, one.event)).collect()
+}
+
 #[component]
 pub fn Events() -> impl IntoView {
     let shared = expect_context::<Shared>();
-    let events = RwSignal::new(BTreeMap::<i64, Event>::new());
-    let more = RwSignal::new(false);
+    let rows = RwSignal::new(Rows::<Event>::default());
+    let table = NodeRef::<leptos::html::Div>::new();
     let answered = RwSignal::new(false);
     let loading = RwSignal::new(false);
     let open = RwSignal::new(None::<i64>);
@@ -49,30 +54,43 @@ pub fn Events() -> impl IntoView {
         answered.set(false);
         open.set(None);
     });
+    // Whoever reads is at a place: nothing moves until they ask for it.
+    let reading = move || {
+        let scrolled = || {
+            let table = table.try_get_untracked().flatten();
+            table.is_some_and(|table| table.scroll_top() > 0)
+        };
+        open.get_untracked().is_some() || scrolled()
+    };
+    let to_top = move || {
+        if let Some(table) = table.try_get_untracked().flatten() {
+            table.set_scroll_top(0);
+        }
+    };
     api::poll(
         move || Some(ask(None)),
         move |page: Vec<Numbered>| {
-            let full = page.len() == PAGE as usize;
             let changed = !answered.get_untracked();
             answered.set(true);
-            events.update(|events| {
-                // More new events than one page: the older ones no longer join.
-                let joins = page.last().is_none_or(|last| {
-                    events
-                        .keys()
-                        .next_back()
-                        .is_some_and(|newest| *newest >= last.seq)
-                });
-                if changed || !joins || events.is_empty() {
-                    events.clear();
-                    more.set(full);
+            rows.update(|rows| {
+                if changed {
+                    rows.clear();
                 }
-                events.extend(page.into_iter().map(|one| (one.seq, one.event)));
+                let full = page.len() == PAGE as usize;
+                rows.take(numbered(page), full, !changed && reading());
             });
+            if changed {
+                to_top();
+            }
         },
     );
+    let newest = move |_| {
+        open.set(None);
+        rows.update(Rows::join);
+        to_top();
+    };
     let older = move |_| {
-        let Some(first) = events.with_untracked(|events| events.keys().next().copied()) else {
+        let Some(first) = rows.with_untracked(|rows| rows.shown.keys().next().copied()) else {
             return;
         };
         if loading.get_untracked() || !answered.get_untracked() {
@@ -83,15 +101,13 @@ pub fn Events() -> impl IntoView {
         spawn_local(async move {
             let answer = api::read::<Vec<Numbered>>(&resource).await;
             loading.try_set(false);
-            if untrack(|| events.try_get_untracked().is_none() || ask(Some(first)) != resource) {
+            if untrack(|| loading.try_get_untracked().is_none() || ask(Some(first)) != resource) {
                 return;
             }
             shared.problem.set(answer.as_ref().err().copied());
             if let Ok(page) = answer {
-                more.set(page.len() == PAGE as usize);
-                events.update(|events| {
-                    events.extend(page.into_iter().map(|one| (one.seq, one.event)))
-                });
+                let full = page.len() == PAGE as usize;
+                rows.update(|rows| rows.older(numbered(page), full));
             }
         });
     };
@@ -175,13 +191,17 @@ pub fn Events() -> impl IntoView {
                     <b>{move || known.with(Option::is_some).then(|| number(bars.with(|bars| bars.iter().sum())))}</b>
                     <Bars values=bars height=64 axis=true/>
                 </div>
-                <div class="tw">
-                    <div class="tr th"><span>"시각"</span><span>"유형"</span><span>"누가"</span><span>"대상"</span><span>"심각도"</span></div>
-                    <For each=move || events.with(|events| events.keys().rev().copied().collect::<Vec<_>>()) key=|seq| *seq let:seq>
-                        {events.with_untracked(|events| events.get(&seq).cloned()).map(|event| view! { <Line seq event open/> })}
+                <div class="tw" node_ref=table>
+                    <div class="tr th"><span>"시각"</span><span>"유형"</span><span>"누가"</span><span class="nw">"대상"
+                            {move || rows.with(Rows::waiting).map(|(count, above)| view! {
+                                <button on:click=newest>"새 이벤트 "{number(count as i64)}{if above { "건 이상" } else { "건" }}</button>
+                            })}
+                        </span><span>"심각도"</span></div>
+                    <For each=move || rows.with(|rows| rows.shown.keys().rev().copied().collect::<Vec<_>>()) key=|seq| *seq let:seq>
+                        {rows.with_untracked(|rows| rows.shown.get(&seq).cloned()).map(|event| view! { <Line seq event open/> })}
                     </For>
-                    {move || (answered.get() && events.with(BTreeMap::is_empty)).then(|| view! { <Nothing narrowed clear/> })}
-                    <Show when=move || more.get()>
+                    {move || (answered.get() && rows.with(|rows| rows.shown.is_empty())).then(|| view! { <Nothing narrowed clear/> })}
+                    <Show when=move || rows.with(|rows| rows.more)>
                         <button class="b more" disabled=loading on:click=older>"더 보기"</button>
                     </Show>
                 </div>

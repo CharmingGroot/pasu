@@ -1,6 +1,7 @@
 //! The incidents of a state, and one incident with its events.
 
 use std::collections::BTreeMap;
+use std::ops::Range;
 use std::time::Duration;
 
 use leptos::ev;
@@ -22,7 +23,8 @@ use crate::groups::{self, Entry};
 use crate::map::Size;
 use crate::names::{self, STATES, SUBJECTS, VERDICTS};
 use crate::progress::{self, Look};
-use crate::text::{actor, entity, length, number, short, target, time};
+use crate::rows;
+use crate::text::{actor, entity, length, number, short, target, time, until};
 
 /// Incidents of an open group that one more press adds, and how many the server
 /// gives at most.
@@ -572,7 +574,10 @@ fn Detail(number: i64) -> impl IntoView {
     on_cleanup(move || escaped.remove());
     let state = Memo::new(move |_| answer.with(|one| one.as_ref().map(|one| one.incident.state)));
     // The events stay as they are while something is done about them.
-    let events = Memo::new(move |_| answer.with(|one| one.as_ref().map(|one| one.events.clone())));
+    let events = Memo::new(move |_| {
+        answer.with(|one| one.as_ref().map_or(Vec::new(), |one| one.events.clone()))
+    });
+    let known = Memo::new(move |_| answer.with(Option::is_some));
     let pointed = Pointed::new(None);
     let at_work = Memo::new(move |_| {
         answer.with(|one| {
@@ -610,7 +615,7 @@ fn Detail(number: i64) -> impl IntoView {
                 <Live/>
             </header>
             <Way answer preview pointed/>
-            {move || events.get().map(|events| view! { <Story events pointed touched/> })}
+            {move || known.get().then(|| view! { <Story events pointed touched/> })}
             <aside class="about">
                 <Handling number answer refused pointed open/>
                 {move || answer.get().map(|one| view! { <About one seen/> })}
@@ -697,19 +702,18 @@ fn Steps(
 /// The events in order, and who acted on what in them.
 #[component]
 fn Story(
-    events: Vec<Numbered>,
+    events: Memo<Vec<Numbered>>,
     pointed: Pointed,
     /// What the playbook does something to.
     touched: Memo<Vec<Touched>>,
 ) -> impl IntoView {
     let shared = expect_context::<Shared>();
-    let count = events.len();
-    let all = StoredValue::new(
-        events
-            .iter()
-            .map(|one| one.event.clone())
-            .collect::<Vec<_>>(),
-    );
+    let all = Memo::new(move |_| {
+        events.with(|events| {
+            let events = events.iter().map(|one| one.event.clone());
+            events.collect::<Vec<_>>()
+        })
+    });
     let node = NodeRef::<leptos::html::Div>::new();
     let size = RwSignal::new(None::<Size>);
     let measure = move || {
@@ -729,13 +733,12 @@ fn Story(
         node.track();
         measure();
     });
-    let graph = Memo::new(move |_| {
-        size.get()
-            .map(|size| all.with_value(|all| Graph::new(all, size)))
-    });
+    let graph = Memo::new(move |_| size.get().map(|size| all.with(|all| Graph::new(all, size))));
     // Events to point out: the one under the pointer, or those of a node.
     let marked = RwSignal::new(None::<Vec<usize>>);
-    let open = RwSignal::new(None::<usize>);
+    // By number: another event can come before them.
+    let open = RwSignal::new(None::<i64>);
+    let unfolded = RwSignal::new(None::<i64>);
     let away = move |places: &[usize]| {
         marked.with(|marked| {
             marked
@@ -751,32 +754,96 @@ fn Story(
             Some(!own.is_some_and(|own| values.contains(own)))
         })
     };
-    let steps = events
-        .iter()
-        .enumerate()
-        .map(|(at, one)| {
-            let event = one.event.clone();
-            let subject = event.subject.clone();
-            let (name, icon) = shared.kind(event.kind());
-            let text = match (actor(&event), target(&event)) {
-                (actor, target) if target == "-" => actor.to_owned(),
-                (actor, target) => format!("{actor} → {target}"),
-            };
-            view! {
-                <li class:off=move || aside(&subject).unwrap_or_else(|| away(&[at]))>
-                    <button class:on=move || open.get() == Some(at)
-                        on:mouseenter=move |_| marked.set(Some(vec![at]))
-                        on:mouseleave=move |_| marked.set(None)
-                        on:click=move |_| open.update(|open| *open = (*open != Some(at)).then_some(at))>
-                        <Icon path=icon/>
-                        <span><b>{name}</b><small>{text}</small></span>
-                        <time>{time(event.occurred_at)}</time>
-                    </button>
-                    {move || (open.get() == Some(at)).then(|| view! { <Fields event=event.clone()/> })}
-                </li>
-            }
+    let runs = Memo::new(move |_| {
+        all.with(|all| {
+            let looks: Vec<_> = all
+                .iter()
+                .map(|one| (one.kind().to_owned(), done(one)))
+                .collect();
+            rows::runs(&looks)
         })
-        .collect_view();
+    });
+    // Another one when events are added to it.
+    let key = move |run: &Range<usize>| {
+        let first = events.with_untracked(|events| events.get(run.start).map(|one| one.seq));
+        (run.clone(), first)
+    };
+    let step = move |run: Range<usize>| {
+        let ones: Vec<Numbered> =
+            events.with_untracked(|events| events.get(run.clone()).unwrap_or_default().to_vec());
+        let (Some(first), Some(last)) = (ones.first().cloned(), ones.last()) else {
+            return ().into_any();
+        };
+        let (seq, event, end) = (first.seq, first.event, last.event.occurred_at);
+        let count = ones.len();
+        let (name, icon) = shared.kind(event.kind());
+        let text = done(&event);
+        let began = event.occurred_at;
+        let subjects: Vec<_> = ones.iter().map(|one| one.event.subject.clone()).collect();
+        let places: Vec<usize> = run.clone().collect();
+        let (own, over) = (places.clone(), places);
+        let off = move || {
+            let mut all = subjects.iter().map(aside);
+            let aside = all.try_fold(true, |out, one| one.map(|one| out && one));
+            aside.unwrap_or_else(|| away(&own))
+        };
+        let shown = move || {
+            let now = if count > 1 { unfolded } else { open };
+            now.get() == Some(seq)
+        };
+        let press = move |_| {
+            let turn = |now: &mut Option<i64>| *now = (*now != Some(seq)).then_some(seq);
+            open.update(|open| {
+                if count > 1 {
+                    *open = None;
+                } else {
+                    turn(open);
+                }
+            });
+            if count > 1 {
+                unfolded.update(turn);
+            }
+        };
+        let fields = StoredValue::new(ones);
+        let inside = move || {
+            let ones = fields.get_value().into_iter().zip(run.clone());
+            ones.map(|(one, at)| {
+                let (seq, event) = (one.seq, one.event);
+                let shown = move || open.get() == Some(seq);
+                view! {
+                    <li>
+                        <button class:on=shown aria-expanded=move || shown().to_string()
+                            on:mouseenter=move |_| marked.set(Some(vec![at]))
+                            on:click=move |_| open.update(|open| *open = (*open != Some(seq)).then_some(seq))>
+                            {time(event.occurred_at)}
+                        </button>
+                        {move || shown().then(|| view! { <Fields event=event.clone()/> })}
+                    </li>
+                }
+            })
+            .collect_view()
+        };
+        view! {
+            <li class:off=off on:mouseleave=move |_| marked.set(None)>
+                <button class:on=shown aria-expanded=move || shown().to_string()
+                    on:mouseenter=move |_| marked.set(Some(over.clone()))
+                    on:click=press>
+                    <Icon path=icon/>
+                    <span>
+                        <b>{name}{(count > 1).then(|| view! { <i>"×"{number(count as i64)}</i><Icon path=names::MORE/> })}</b>
+                        <small>{text}</small>
+                    </span>
+                    <time>{time(began)}{(end / 1000 != began / 1000).then(|| view! { <br/>"– "{until(began, end)} })}</time>
+                </button>
+                {move || shown().then(|| if count > 1 {
+                    view! { <ol>{inside()}</ol> }.into_any()
+                } else {
+                    view! { <Fields event=event.clone()/> }.into_any()
+                })}
+            </li>
+        }
+        .into_any()
+    };
 
     let picture = move |graph: Graph, events: &[Event]| {
         let edges = graph
@@ -839,11 +906,19 @@ fn Story(
         view! { <svg role="img" aria-label="이벤트 관계" style:width=width>{edges}{nodes}</svg> }
     };
     view! {
-        <aside><h3>"이벤트 타임라인"<small>{number(count as i64)}</small></h3><ol class="tl">{steps}</ol></aside>
+        <aside><h3>"이벤트 타임라인"<small>{move || number(events.with(Vec::len) as i64)}</small></h3><ol class="tl"><For each=move || runs.get() key children=step/></ol></aside>
         <section class="gr">
             <h3>"이벤트 관계"</h3>
-            <div node_ref=node>{move || graph.get().map(|graph| all.with_value(|all| picture(graph, all)))}</div>
+            <div node_ref=node>{move || graph.get().map(|graph| all.with_untracked(|all| picture(graph, all)))}</div>
         </section>
+    }
+}
+
+/// Who did it to what.
+fn done(event: &Event) -> String {
+    match (actor(event), target(event)) {
+        (actor, target) if target == "-" => actor.to_owned(),
+        (actor, target) => format!("{actor} → {target}"),
     }
 }
 

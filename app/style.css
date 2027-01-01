@@ -342,6 +342,10 @@ footer h2 { display: flex; align-items: center; gap: 9px; word-break: keep-all; 
 .hs b { display: block; min-height: 1.5em; font-size: var(--t6); font-weight: 350; letter-spacing: -.03em; }
 #events .tr { grid-template-columns: 150px minmax(130px, 1fr) minmax(120px, 1.1fr) minmax(160px, 1.8fr) 80px; }
 .more { margin: 14px 12px; }
+/* Beside a head, so that no row moves when it comes. */
+.th .nw { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.nw button { padding: 3px 10px; border-radius: 7px; background: var(--sel); color: var(--text); white-space: nowrap; }
+.nw button:hover { background: var(--hov); }
 .sv { display: flex; align-items: center; gap: 8px; }
 /* The shape says as much as the colour: the fuller, the worse. */
 .sv i { width: 8px; height: 8px; margin: 1px; border-radius: 50%; border: 1.5px solid var(--dim); flex: none; }
@@ -451,7 +455,16 @@ h3 small { margin-left: 10px; font-weight: 400; color: var(--sub); }
 .tl b { font-weight: 600; }
 .tl small { grid-area: 2 / 2 / 3 / 4; color: var(--sub); font-size: var(--t2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tl time { grid-area: 1 / 3; color: var(--dim); font-size: var(--t2); }
-.tl li:not(:last-child)::before { content: ""; position: absolute; left: 19.5px; top: 34px; bottom: -6px; border-left: 1.5px solid var(--dim); opacity: .5; }
+/* Events that repeat: one step until it is pressed. */
+.tl b i { margin-left: 8px; font-style: normal; font-weight: 400; color: var(--sub); }
+.tl b .i { width: 14px; height: 14px; margin-left: 2px; vertical-align: -2px; color: var(--dim); transition: transform .16s; }
+.tl [aria-expanded=true] b .i { transform: rotate(90deg); }
+.tl button:has(br) small { grid-area: 2 / 2; }
+.tl button:has(br) time { grid-row: 1 / 3; text-align: right; line-height: 1.62; }
+.tl ol { margin: 4px 0 10px 30px; }
+.tl ol button { display: block; padding: 5px 10px; color: var(--sub); font-size: var(--t2); text-align: left; }
+.tl ol .fl { margin-left: 0; padding: 8px 10px 14px; }
+.tl > li:not(:last-child)::before { content: ""; position: absolute; left: 19.5px; top: 34px; bottom: -6px; border-left: 1.5px solid var(--dim); opacity: .5; }
 .off { opacity: .35; }
 .gr { padding: 16px 20px 20px; grid-template-rows: auto minmax(0, 1fr); }
 .gr > div { min-height: 0; margin: 0 -20px; overflow: auto hidden; }
@@ -746,6 +759,7 @@ footer h3 .to { float: right; font-size: var(--t2); color: var(--sub); }
 @media (max-width: 1180px) {
   /* Names take a second line before they are cut. */
   .page > aside .fa > span { white-space: normal; word-break: keep-all; }
+  .page > aside .as > span:not(:has(small)) { white-space: nowrap; }
   .ck > button:not(.b) { align-items: center; }
   .ck button span { white-space: normal; word-break: keep-all; font-size: var(--t2); line-height: 1.25; }
   #assets footer .wide { flex: 0 0 min(400px, 55%); max-width: none; }

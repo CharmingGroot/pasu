@@ -19,8 +19,8 @@ use crate::names::{self, KINDS};
 use crate::text::{left, number, short, time, width};
 
 const UNLISTED: &str = "이벤트에만 나온 장비";
-/// A longer list on the left is cut.
-const ROWS: usize = 100;
+/// Rows that a list on the left has at first, and that one more press adds.
+const STEP: usize = 50;
 /// Rows of a list at the bottom.
 const FEW: usize = 5;
 /// With no more neighbors than this, all of them show their name.
@@ -88,10 +88,17 @@ impl Screen {
         self.known.with(|known| known.get(&number).cloned())
     }
 
+    /// Whether the asset is in the pile of those that only events know.
+    fn in_pile(self, asset: &Asset) -> bool {
+        self.piled.with(|piled| piled.contains(&asset.number))
+    }
+
     /// Whether the asset is in what was searched for and chosen.
     fn wanted(self, asset: &Asset) -> bool {
-        self.only
-            .with(|only| only.as_ref().is_none_or(|only| only.has(asset)))
+        let chosen = |only: &Only| {
+            only.has(asset) && !(matches!(only, Only::Doubt(_)) && self.in_pile(asset))
+        };
+        self.only.with(|only| only.as_ref().is_none_or(chosen))
             && self.found.with(|found| {
                 let found = found.as_ref();
                 found.is_none_or(|found| found.contains_key(&asset.number))
@@ -317,12 +324,17 @@ pub fn Assets() -> impl IntoView {
 
 /// One asset in the list on the left.
 #[component]
-fn Row(asset: Asset, screen: Screen) -> impl IntoView {
+fn Row(
+    asset: Asset,
+    screen: Screen,
+    /// Whether the list says why its assets are in it.
+    plain: bool,
+) -> impl IntoView {
     let shared = expect_context::<Shared>();
     let at = asset.number;
     let name = asset.called().to_owned();
     let look = asset.doubts.first().map(|one| doubt(shared, one));
-    let note = look.or(asset.team).unwrap_or_default();
+    let note = (!plain).then(|| look.or(asset.team).unwrap_or_default());
     let level = asset.severity.as_deref().map(|id| names::severity(id).1);
     view! {
         <button class="fa as" aria-pressed=move || (shared.asset.get() == Some(at)).to_string()
@@ -330,88 +342,97 @@ fn Row(asset: Asset, screen: Screen) -> impl IntoView {
             on:mouseleave=move |_| screen.over.set(None)
             on:click=move |_| shared.asset.update(|open| *open = (*open != Some(at)).then_some(at))>
             <Icon path=names::kind(asset.kind).1/>
-            <span>{name}<small>{note}</small></span>
+            <span>{name}{note.map(|note| view! { <small>{note}</small> })}</span>
             {level.map(|level| view! { <span class=format!("sv v{level}")><i></i></span> })}
         </button>
     }
 }
 
-/// Rows of assets, and how many more there are.
-fn rows(screen: Screen, mut assets: Vec<Asset>) -> impl IntoView {
-    assets.sort_by_cached_key(worst);
-    let left = assets.len().saturating_sub(ROWS);
-    assets.truncate(ROWS);
-    let rows = assets.into_iter();
-    view! {
-        {rows.map(|asset| view! { <Row asset screen/> }).collect_view()}
-        {(left > 0).then(|| view! { <p class="no">"외 "{number(left as i64)}</p> })}
+/// Assets, the worst first.
+#[component]
+fn Rows(
+    #[prop(into)] assets: Signal<Vec<Asset>>,
+    screen: Screen,
+    #[prop(optional)] plain: bool,
+) -> impl IntoView {
+    let limit = RwSignal::new(STEP);
+    move || {
+        let mut assets = assets.get();
+        assets.sort_by_cached_key(worst);
+        let more = assets.len() > limit.get();
+        assets.truncate(limit.get());
+        let rows = assets.into_iter();
+        view! {
+            {rows.map(|asset| view! { <Row asset screen plain/> }).collect_view()}
+            {more.then(|| view! { <button class="b more" on:click=move |_| limit.update(|limit| *limit += STEP)>"더 보기"</button> })}
+        }
     }
 }
 
 #[component]
 fn Listed(screen: Screen) -> impl IntoView {
     let shared = expect_context::<Shared>();
-    let look = Memo::new(move |_| {
-        let mut assets = screen.all.with(|all| all.assets.clone());
-        assets.retain(|one| !one.doubts.is_empty());
-        assets
-    });
-    let unlisted = Memo::new(move |_| {
-        let mut assets = screen.all.with(|all| all.assets.clone());
-        screen
-            .piled
-            .with(|piled| assets.retain(|one| piled.contains(&one.number)));
-        assets
-    });
-    let listed = move || {
-        let mut assets = look.get();
-        screen
-            .piled
-            .with(|piled| assets.retain(|one| !piled.contains(&one.number)));
-        assets
+    let all = move |wanted: &dyn Fn(&Asset) -> bool| {
+        let assets = |all: &Inventory| {
+            all.assets
+                .iter()
+                .filter(|one| wanted(one))
+                .cloned()
+                .collect()
+        };
+        screen.all.with(assets)
     };
-    let of = move |kind: AssetKind| {
-        let mut assets = screen.all.with(|all| all.assets.clone());
-        assets.retain(|one| one.kind == kind);
-        assets
-    };
+    let look = Memo::new(move |_| -> Vec<Asset> {
+        all(&|one| !one.doubts.is_empty() && !screen.in_pile(one))
+    });
+    let unlisted = Memo::new(move |_| -> Vec<Asset> { all(&|one| screen.in_pile(one)) });
     // A name that shows its assets when it is pressed.
     let group = move |only: Only,
                       name: &'static str,
                       icon: &'static str,
                       assets: Memo<Vec<Asset>>| {
         let (pressed, press, open) = (only.clone(), only.clone(), only.clone());
+        let plain = only == Only::Unlisted;
+        let open = Memo::new(move |_| screen.only.with(|only| only.as_ref() == Some(&open)));
         view! {
             <button class="fa" aria-expanded=move || screen.pressed(&only)
                 aria-pressed=move || (shared.asset.get().is_none() && screen.pressed(&pressed) == "true").to_string()
                 on:click=move |_| { screen.press(press.clone()); shared.asset.set(None); }>
                 <Icon path=icon/><span>{name}</span><small>{move || number(assets.with(Vec::len) as i64)}</small>
             </button>
-            {move || (screen.only.with(|only| only.as_ref() == Some(&open)))
-                .then(|| view! { <div class="in">{rows(screen, assets.get())}</div> })}
+            {move || open.get().then(|| view! { <div class="in"><Rows assets screen plain/></div> })}
         }
     };
     let kind = move |(kind, name, icon): (AssetKind, &'static str, &'static str)| {
-        group(Only::Kind(kind), name, icon, Memo::new(move |_| of(kind)))
+        let assets = Memo::new(move |_| -> Vec<Asset> { all(&|one| one.kind == kind) });
+        group(Only::Kind(kind), name, icon, assets)
     };
+    let found = Memo::new(move |_| -> Vec<Asset> {
+        let found = screen.found.get().unwrap_or_default();
+        found.into_values().collect()
+    });
+    let searched = Memo::new(move |_| screen.found.with(Option::is_some));
     view! {
-        {move || match screen.found.get() {
-            Some(found) => view! {
-                <h3>"검색 결과 "{number(found.len() as i64)}</h3>
-                {found.is_empty().then(|| view! { <Nothing narrowed=Signal::stored(true) clear=move || shared.in_assets.clear()/> })}
-                {rows(screen, found.into_values().collect())}
-            }.into_any(),
-            None => view! {
+        {move || if searched.get() {
+            view! {
+                <h3>"검색 결과 "{move || number(found.with(Vec::len) as i64)}</h3>
+                <Show when=move || found.with(Vec::is_empty)>
+                    <Nothing narrowed=Signal::stored(true) clear=move || shared.in_assets.clear()/>
+                </Show>
+                <Rows assets=found screen/>
+            }.into_any()
+        } else {
+            view! {
                 <Show when=move || look.with(|look| !look.is_empty())>
                     <h3>"확인이 필요한 자산 "{move || number(look.with(Vec::len) as i64)}</h3>
-                    {move || rows(screen, listed())}
-                </Show>
-                <Show when=move || unlisted.with(|unlisted| !unlisted.is_empty())>
-                    {group(Only::Unlisted, UNLISTED, names::LIST, unlisted)}
+                    <Rows assets=look screen/>
                 </Show>
                 <h3>"종류"</h3>
                 {KINDS.into_iter().map(kind).collect_view()}
-            }.into_any(),
+                <Show when=move || unlisted.with(|unlisted| !unlisted.is_empty())>
+                    {group(Only::Unlisted, UNLISTED, names::LIST, unlisted)}
+                </Show>
+            }.into_any()
         }}
     }
 }
@@ -423,7 +444,10 @@ fn Checks(screen: Screen) -> impl IntoView {
     let checks = Memo::new(move |_| {
         screen.all.with(|all| {
             let mut counts: BTreeMap<Doubt, usize> = BTreeMap::new();
-            for one in all.assets.iter().flat_map(|asset| &asset.doubts) {
+            // Of those in the pile, each source would say that it has none.
+            let (pile, others): (Vec<_>, Vec<_>) =
+                all.assets.iter().partition(|one| screen.in_pile(one));
+            for one in others.iter().flat_map(|asset| &asset.doubts) {
                 *counts.entry(one.clone()).or_default() += 1;
             }
             let incidents = all.assets.iter().filter(|one| !one.incidents.is_empty());
@@ -431,6 +455,7 @@ fn Checks(screen: Screen) -> impl IntoView {
                 .into_iter()
                 .map(|(doubt, count)| (Only::Doubt(doubt), count))
                 .collect();
+            checks.push((Only::Unlisted, pile.len()));
             checks.push((Only::Incidents, incidents.count()));
             checks.retain(|(_, count)| *count > 0);
             checks
@@ -439,6 +464,7 @@ fn Checks(screen: Screen) -> impl IntoView {
     let one = move |(only, count): (Only, usize)| {
         let name = match &only {
             Only::Doubt(one) => doubt(shared, one),
+            Only::Unlisted => UNLISTED.to_owned(),
             _ => "인시던트가 있는 자산".to_owned(),
         };
         let press = only.clone();
