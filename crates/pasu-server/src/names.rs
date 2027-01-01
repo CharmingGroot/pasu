@@ -22,7 +22,7 @@ pub struct Label {
 }
 
 /// The names in one connector bundle.
-#[derive(Debug, Default, Deserialize)]
+#[derive(Debug, Default, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Bundle {
     connector: Option<Label>,

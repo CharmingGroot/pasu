@@ -512,6 +512,37 @@ footer h3 .to { float: right; font-size: 12.5px; color: var(--sub); }
 .rv small { color: var(--sub); font-size: 12.5px; }
 .rv .pop { position: absolute; display: block; left: auto; right: 0; top: 38px; bottom: auto; width: 440px; padding: 8px; max-height: min(420px, calc(100vh - 150px)); overflow: auto; }
 .rv .fa { grid-template-columns: minmax(0, 1fr) auto; }
+.cn { position: relative; margin-left: auto; }
+.cn + .rv { margin-left: 0; }
+.cn > button { display: flex; align-items: center; gap: 8px; padding: 5px 11px; border-radius: 7px; }
+.cn > button:hover, .cn > [aria-expanded=true] { background: var(--hov); }
+.cn > button .i { width: 16px; height: 16px; color: var(--sub); }
+.cn .pop { position: absolute; display: grid; gap: 14px; left: auto; right: 0; top: 38px; bottom: auto; width: 480px; padding: 16px; }
+.cn .do { position: static; display: flex; justify-content: flex-end; gap: 8px; }
+.vl { display: grid; grid-template-columns: minmax(0, 1fr) 78px; gap: 12px 8px; align-items: end; }
+.vl .b { text-align: center; padding: 6px 0; }
+.vl label { display: grid; gap: 5px; font-size: 12.5px; color: var(--sub); }
+.vl input { width: 100%; font: 13px/20px ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace; color: var(--text); background: var(--rail); border: 1px solid var(--line); border-radius: 7px; padding: 5px 10px; outline: 0; text-overflow: ellipsis; user-select: text; }
+.vl input:focus { border-color: var(--text); }
+.rc { display: flex; align-items: center; gap: 8px; color: var(--sub); }
+.rc .i { width: 17px; height: 17px; }
+.rc.ok { color: var(--ok); }
+#setup > .adding { grid-template-rows: 48px minmax(0, 1fr); }
+.tm { display: grid; grid-template-columns: 264px minmax(0, 1fr); min-height: 0; }
+.tm > div { overflow: auto; padding: 6px 14px 24px 12px; }
+.tm h3 { margin: 18px 12px 6px; }
+.tm h3:first-child { margin-top: 4px; }
+.tm .in { display: flex; color: var(--ok); }
+.tm > section { display: grid; grid-template-rows: auto auto auto minmax(0, 1fr) auto; border-left: 1px solid var(--line); min-width: 0; min-height: 0; }
+.tm > section > h2 { display: flex; align-items: center; gap: 11px; padding: 10px 24px 14px; }
+.tm > section > .vl { padding: 0 24px 14px; max-width: 720px; }
+.tm > section > .rc { padding: 0 24px 18px; }
+.tm .br { grid-row: 4; overflow: auto; padding: 0 24px 20px; }
+.tm .br h3 { margin: 16px 0 8px; }
+.tm .br h3:first-child { margin-top: 0; }
+.tm .br .mv { gap: 8px 24px; }
+.tm .br small { color: var(--g0); }
+.tm .ap { grid-row: 5; }
 .web { position: relative; display: grid; align-items: start; grid-template-columns: repeat(3, 19% 8%) 19%; margin: 10px 24px 14px; }
 .web > div { grid-row: 1; min-width: 0; }
 .web > div:nth-of-type(1) { grid-column: 1; }

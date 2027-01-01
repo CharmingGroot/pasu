@@ -1,6 +1,7 @@
 //! The frame of all screens: the menu, the connection and shared parts.
 
 mod account;
+mod adding;
 mod applying;
 mod assets;
 mod course;

@@ -13,7 +13,9 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use serde::{Deserialize, Serialize};
-use server::{Approval, Bundle, Credentials, Decision, Files, Problem, Resource, Server, Step};
+use server::{
+    Added, Approval, Bundle, Credentials, Decision, Files, Problem, Resource, Server, Step,
+};
 use tauri::{Manager, State};
 use update::Version;
 
@@ -202,6 +204,38 @@ async fn apply(
     blocking(move || server.apply_bundle(&connector, &bundle)).await
 }
 
+/// Where a connector of the server is reached, for the person who sets up its
+/// sender. The page cannot ask for another one.
+#[tauri::command]
+fn address(connection: State<'_, Connection>) -> Result<String, Problem> {
+    let server = connection.get().ok_or(Problem::NotConnected)?;
+    Ok(server.address().to_owned())
+}
+
+#[tauri::command]
+async fn add_connector(connection: State<'_, Connection>, added: Added) -> Result<String, Problem> {
+    let server = connection.get().ok_or(Problem::NotConnected)?;
+    blocking(move || server.add_connector(&added)).await
+}
+
+#[tauri::command]
+async fn replace_token(
+    connection: State<'_, Connection>,
+    connector: String,
+) -> Result<String, Problem> {
+    let server = connection.get().ok_or(Problem::NotConnected)?;
+    blocking(move || server.replace_token(&connector)).await
+}
+
+#[tauri::command]
+async fn remove_connector(
+    connection: State<'_, Connection>,
+    connector: String,
+) -> Result<(), Problem> {
+    let server = connection.get().ok_or(Problem::NotConnected)?;
+    blocking(move || server.remove_connector(&connector)).await
+}
+
 /// The newer version that the page was told of.
 #[derive(Default)]
 struct Newer(Mutex<Option<Version>>);
@@ -272,6 +306,10 @@ fn main() {
         decide,
         check,
         apply,
+        address,
+        add_connector,
+        replace_token,
+        remove_connector,
         newer,
         download
     ])

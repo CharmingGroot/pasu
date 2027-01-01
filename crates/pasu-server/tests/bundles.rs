@@ -106,7 +106,8 @@ impl Server {
         let bytes = to_bytes(response.into_body(), usize::MAX).await.unwrap();
         let body = match &bytes[..] {
             [] => Value::Null,
-            bytes => serde_json::from_slice(bytes).unwrap(),
+            // An OTLP answer and a refused record are not JSON.
+            bytes => serde_json::from_slice(bytes).unwrap_or_default(),
         };
         (status, body)
     }
@@ -602,6 +603,40 @@ async fn a_connector_is_added_while_the_server_runs() {
     let server = place.server();
     let (status, _) = server.send(&records, token, Some(alert("b"))).await;
     assert_eq!(status, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn every_shipped_bundle_can_be_added() {
+    let place = Place::new();
+    let server = place.server();
+    let (status, _) = server.send("/v1/templates", "", None).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    let templates = server.get("/v1/templates").await;
+    let setup = server.get(SETUP).await;
+    for one in templates.as_array().unwrap() {
+        let wanted = json!({"files": one["files"]});
+        let (status, added) = server.send(ADD, API, Some(wanted)).await;
+        if one["id"] == NAME {
+            assert_eq!(status, StatusCode::CONFLICT);
+            assert_eq!(one["path"], setup["connectors"][0]["path"]);
+            assert_eq!(one["names"]["connector"]["name"], "외부 경고");
+            continue;
+        }
+        assert_eq!(status, StatusCode::CREATED, "{added}");
+        assert_eq!(added["id"], one["id"]);
+        let path = one["path"].as_str().unwrap();
+        let path = path.replace("/otlp", "/otlp/v1/logs");
+        let token = added["token"].as_str().unwrap();
+        let (status, _) = server.send(&path, token, Some(json!({}))).await;
+        let refused = [StatusCode::UNAUTHORIZED, StatusCode::NOT_FOUND];
+        assert!(!refused.contains(&status), "{path}: {status}");
+    }
+    let setup = server.get(SETUP).await;
+    assert_eq!(setup["warnings"], json!([]));
+    assert_eq!(
+        setup["connectors"].as_array().unwrap().len(),
+        templates.as_array().unwrap().len()
+    );
 }
 
 #[tokio::test]

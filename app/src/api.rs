@@ -132,6 +132,8 @@ pub enum Resource {
     },
     /// What all bundles together are.
     Setup,
+    /// The bundles that a connector can be added from.
+    Templates,
     /// The bundle of a connector, with its texts.
     Bundle {
         connector: String,
@@ -633,6 +635,41 @@ pub struct Connected {
     pub revision: Option<Revision>,
     /// Its directory on the server has files that are not used.
     pub passed_over: bool,
+    /// Added here, and not by the configuration file of the server.
+    #[serde(default)]
+    pub added: bool,
+    /// Where a sender puts its records, below the address of the server.
+    #[serde(default)]
+    pub path: String,
+}
+
+/// A bundle that a connector can be added from.
+#[derive(Clone, PartialEq, Deserialize)]
+pub struct Template {
+    pub id: String,
+    pub group: String,
+    /// It describes assets instead of events.
+    pub assets: bool,
+    pub kinds: Vec<String>,
+    pub path: String,
+    pub names: Called,
+    pub files: Files,
+}
+
+/// What one bundle calls itself and its parts.
+#[derive(Clone, Default, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct Called {
+    pub connector: Option<Label>,
+    pub kinds: BTreeMap<String, Label>,
+    pub rules: BTreeMap<String, Label>,
+    pub playbooks: BTreeMap<String, Label>,
+}
+
+/// A new token of a connector. No other answer has it.
+#[derive(Clone, PartialEq, Deserialize)]
+pub struct Given {
+    pub token: String,
 }
 
 #[derive(Clone, Default, PartialEq, Deserialize)]
@@ -815,6 +852,53 @@ pub async fn apply(
         note: said(note),
     };
     call("apply", &Apply { connector, bundle })
+        .await
+        .map(|_| ())
+}
+
+/// The address of the server.
+pub async fn address() -> Result<String, Problem> {
+    let answer = call("address", &()).await?;
+    answer.as_string().ok_or(Problem::Failed)
+}
+
+/// Adds a connector. `automatic` are the playbooks that were shown to start
+/// without a person.
+pub async fn add_connector(
+    files: &Files,
+    automatic: Vec<String>,
+    note: &str,
+) -> Result<Given, Problem> {
+    #[derive(Serialize)]
+    struct New<'a> {
+        files: &'a Files,
+        automatic: Vec<String>,
+        note: Option<&'a str>,
+    }
+    #[derive(Serialize)]
+    struct Add<'a> {
+        added: New<'a>,
+    }
+    let added = New {
+        files,
+        automatic,
+        note: said(note),
+    };
+    parsed(&call("add_connector", &Add { added }).await?)
+}
+
+#[derive(Serialize)]
+struct Connection<'a> {
+    connector: &'a str,
+}
+
+/// The token before is of no use any more.
+pub async fn replace_token(connector: &str) -> Result<Given, Problem> {
+    parsed(&call("replace_token", &Connection { connector }).await?)
+}
+
+pub async fn remove_connector(connector: &str) -> Result<(), Problem> {
+    call("remove_connector", &Connection { connector })
         .await
         .map(|_| ())
 }

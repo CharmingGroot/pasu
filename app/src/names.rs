@@ -37,7 +37,7 @@ pub const DOWN: &str = "M12 4v11M7.5 10.5L12 15l4.5-4.5M5 20h14";
 pub const CLOCK: &str = "M12 4a8 8 0 1 0 0 16a8 8 0 0 0 0-16M12 8v4.5l3 2";
 pub const CHECK: &str = "M5 12.5l4.5 4.5L19 7.5";
 const ALERT: &str = "M12 3a9 9 0 1 0 0 18a9 9 0 0 0 0-18M12 7v6M12 16v.1";
-const LINK: &str = "M9 15l6-6M8 11l-2 2a4 4 0 0 0 5.5 5.5l2-2M16 13l2-2a4 4 0 0 0-5.5-5.5l-2 2";
+pub const LINK: &str = "M9 15l6-6M8 11l-2 2a4 4 0 0 0 5.5 5.5l2-2M16 13l2-2a4 4 0 0 0-5.5-5.5l-2 2";
 const CHAT: &str = "M4 5h16v11h-9l-4 4v-4H4z";
 
 pub const UNCLASSIFIED: &str = "분류 안 됨";
@@ -65,7 +65,8 @@ fn icon(name: &str) -> &'static str {
     }
 }
 
-fn shown(label: Option<&Label>, id: &str) -> (String, &'static str) {
+/// A name and an icon, or the id.
+pub fn shown(label: Option<&Label>, id: &str) -> (String, &'static str) {
     match label {
         Some(label) => (
             label.name.clone(),
