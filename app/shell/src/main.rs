@@ -3,8 +3,11 @@
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+#[cfg_attr(not(target_os = "macos"), path = "no_centre.rs")]
+mod centre;
 #[cfg(target_os = "macos")]
 mod menu;
+mod notice;
 mod saved;
 mod server;
 mod update;
@@ -12,11 +15,12 @@ mod update;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
 
+use notice::{Notices, Settings, Target, Topic};
 use serde::{Deserialize, Serialize};
 use server::{
     Added, Approval, Bundle, Credentials, Decision, Files, Problem, Resource, Sample, Server, Step,
 };
-use tauri::{Manager, State};
+use tauri::{AppHandle, Manager, State};
 use update::Version;
 
 /// Where the server listens when its configuration does not say otherwise.
@@ -261,6 +265,28 @@ async fn download(known: State<'_, Newer>) -> Result<(), Problem> {
     blocking(move || update::open_page(version)).await
 }
 
+#[tauri::command]
+async fn notices(app: AppHandle) -> Result<Settings, Problem> {
+    blocking(move || Ok(app.state::<Notices>().settings())).await
+}
+
+#[tauri::command]
+async fn mute(app: AppHandle, topic: Topic, off: bool) -> Result<(), Problem> {
+    blocking(move || app.state::<Notices>().mute(topic, off)).await
+}
+
+/// Lets a person allow notifications, where the system has the switch.
+#[tauri::command]
+async fn permit() -> Result<(), Problem> {
+    blocking(centre::permit).await
+}
+
+/// The notice that was pressed, once.
+#[tauri::command]
+fn opened(notices: State<'_, Notices>) -> Option<Target> {
+    notices.opened()
+}
+
 async fn blocking<T, F>(work: F) -> Result<T, Problem>
 where
     T: Send + 'static,
@@ -299,7 +325,13 @@ fn main() {
     #[cfg(target_os = "macos")]
     let app = app
         .menu(menu::new)
-        .on_menu_event(|app, event| menu::chosen(app, event.id().as_ref()));
+        .on_menu_event(|app, event| menu::chosen(app, event.id().as_ref()))
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                api.prevent_close();
+                menu::hide_window(window);
+            }
+        });
     app.invoke_handler(tauri::generate_handler![
         known,
         sign_in,
@@ -318,7 +350,11 @@ fn main() {
         replace_token,
         remove_connector,
         newer,
-        download
+        download,
+        notices,
+        mute,
+        permit,
+        opened
     ])
     .manage(Newer::default())
     .setup(move |app| {
@@ -328,16 +364,27 @@ fn main() {
             Some(_) => None,
             None => saved::load(&directory, ADDRESS).ok().flatten(),
         };
+        app.manage(Notices::new(given.is_none().then(|| directory.clone())));
         app.manage(Connection {
             server: Mutex::new(server.map(Arc::new)),
             saves: given.is_none(),
             address: given.unwrap_or_else(|| ADDRESS.to_owned()),
             directory,
         });
+        #[cfg(target_os = "macos")]
+        menu::icon(app.handle())?;
+        notice::watch(app.handle());
         Ok(())
     })
-    .run(tauri::generate_context!())
-    .expect("the window could not be opened");
+    .build(tauri::generate_context!())
+    .expect("the window could not be opened")
+    .run(|_app, _event| {
+        // A click on the icon in the Dock.
+        #[cfg(target_os = "macos")]
+        if let tauri::RunEvent::Reopen { .. } = _event {
+            menu::open_window(_app);
+        }
+    });
 }
 
 #[cfg(test)]

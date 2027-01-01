@@ -10,10 +10,11 @@ use leptos::task::spawn_local;
 use super::adding::{Adding, Connection};
 use super::editor::Editor;
 use super::making::Making;
+use super::notices::Notifications;
 use super::parts::{Icon, Live};
 use super::search::{Choice, Field, Search, Sign};
 use super::Shared;
-use crate::api::{self, Bundle, Fault, Files, Resource, Revision, Setup};
+use crate::api::{self, Access, Bundle, Fault, Files, Notices, Resource, Revision, Setup};
 use crate::names;
 use crate::text::time;
 use crate::web::{Node, Stage, Web, STAGES};
@@ -73,6 +74,8 @@ pub struct Settings {
     /// Whether that is one without a template.
     pub own: RwSignal<bool>,
     pub making: Making,
+    /// Whether the notifications of this computer are shown.
+    pub notices: RwSignal<bool>,
 }
 
 impl Settings {
@@ -86,11 +89,13 @@ impl Settings {
             adding: RwSignal::new(false),
             own: RwSignal::new(false),
             making: Making::new(),
+            notices: RwSignal::new(false),
         }
     }
 
     /// Opens the settings of one thing.
     pub fn choose(self, node: Node) {
+        self.notices.set(false);
         self.adding.set(false);
         self.list.set(node.stage);
         self.place.set(None);
@@ -107,6 +112,7 @@ impl Settings {
     }
 
     pub fn clear(self) {
+        self.notices.set(false);
         self.adding.set(false);
         self.own.set(false);
         self.making.clear();
@@ -311,22 +317,41 @@ pub fn Management() -> impl IntoView {
         });
     });
     let fields = Memo::new(move |_| fields(shared, &setup.get(), settings.list.get()));
+    let notices = RwSignal::new(None::<Notices>);
+    Effect::new(move |_| {
+        // The permission changes outside of the app.
+        shared.tick.track();
+        spawn_local(async move {
+            let found = api::notices().await.ok();
+            notices.try_set(found.filter(|one| one.permission != Access::None));
+        });
+    });
+    let noticing = Memo::new(move |_| settings.notices.get() && notices.with(Option::is_some));
     let tab = move |stage: Stage| {
         view! {
-            <button aria-pressed=move || (settings.list.get() == stage).to_string()
+            <button aria-pressed=move || (!noticing.get() && settings.list.get() == stage).to_string()
                 on:click=move |_| {
+                    settings.notices.set(false);
                     settings.adding.set(false);
                     settings.list.set(stage);
                 }>{stage_name(stage)}</button>
         }
     };
     view! {
-        <main class="page" id="setup">
+        <main class="page" id="setup" class:notices=move || noticing.get()>
             <header>
                 <h1>"관리"</h1>
-                <div class="pd">{STAGES.map(tab).collect_view()}</div>
-                <Search sought=shared.in_setup fields/><Live/>
+                <div class="pd">
+                    {STAGES.map(tab).collect_view()}
+                    <Show when=move || notices.with(Option::is_some)>
+                        <button aria-pressed=move || noticing.get().to_string()
+                            on:click=move |_| settings.notices.set(true)>"알림"</button>
+                    </Show>
+                </div>
+                <Show when=move || !noticing.get()><Search sought=shared.in_setup fields/></Show>
+                <Live/>
             </header>
+            <Show when=move || noticing.get()><Notifications notices/></Show>
             <aside><Listed setup/></aside>
             <Show when=move || settings.adding.get() fallback=move || view! {
                 <section class:look=move || settings.review.get()>

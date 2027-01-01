@@ -527,6 +527,22 @@ footer h3 .to { float: right; font-size: 12.5px; color: var(--sub); }
 
 /* Settings */
 #setup > section { grid-template-rows: 48px auto auto minmax(0, 1fr) auto; }
+/* The notifications take the place of the bundles, which stay as they are. */
+#setup.notices > :not(header):not(.nt) { display: none; }
+#setup > .nt { grid-column: 1 / -1; display: block; border: 0; padding: 26px 32px; overflow: auto; }
+.nt > div { max-width: 460px; }
+.nt > div + div { margin: 14px -12px 0; max-width: 484px; transition: opacity .2s; }
+.nt .dim { opacity: .5; }
+.pm { display: flex; align-items: center; gap: 14px; padding-bottom: 18px; border-bottom: 1px solid var(--line); }
+.pm b { margin-left: auto; font-weight: 400; color: var(--sub); }
+.pm .ok { color: var(--ok); }
+.pm .bad { color: var(--s4); }
+.sw { display: flex; align-items: center; width: 100%; min-height: 42px; padding: 0 12px; border-radius: 7px; }
+.sw:hover { background: var(--hov); }
+.sw i { position: relative; width: 34px; height: 20px; margin-left: auto; border-radius: 10px; background: var(--sel); box-shadow: inset 0 0 0 1px var(--line); transition: background-color .18s; }
+.sw i::after { content: ""; position: absolute; left: 3px; top: 3px; width: 14px; height: 14px; border-radius: 7px; background: var(--sub); transition: translate .18s, background-color .18s; }
+.sw[aria-checked=true] i { background: var(--ok); }
+.sw[aria-checked=true] i::after { translate: 14px 0; background: var(--bg); }
 .hd { display: flex; align-items: center; gap: 11px; padding: 6px 24px 0; min-width: 0; white-space: nowrap; }
 .hd h2 { overflow: hidden; text-overflow: ellipsis; }
 .u { color: var(--sub); }

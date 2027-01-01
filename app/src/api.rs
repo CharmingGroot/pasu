@@ -1085,6 +1085,72 @@ pub async fn download() -> Result<(), Problem> {
     call("download", &()).await.map(|_| ())
 }
 
+/// What can be turned off on its own.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Topic {
+    Approval,
+    Incident,
+    Step,
+    Connector,
+    Server,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Access {
+    Allowed,
+    Denied,
+    Unasked,
+    /// This system shows no notifications.
+    None,
+}
+
+/// The notifications of this computer. The server knows nothing of them.
+#[derive(Clone, PartialEq, Deserialize)]
+pub struct Notices {
+    pub permission: Access,
+    pub off: Vec<Topic>,
+}
+
+/// What a pressed notification is about.
+#[derive(Deserialize)]
+#[serde(rename_all = "snake_case", tag = "of")]
+pub enum Target {
+    Incident { number: i64 },
+    Connector { id: String },
+    Waiting,
+    Status,
+}
+
+fn object<T: DeserializeOwned>(answer: &JsValue) -> Result<T, Problem> {
+    let text = js_sys::JSON::stringify(answer).map_err(|_| Problem::Failed)?;
+    serde_json::from_str(&String::from(text)).map_err(|_| Problem::Failed)
+}
+
+pub async fn notices() -> Result<Notices, Problem> {
+    object(&call("notices", &()).await?)
+}
+
+pub async fn mute(topic: Topic, off: bool) -> Result<(), Problem> {
+    #[derive(Serialize)]
+    struct Mute {
+        topic: Topic,
+        off: bool,
+    }
+    call("mute", &Mute { topic, off }).await.map(|_| ())
+}
+
+/// Lets a person allow notifications.
+pub async fn permit() -> Result<(), Problem> {
+    call("permit", &()).await.map(|_| ())
+}
+
+/// What was pressed and is not open yet.
+pub async fn opened() -> Result<Option<Target>, Problem> {
+    object(&call("opened", &()).await?)
+}
+
 pub async fn change_password(current: String, password: String) -> Result<(), Problem> {
     #[derive(Serialize)]
     struct New {
