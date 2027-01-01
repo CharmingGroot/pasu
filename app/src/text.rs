@@ -45,6 +45,18 @@ fn date(at: i64) -> js_sys::Date {
     js_sys::Date::new(&JsValue::from_f64(at as f64))
 }
 
+/// Of the time zone of this computer, such as `+09:00`.
+pub fn offset() -> String {
+    // It counts from the local time to UTC.
+    offset_of(-js_sys::Date::new_0().get_timezone_offset() as i32)
+}
+
+pub fn offset_of(minutes: i32) -> String {
+    let sign = if minutes < 0 { '-' } else { '+' };
+    let minutes = minutes.abs();
+    format!("{sign}{:02}:{:02}", minutes / 60, minutes % 60)
+}
+
 /// The time of the day, in the time zone of this computer.
 pub fn clock(at: i64) -> String {
     let date = date(at);

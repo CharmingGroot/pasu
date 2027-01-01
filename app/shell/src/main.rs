@@ -14,7 +14,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use serde::{Deserialize, Serialize};
 use server::{
-    Added, Approval, Bundle, Credentials, Decision, Files, Problem, Resource, Server, Step,
+    Added, Approval, Bundle, Credentials, Decision, Files, Problem, Resource, Sample, Server, Step,
 };
 use tauri::{Manager, State};
 use update::Version;
@@ -213,6 +213,12 @@ fn address(connection: State<'_, Connection>) -> Result<String, Problem> {
 }
 
 #[tauri::command]
+async fn draft(connection: State<'_, Connection>, sample: Sample) -> Result<String, Problem> {
+    let server = connection.get().ok_or(Problem::NotConnected)?;
+    blocking(move || server.draft(&sample)).await
+}
+
+#[tauri::command]
 async fn add_connector(connection: State<'_, Connection>, added: Added) -> Result<String, Problem> {
     let server = connection.get().ok_or(Problem::NotConnected)?;
     blocking(move || server.add_connector(&added)).await
@@ -307,6 +313,7 @@ fn main() {
         check,
         apply,
         address,
+        draft,
         add_connector,
         replace_token,
         remove_connector,

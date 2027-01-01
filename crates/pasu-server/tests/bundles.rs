@@ -640,6 +640,50 @@ async fn every_shipped_bundle_can_be_added() {
 }
 
 #[tokio::test]
+async fn a_connector_can_be_made_from_records() {
+    const DRAFTS: &str = "/v1/drafts";
+    let place = Place::new();
+    let server = place.server();
+    let sample = r#"{"id": 1, "type": "odd", "level": "high"}"#;
+    let wanted = json!({"name": "own", "title": "직접", "sample": sample});
+    let (status, _) = server.send(DRAFTS, "", Some(wanted.clone())).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    let (status, draft) = server.send(DRAFTS, API, Some(wanted.clone())).await;
+    assert_eq!(status, StatusCode::OK, "{draft}");
+    assert_eq!(draft["problem"], Value::Null);
+    assert_eq!(draft["events"][0]["event"]["severity"], "high");
+    assert_eq!(draft["called"], json!({"odd": "odd"}));
+    // Nothing is there until it is added.
+    assert_eq!(server.get(SETUP).await["connectors"][1], Value::Null);
+
+    // What came back can be sent again with a change.
+    let mut again = wanted.clone();
+    again["choices"] = draft["choices"].clone();
+    again["choices"]["kinds"]["odd"] = json!("이상 행동");
+    let (_, draft) = server.send(DRAFTS, API, Some(again)).await;
+    assert_eq!(draft["called"], json!({"odd": "이상 행동"}));
+    let added = json!({"files": draft["files"]});
+    let (status, added) = server.send(ADD, API, Some(added)).await;
+    assert_eq!(status, StatusCode::CREATED, "{added}");
+    let setup = server.get(SETUP).await;
+    assert_eq!(setup["warnings"], json!([]));
+    assert_eq!(setup["names"]["kinds"]["odd"]["name"], "이상 행동");
+    let path = "/v1/connectors/own/records";
+    let record = serde_json::from_str(sample).unwrap();
+    let token = added["token"].as_str().unwrap();
+    let (status, body) = server.send(path, token, Some(record)).await;
+    assert!(status.is_success(), "{body}");
+
+    for bad in [
+        json!({"name": "own", "title": "", "sample": "text"}),
+        json!({"name": "own", "title": "", "sample": "{\"a\":1}", "offset": "9"}),
+    ] {
+        let (status, body) = server.send(DRAFTS, API, Some(bad)).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    }
+}
+
+#[tokio::test]
 async fn only_a_usable_bundle_with_a_free_name_is_added() {
     let place = Place::new();
     let server = place.server();

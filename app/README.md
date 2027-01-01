@@ -53,8 +53,11 @@ pasu-app --address http://127.0.0.1:8787
   playbooks that would start without a person. Nothing is in use before 적용.
   Earlier versions open as a change of the current one. 커넥터 추가 lists the
   bundles that come with the server; an added one shows the address and, once,
-  the token for its sender, and when the first record came. 연결 has the address
-  of each connector, and replaces the token of an added one or removes it.
+  the token for its sender, and when the first record came. 예시로 만들기 drafts
+  a bundle from pasted JSON records: the fields, severities and names of kinds
+  can be changed while the events made from the sample are shown. 연결 has the
+  address of each connector, and replaces the token of an added one or removes
+  it.
 
 Names and icons of connectors, kinds and rules come from the `names.yaml` of
 the connector bundles, with the overview. Without a name the id is shown.

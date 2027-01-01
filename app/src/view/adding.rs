@@ -8,6 +8,7 @@ use leptos::prelude::*;
 use leptos::task::spawn_local;
 use wasm_bindgen::prelude::*;
 
+use super::making::Own;
 use super::parts::{Icon, Reason};
 use super::setup::on_escape;
 use super::Shared;
@@ -52,7 +53,7 @@ fn Value(name: &'static str, #[prop(into)] value: Signal<String>) -> impl IntoVi
 
 /// The address and, right after it was made, the token.
 #[component]
-fn Reached(
+pub fn Reached(
     #[prop(into)] path: Signal<String>,
     #[prop(into)] token: Signal<Option<String>>,
 ) -> impl IntoView {
@@ -79,7 +80,7 @@ fn Reached(
 /// When the last record came, if that was after `since`: one with the same name
 /// can have been there before.
 #[component]
-fn Received(connector: String, since: i64) -> impl IntoView {
+pub fn Received(connector: String, since: i64) -> impl IntoView {
     let shared = expect_context::<Shared>();
     let last = Memo::new(move |_| {
         shared.overview.with(|now| {
@@ -121,6 +122,7 @@ pub fn Adding(setup: Memo<Setup>) -> impl IntoView {
     });
     let there = move |id: &str| setup.with(|setup| setup.connectors.iter().any(|one| one.id == id));
     let chosen = RwSignal::new(None::<String>);
+    let own = settings.own;
     // The first one that is not there yet.
     Effect::new(move |_| {
         if chosen.with(Option::is_some) {
@@ -156,8 +158,8 @@ pub fn Adding(setup: Memo<Setup>) -> impl IntoView {
         };
         let (here, known, id) = (one.id.clone(), one.id.clone(), one.id);
         view! {
-            <button class="fa as" aria-pressed=move || (chosen.get().as_ref() == Some(&here)).to_string()
-                on:click=move |_| chosen.set(Some(id.clone()))>
+            <button class="fa as" aria-pressed=move || (!own.get() && chosen.get().as_ref() == Some(&here)).to_string()
+                on:click=move |_| { own.set(false); chosen.set(Some(id.clone())) }>
                 <Icon path=icon/>
                 <span>{name}<small>{note}</small></span>
                 {move || there(&known).then(|| view! { <span class="in" title="추가됨"><Icon path=names::CHECK/></span> })}
@@ -175,8 +177,13 @@ pub fn Adding(setup: Memo<Setup>) -> impl IntoView {
                     <h3>{names::GROUPS[group]}</h3>
                     {rows.into_iter().map(row).collect_view()}
                 }).collect_view()}
+                <h3>"새 형식"</h3>
+                <button class="fa as" aria-pressed=move || own.get().to_string() on:click=move |_| own.set(true)>
+                    <Icon path=names::ADD/><span>"예시로 만들기"<small>"JSON"</small></span>
+                </button>
             </div>
-            {move || template.get().map(|template| view! { <Offer setup template/> })}
+            <Show when=move || own.get()><Own setup/></Show>
+            {move || template.get().filter(|_| !own.get()).map(|template| view! { <Offer setup template/> })}
         </div>
     }
 }

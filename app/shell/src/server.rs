@@ -108,6 +108,19 @@ pub struct Added {
     pub note: Option<String>,
 }
 
+/// Records to write a connector from.
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Sample {
+    pub name: String,
+    pub title: String,
+    pub sample: String,
+    pub offset: String,
+    /// What somebody decided about them. The server reads it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub choices: Option<serde_json::Value>,
+}
+
 #[derive(Clone, Copy, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum State {
@@ -218,6 +231,8 @@ pub enum Problem {
     UnknownName,
     /// Another account has this name.
     NameTaken,
+    /// No records that a connector can be written from.
+    Sample,
     /// The server is older than this app can read.
     OldServer,
     /// The app is older than the server supports.
@@ -538,6 +553,16 @@ impl Server {
         self.send(self.agent.post(url.as_str()), bundle)
     }
 
+    /// Writes a connector from records. Nothing is added yet.
+    pub fn draft(&self, sample: &Sample) -> Result<String, Problem> {
+        let url = self.url("v1/drafts")?;
+        match exchange(self.agent.post(url.as_str()), Some(&self.token), sample)? {
+            (404 | 405, _) => Err(Problem::OldServer),
+            (413 | 422, _) => Err(Problem::Sample),
+            answer => answered(answer),
+        }
+    }
+
     /// Adds a connector. The answer has the token of its sender.
     pub fn add_connector(&self, added: &Added) -> Result<String, Problem> {
         let url = self.url("v1/connectors")?;
@@ -792,6 +817,26 @@ pub mod tests {
             "GET /v1/incidents?order=newest&limit=9&kind=a%2Cb&run=none&state=waiting "
         ));
         assert!(asked[3].starts_with("GET /v1/assets?q=a+b "));
+    }
+
+    #[test]
+    fn a_connector_is_drafted() {
+        let (address, asked) = answer(vec!["200 {}", "422 {}", "404 {}"]);
+        let server = Server::new(&address, "a", "t").unwrap();
+        let sample = Sample {
+            name: "b".into(),
+            title: "비".into(),
+            sample: "{}".into(),
+            offset: "+09:00".into(),
+            choices: None,
+        };
+        assert!(server.draft(&sample).is_ok());
+        assert_eq!(server.draft(&sample), Err(Problem::Sample));
+        assert_eq!(server.draft(&sample), Err(Problem::OldServer));
+        let asked = asked.join().unwrap();
+        assert!(asked[0].starts_with("POST /v1/drafts "));
+        let sent = r#"{"name":"b","title":"비","sample":"{}","offset":"+09:00"}"#;
+        assert!(asked[0].ends_with(sent));
     }
 
     #[test]
