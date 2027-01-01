@@ -238,6 +238,7 @@ pub fn reason(id: &str) -> String {
         "no_answer" => "응답 없음".to_owned(),
         "interrupted" => "서버가 중단됨".to_owned(),
         "no_address" => "커넥터 주소 없음".to_owned(),
+        "not_sent" => "전송하지 못함".to_owned(),
         "no_target" => "대상 없음".to_owned(),
         "too_many_targets" => "대상이 너무 많음".to_owned(),
         _ => match id.strip_prefix("status_") {

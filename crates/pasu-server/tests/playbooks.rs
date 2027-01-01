@@ -1,7 +1,8 @@
 //! A playbook from the approval of a person to the end, with a connector that
 //! answers as a test wants it.
 
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::net::SocketAddr;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -9,6 +10,7 @@ use std::time::Duration;
 use axum::body::Body;
 use axum::extract::State;
 use axum::http::{header, HeaderMap, Request, StatusCode};
+use axum::response::{IntoResponse, Response};
 use axum::routing::post;
 use axum::Router;
 use pasu_server::account::Gate;
@@ -16,9 +18,11 @@ use pasu_server::alert::Kind;
 use pasu_server::api::{router, App};
 use pasu_server::bus::Bus;
 use pasu_server::incident::Actor;
-use pasu_server::ingest::Source;
+use pasu_server::ingest::{Actions, Source};
 use pasu_server::normalize::Connector;
 use pasu_server::respond::{self, Responder};
+use pasu_server::retry::{Lines, Turn};
+use pasu_server::run::Order;
 use pasu_server::setup::{Current, Setup};
 use pasu_server::store::{restore, Reader, Store};
 use pasu_server::token::Token;
@@ -47,16 +51,29 @@ verify: {quiet_for: 30m}
 struct Receiver {
     requests: Vec<(HeaderMap, Value)>,
     answers: VecDeque<u16>,
+    /// Of every answer that is not a success.
+    retry_after: Option<&'static str>,
 }
 
 type Shared = Arc<Mutex<Receiver>>;
 
-async fn receive(State(all): State<Shared>, headers: HeaderMap, body: String) -> StatusCode {
+async fn receive(State(all): State<Shared>, headers: HeaderMap, body: String) -> Response {
     let mut all = all.lock().unwrap();
     let body = serde_json::from_str(&body).unwrap();
     all.requests.push((headers, body));
     let code = all.answers.pop_front().unwrap_or(204);
-    StatusCode::from_u16(code).unwrap()
+    let code = StatusCode::from_u16(code).unwrap();
+    match all.retry_after.filter(|_| !code.is_success()) {
+        Some(text) => (code, [(header::RETRY_AFTER, text)]).into_response(),
+        None => code.into_response(),
+    }
+}
+
+fn listen(listener: tokio::net::TcpListener, receiver: &Shared) {
+    let routes = Router::new()
+        .route("/actions", post(receive))
+        .with_state(Arc::clone(receiver));
+    tokio::spawn(async move { axum::serve(listener, routes).await });
 }
 
 struct Server {
@@ -97,6 +114,29 @@ actions:
     Connector::load(&bundle).unwrap()
 }
 
+/// Another connector, which has an action only.
+fn gate(dir: &Path) -> Connector {
+    let from = Path::new(env!("CARGO_MANIFEST_DIR")).join("connectors/generic-alert");
+    let to = dir.join("gate");
+    std::fs::create_dir_all(&to).unwrap();
+    for file in ["normalize.yaml", "classifier.yaml", "examples.yaml"] {
+        std::fs::copy(from.join(file), to.join(file)).unwrap();
+    }
+    let text = "name: gate\nversion: '1'\ngroup: external\nrecords: one\nevent_id: /id
+actions: {shut: {target: host}}\n";
+    std::fs::write(to.join("connector.yaml"), text).unwrap();
+    Connector::load(&to).unwrap()
+}
+
+/// What a connector takes that nothing is known about.
+fn free(_: &str) -> Turn {
+    Turn {
+        room: usize::MAX,
+        hold: None,
+        retry_for: 15 * MINUTE,
+    }
+}
+
 impl Server {
     async fn new(answers: &[u16]) -> Self {
         Self::with(&[PLAYBOOK], answers).await
@@ -104,25 +144,35 @@ impl Server {
 
     /// Automatic playbooks are so from the start of the time in the tests.
     async fn with(playbooks: &[&str], answers: &[u16]) -> Self {
+        Self::at(None, playbooks, answers).await
+    }
+
+    /// The actions of `box` go to another address, where nobody listens yet.
+    /// Those of `gate` arrive.
+    async fn at(away: Option<SocketAddr>, playbooks: &[&str], answers: &[u16]) -> Self {
         let receiver = Shared::default();
         receiver.lock().unwrap().answers = answers.iter().copied().collect();
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("http://{}/actions", listener.local_addr().unwrap());
-        let routes = Router::new()
-            .route("/actions", post(receive))
-            .with_state(Arc::clone(&receiver));
-        tokio::spawn(async move { axum::serve(listener, routes).await });
+        listen(listener, &receiver);
 
         let dir = tempfile::tempdir().unwrap();
         let store = Arc::new(Mutex::new(Store::open(&dir.path().join("db")).unwrap()));
-        let source = Source {
-            connector: Arc::new(bundle(dir.path(), playbooks)),
+        let source = |connector, url: &str| Source {
+            connector: Arc::new(connector),
             token: Token::new("sender-token-sender-token-sender-token").unwrap(),
             silent_after: None,
-            actions: Some(Endpoint::new(&url, SECRET).unwrap()),
+            actions: Some(Actions {
+                endpoint: Endpoint::new(url, SECRET).unwrap(),
+                retry_for: 15 * MINUTE,
+            }),
             added: false,
         };
-        let setup = Setup::new([("box".to_owned(), source)].into(), 60);
+        let gate = source(gate(dir.path()), &url);
+        let away = away.map(|at| format!("http://{at}/actions"));
+        let own = source(bundle(dir.path(), playbooks), away.as_ref().unwrap_or(&url));
+        let sources = [("box".to_owned(), own), ("gate".to_owned(), gate)];
+        let setup = Setup::new(sources.into(), 60);
         let setup = setup.ok().unwrap();
         assert_eq!(setup.warnings, []);
         let automatic = setup.playbooks.automatic();
@@ -130,11 +180,13 @@ impl Server {
         let mut opened = store.lock().unwrap();
         opened.set_automatic(&automatic, START).unwrap();
         drop(opened);
+        let lines = Arc::new(Lines::default());
         let responder = Arc::new(Responder {
             store: Arc::clone(&store),
             current: Arc::clone(&current),
             client: webhook::client().unwrap(),
             health: Arc::default(),
+            lines: Arc::clone(&lines),
         });
         let app = Arc::new(App {
             bus: Bus::new(Arc::clone(&store), 100),
@@ -145,6 +197,7 @@ impl Server {
             token: Token::new(API).unwrap(),
             gate: Gate::default(),
             health: Arc::default(),
+            lines,
             backups: Arc::default(),
             started_at: log::now(),
         });
@@ -459,7 +512,7 @@ async fn a_step_without_an_answer_is_not_sent_again() {
     server.failures(&["1", "2", "3"], 0);
     server.approve().await;
     // The server stops after the step was marked and before the answer.
-    let taken = server.app.store.lock().unwrap().take_steps(8, START);
+    let taken = server.app.store.lock().unwrap().take_steps(START, free);
     assert_eq!(taken.unwrap().len(), 1);
     let incident = server.work(1, "unknown").await;
     assert_eq!(incident["runs"][0]["steps"][0]["reason"], "interrupted");
@@ -488,7 +541,7 @@ async fn a_person_takes_an_incident_back() {
         .store
         .lock()
         .unwrap()
-        .take_steps(8, START)
+        .take_steps(START, free)
         .unwrap()
         .is_empty());
     // Goes on where it was.
@@ -535,10 +588,10 @@ async fn nothing_goes_on_by_itself_after_a_backup_was_restored() {
     // The first step is done, the second one was sent, and no answer is known.
     {
         let mut store = server.app.store.lock().unwrap();
-        assert_eq!(store.take_steps(9, START).unwrap().len(), 1);
+        assert_eq!(store.take_steps(START, free).unwrap().len(), 1);
         let done = webhook::Answer::Done;
         store.finish_step(1, 1, done, START).unwrap();
-        assert_eq!(store.take_steps(9, START).unwrap().len(), 1);
+        assert_eq!(store.take_steps(START, free).unwrap().len(), 1);
     }
     let server = restored(server, START + MINUTE);
     let incident = server.incident().await;
@@ -547,7 +600,7 @@ async fn nothing_goes_on_by_itself_after_a_backup_was_restored() {
     assert_eq!(run["steps"][1]["state"], "unknown");
     assert_eq!(incident["incident"]["state"], "waiting");
     let mut store = server.app.store.lock().unwrap();
-    assert!(store.take_steps(9, i64::MAX).unwrap().is_empty());
+    assert!(store.take_steps(i64::MAX, free).unwrap().is_empty());
 }
 
 #[tokio::test]
@@ -736,7 +789,7 @@ async fn the_switch_stops_all_automatic_playbooks() {
     let one = server.incident().await;
     assert_eq!(one["runs"][0]["state"], "stopped");
     assert_eq!(one["incident"]["state"], "waiting");
-    let taken = server.app.store.lock().unwrap().take_steps(8, START * 2);
+    let taken = server.app.store.lock().unwrap().take_steps(START * 2, free);
     assert!(taken.unwrap().is_empty());
 
     server.failures_of("web-02", &["11", "12", "13"], 5);
@@ -984,4 +1037,229 @@ fn a_playbook_without_an_address_waits_for_no_approval() {
     };
     assert!(fits(true));
     assert!(!fits(false));
+}
+
+const LOCK: &str = "
+name: box-lock
+when: {rules: {any: [box-burst]}}
+steps: [{run: box.lock}]
+";
+const SHUT: &str = "
+name: box-shut
+when: {rules: {any: [box-burst]}}
+steps: [{run: gate.shut}]
+";
+const SECOND: i64 = 1000;
+
+impl Server {
+    /// Incidents from 1 on, each with the same playbook approved.
+    async fn approved(&self, count: i64, playbook: &str) {
+        for number in 1..=count {
+            let ids: Vec<_> = (0..3).map(|at| (number * 3 + at).to_string()).collect();
+            let ids: Vec<_> = ids.iter().map(String::as_str).collect();
+            self.failures_of(&format!("web-{number}"), &ids, 0);
+        }
+        for number in 1..=count {
+            self.start(number, playbook).await;
+        }
+    }
+
+    async fn start(&self, number: i64, playbook: &str) {
+        let plans = self.of(number).await["plans"].clone();
+        let mut plans = plans.as_array().unwrap().iter();
+        let plan = plans.find(|one| one["playbook"] == playbook).unwrap();
+        let body = json!({"playbook": playbook, "plan": plan["id"]});
+        let path = format!("{number}/runs");
+        assert!(self.call("POST", &path, body).await.0.is_success());
+    }
+
+    /// Lets the server work from one second to another, and says what it sent
+    /// when.
+    async fn pass(&self, seconds: std::ops::Range<i64>) -> Vec<(i64, Order)> {
+        let mut sent = Vec::new();
+        for second in seconds {
+            let now = START + second * SECOND;
+            for order in self.responder.take(now).await.unwrap() {
+                let answer = self.responder.send(&order, now).await;
+                self.responder.finish(&order, answer, now).await;
+                sent.push((second, order));
+            }
+        }
+        sent
+    }
+
+    async fn step_of(&self, number: i64) -> Value {
+        self.of(number).await["runs"][0]["steps"][0].clone()
+    }
+
+    /// Why no steps go to `box`, as the first screen has it.
+    async fn held(&self) -> Value {
+        let request = Request::builder()
+            .uri("/v1/overview")
+            .header(header::AUTHORIZATION, format!("Bearer {API}"))
+            .body(Body::empty())
+            .unwrap();
+        let response = router(Arc::clone(&self.app)).oneshot(request).await;
+        let bytes = axum::body::to_bytes(response.unwrap().into_body(), usize::MAX);
+        let all: Value = serde_json::from_slice(&bytes.await.unwrap()).unwrap();
+        let mut all = all["connectors"].as_array().unwrap().iter();
+        all.find(|one| one["name"] == "box").unwrap()["held"].clone()
+    }
+}
+
+/// An address of this host where nobody listens.
+fn away() -> SocketAddr {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.local_addr().unwrap()
+}
+
+#[tokio::test]
+async fn every_step_is_carried_out_once_when_a_connector_was_away_for_five_minutes() {
+    let address = away();
+    let server = Server::at(Some(address), &[LOCK], &[]).await;
+    server.approved(12, "box-lock").await;
+    let tries = server.pass(0..300).await;
+    // A few that find it out, and then one from time to time.
+    assert!((6..=14).contains(&tries.len()), "{}", tries.len());
+    let held = server.held().await;
+    assert_eq!(held["reason"], "unreachable");
+    assert_eq!(held["since"], START);
+    for number in 1..=12 {
+        let step = server.step_of(number).await;
+        assert_eq!(step["state"], "pending");
+        assert_eq!(step["reason"], "unreachable");
+        assert!(step["next_at"].as_i64().unwrap() >= held["next_at"].as_i64().unwrap());
+        // Counts from the first time that it could be sent.
+        let wait = step["give_up_at"].as_i64().unwrap() - START - 15 * MINUTE;
+        assert!((0..=2 * SECOND).contains(&wait), "{wait}");
+    }
+
+    listen(
+        tokio::net::TcpListener::bind(address).await.unwrap(),
+        &server.receiver,
+    );
+    server.pass(300..480).await;
+    assert_eq!(server.held().await, Value::Null);
+    for number in 1..=12 {
+        let step = server.step_of(number).await;
+        assert_eq!(step["state"], "done", "{number}");
+        assert_eq!(step["next_at"], Value::Null);
+    }
+    let requests = server.requests();
+    let ids: BTreeSet<_> = requests
+        .iter()
+        .map(|(headers, _)| headers["webhook-id"].to_str().unwrap())
+        .collect();
+    assert_eq!((requests.len(), ids.len()), (12, 12));
+}
+
+#[tokio::test]
+async fn a_connector_that_is_away_does_not_hold_back_another() {
+    let server = Server::at(Some(away()), &[LOCK, SHUT], &[]).await;
+    server.approved(20, "box-lock").await;
+    server.pass(0..30).await;
+    for number in 21..=24 {
+        let ids = [0, 1, 2].map(|at| (number * 3 + at).to_string());
+        let ids = [0, 1, 2].map(|at| ids[at].as_str());
+        server.failures_of(&format!("web-{number}"), &ids, 0);
+        server.start(number, "box-shut").await;
+    }
+    let sent = server.pass(30..31).await;
+    let other = sent.iter().filter(|(_, order)| order.connector() == "gate");
+    assert_eq!(other.count(), 4);
+    for number in 21..=24 {
+        assert_eq!(server.step_of(number).await["state"], "done");
+    }
+    assert_eq!(server.step_of(1).await["state"], "pending");
+}
+
+#[tokio::test]
+async fn steps_that_fail_together_come_back_at_different_times() {
+    let server = Server::with(&[LOCK], &[]).await;
+    server.approved(40, "box-lock").await;
+    {
+        let mut store = server.app.store.lock().unwrap();
+        let orders = store.take_steps(START, free).unwrap();
+        assert_eq!(orders.len(), 40);
+        let busy = webhook::Answer::Later(webhook::Reason::Status(503), None);
+        for order in orders {
+            store
+                .finish_step(order.run, order.step, busy, START)
+                .unwrap();
+        }
+    }
+    let mut times = BTreeMap::new();
+    for number in 1..=40 {
+        let at = server.step_of(number).await["next_at"].as_i64().unwrap() - START;
+        assert!((SECOND..3 * SECOND).contains(&at), "{at}");
+        *times.entry(at / 100).or_insert(0) += 1;
+    }
+    // In none of the tenths of a second many of them.
+    assert!(times.len() >= 10, "{times:?}");
+    assert!(times.values().all(|count| *count <= 10), "{times:?}");
+}
+
+#[tokio::test]
+async fn a_step_fails_after_the_time_of_its_connector_and_a_person_sends_it_again() {
+    let address = away();
+    let server = Server::at(Some(address), &[LOCK], &[]).await;
+    server.approved(6, "box-lock").await;
+    server.pass(0..899).await;
+    for number in 1..=6 {
+        assert_eq!(server.step_of(number).await["state"], "pending");
+    }
+    server.pass(899..961).await;
+    for number in 1..=6 {
+        let step = server.step_of(number).await;
+        assert_eq!(
+            (&step["state"], &step["reason"]),
+            (&json!("failed"), &json!("unreachable"))
+        );
+        let incident = server.of(number).await;
+        assert_eq!(incident["runs"][0]["state"], "stopped");
+        assert_eq!(incident["incident"]["state"], "waiting");
+    }
+    // No step is left that would show that it is back.
+    assert_eq!(server.held().await, Value::Null);
+
+    listen(
+        tokio::net::TcpListener::bind(address).await.unwrap(),
+        &server.receiver,
+    );
+    assert_eq!(server.decide(1, "failed", "pending").await, StatusCode::OK);
+    server.pass(3600..3602).await;
+    assert_eq!(server.step_of(1).await["state"], "done");
+    assert_eq!(server.step_of(2).await["state"], "failed");
+}
+
+#[tokio::test]
+async fn steps_without_an_answer_are_left_to_a_person_and_hold_the_others() {
+    let server = Server::with(&[LOCK], &[504; 4]).await;
+    server.approved(7, "box-lock").await;
+    assert_eq!(server.pass(0..5).await.len(), 4);
+    assert_eq!(server.held().await["reason"], "status_504");
+    for number in 5..=7 {
+        let step = server.step_of(number).await;
+        assert_eq!(
+            (&step["state"], &step["reason"]),
+            (&json!("pending"), &json!("not_sent"))
+        );
+    }
+    server.pass(5..1200).await;
+    for number in 1..=7 {
+        let expected = if number <= 4 { "unknown" } else { "done" };
+        assert_eq!(server.step_of(number).await["state"], expected);
+    }
+    assert_eq!(server.requests().len(), 7);
+}
+
+#[tokio::test]
+async fn a_connector_says_when_it_takes_steps_again() {
+    let server = Server::with(&[LOCK], &[503]).await;
+    server.receiver.lock().unwrap().retry_after = Some("120");
+    server.approved(1, "box-lock").await;
+    let sent: Vec<_> = server.pass(0..130).await;
+    let seconds: Vec<_> = sent.iter().map(|(second, _)| *second).collect();
+    assert_eq!(seconds, [0, 120]);
+    assert_eq!(server.step_of(1).await["state"], "done");
 }

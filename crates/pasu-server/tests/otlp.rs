@@ -74,6 +74,7 @@ impl Server {
             token: Token::new("api-token-api-token-api-token-api-token").unwrap(),
             gate: Gate::default(),
             health: Arc::default(),
+            lines: Arc::default(),
             backups: Arc::default(),
             started_at: log::now(),
         };

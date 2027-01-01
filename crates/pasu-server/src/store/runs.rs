@@ -1,15 +1,17 @@
 //! Playbooks at work: each step is stored before anything happens.
 
+use std::collections::BTreeMap;
+
 use super::incidents::{text, value};
 use super::{count, Error, Store, Transaction};
 use crate::event::Millis;
 use crate::incident::{Actor, By, State, Verdict};
 use crate::playbook::{Facts, Plan, Target, Task, MAX_TARGETS};
-use crate::run::{Decision, Order, Progress, Run, RunState, RunStep, StepChange, StepState};
+use crate::retry::{self, Turn};
+use crate::run::{
+    connector_of, Decision, Order, Progress, Run, RunState, RunStep, StepChange, StepState,
+};
 use crate::webhook::{Answer, Reason};
-
-/// Pauses before a step that was not accepted is sent again.
-const PAUSES: [Millis; 4] = [2_000, 10_000, 30_000, 60_000];
 
 pub(super) const TABLES: &str = "
     CREATE TABLE run(
@@ -58,6 +60,10 @@ pub(super) const NAMED: &str = "
     ALTER TABLE bundle_revision ADD COLUMN actor_name TEXT;
     ALTER TABLE bundle_revision ADD COLUMN note TEXT;
 ";
+
+/// When a step has failed that its connector did not take. Counts from the
+/// first time that it could be sent.
+pub(super) const RETRIES: &str = "ALTER TABLE run_step ADD COLUMN give_up_at INTEGER";
 
 /// The step that a run is at: the first one that is not over.
 pub(super) const CURRENT: &str = "(SELECT min(number) FROM run_step WHERE run=run.number
@@ -222,18 +228,25 @@ impl Store {
         Ok(row.read(0)?)
     }
 
-    /// Up to `limit` steps to send now. They are marked as sent.
-    pub fn take_steps(&mut self, limit: usize, now: Millis) -> Result<Vec<Order>, Error> {
+    /// The steps to send now. They are marked as sent. `turn` says what one
+    /// connector takes.
+    ///
+    /// While a connector is held, its steps have the reason and the time of the
+    /// next look. Those that waited for long enough have failed.
+    pub fn take_steps(
+        &mut self,
+        now: Millis,
+        mut turn: impl FnMut(&str) -> Turn,
+    ) -> Result<Vec<Order>, Error> {
         let tx = Transaction::begin(&self.db)?;
         let mut rows = self.db.prepare(format!(
-            "SELECT id,incident,run.number,step.number,body,step.undoes FROM run
+            "SELECT id,incident,run.number,step.number,body,step.undoes,due_at,give_up_at FROM run
              JOIN run_step AS step ON step.run=run.number AND step.number={CURRENT}
              WHERE run.state='running' AND step.state='pending' AND action IS NOT NULL
-             AND due_at<=? ORDER BY due_at,run.number LIMIT ?"
+             ORDER BY due_at,attempts,run.number"
         ))?;
-        rows.bind((1, now))?;
-        rows.bind((2, count(limit)))?;
-        let mut orders = Vec::new();
+        let mut turns = BTreeMap::new();
+        let (mut orders, mut waiting, mut over) = (Vec::new(), Vec::new(), Vec::new());
         while rows.next()? == sqlite::State::Row {
             let Task::Action {
                 action,
@@ -243,27 +256,71 @@ impl Store {
             else {
                 continue;
             };
-            orders.push(Order {
-                id: rows.read(0)?,
-                incident: rows.read(1)?,
-                run: rows.read(2)?,
-                step: rows.read(3)?,
-                action,
-                target,
-                values,
-                undoes: rows.read(5)?,
-            });
+            let connector = connector_of(&action);
+            let turn = turns
+                .entry(connector.to_owned())
+                .or_insert_with(|| turn(connector));
+            let (run, step): (i64, i64) = (rows.read(2)?, rows.read(3)?);
+            let give_up_at = rows
+                .read::<Option<i64>, _>(7)?
+                .unwrap_or_else(|| now.saturating_add(turn.retry_for));
+            // Any step can show that a held connector is back.
+            let is_due = turn.hold.is_some() || rows.read::<i64, _>(6)? <= now;
+            if is_due && turn.room > 0 {
+                turn.room -= 1;
+                let order = Order {
+                    id: rows.read(0)?,
+                    incident: rows.read(1)?,
+                    run,
+                    step,
+                    action,
+                    target,
+                    values,
+                    undoes: rows.read(5)?,
+                };
+                orders.push((order, give_up_at));
+            } else if let Some(hold) = turn.hold {
+                if now >= give_up_at {
+                    over.push((run, step, hold.unsent()));
+                } else {
+                    waiting.push((run, step, hold, give_up_at));
+                }
+            }
         }
         drop(rows);
-        for order in &orders {
+        let mut send = self.db.prepare(
+            "UPDATE run_step SET state='sending',attempts=attempts+1,give_up_at=?
+             WHERE run=? AND number=?",
+        )?;
+        for (order, give_up_at) in &orders {
+            send.reset()?;
+            send.bind((1, *give_up_at))?;
+            send.bind((2, order.run))?;
+            send.bind((3, order.step))?;
+            send.next()?;
+        }
+        let mut wait = self.db.prepare(
+            "UPDATE run_step SET due_at=max(due_at,?1),reason=coalesce(reason,?2),give_up_at=?3
+             WHERE run=?4 AND number=?5
+             AND (due_at<?1 OR reason IS NULL OR give_up_at IS NULL)",
+        )?;
+        for (run, step, hold, give_up_at) in waiting {
+            wait.reset()?;
+            wait.bind((1, hold.next_at))?;
+            wait.bind((2, hold.unsent().to_string().as_str()))?;
+            wait.bind((3, give_up_at))?;
+            wait.bind((4, run))?;
+            wait.bind((5, step))?;
+            wait.next()?;
+        }
+        for (run, step, reason) in over {
             self.db.execute(format!(
-                "UPDATE run_step SET state='sending',attempts=attempts+1
-                 WHERE run={} AND number={}",
-                order.run, order.step
+                "UPDATE run_step SET state='sending' WHERE run={run} AND number={step}"
             ))?;
+            self.close_step(run, step, Answer::Refused(reason), now)?;
         }
         tx.commit()?;
-        Ok(orders)
+        Ok(orders.into_iter().map(|(order, _)| order).collect())
     }
 
     /// Stores what became of a step that was sent, and goes on or stops.
@@ -281,7 +338,7 @@ impl Store {
 
     fn close_step(&self, run: i64, step: i64, answer: Answer, now: Millis) -> Result<(), Error> {
         let mut row = self.db.prepare(
-            "SELECT attempts,keep_going,run.state,incident FROM run_step
+            "SELECT attempts,keep_going,run.state,incident,coalesce(give_up_at,0) FROM run_step
              JOIN run ON run.number=run WHERE run=? AND run_step.number=?
              AND run_step.state='sending'",
         )?;
@@ -290,17 +347,17 @@ impl Store {
         if row.next()? != sqlite::State::Row {
             return Ok(());
         }
-        let attempts = usize::try_from(row.read::<i64, _>(0)?).unwrap_or(usize::MAX);
+        let attempts = u32::try_from(row.read::<i64, _>(0)?).unwrap_or(u32::MAX);
         let keep_going = row.read::<i64, _>(1)? != 0;
         let running = value::<RunState>(&row.read::<String, _>(2)?)? == RunState::Running;
         let incident = row.read(3)?;
+        let give_up_at = row.read(4)?;
         drop(row);
 
         let (state, reason) = match answer {
             Answer::Done => (StepState::Done, None),
-            Answer::Later(reason) => match PAUSES.get(attempts.saturating_sub(1)) {
-                Some(pause) => {
-                    let due = now.saturating_add(*pause);
+            Answer::Later(reason, asked) => match retry::again(attempts, asked, now, give_up_at) {
+                Some(due) => {
                     return self.mark(run, step, StepState::Pending, Some(reason), due);
                 }
                 None => (StepState::Failed, Some(reason)),
@@ -422,7 +479,7 @@ impl Store {
         }
         self.mark(run, step, decision.to, None, now)?;
         self.db.execute(format!(
-            "UPDATE run_step SET attempts=0 WHERE run={run} AND number={step}"
+            "UPDATE run_step SET attempts=0,give_up_at=NULL WHERE run={run} AND number={step}"
         ))?;
         self.note(run, step, decision.to, None, by, now)?;
         if run_state == RunState::Stopped {
@@ -603,7 +660,11 @@ impl Store {
 
     fn run_steps(&self, run: i64) -> Result<Vec<RunStep>, Error> {
         let mut rows = self.db.prepare(
-            "SELECT number,body,keep_going,state,reason FROM run_step WHERE run=? ORDER BY number",
+            "SELECT number,body,keep_going,state,reason,
+                 iif(waits,due_at,NULL),iif(waits,give_up_at,NULL)
+             FROM (SELECT *,state='pending' AND reason IS NOT NULL
+                       AND (SELECT state FROM run WHERE number=run)='running' AS waits
+                   FROM run_step WHERE run=?) ORDER BY number",
         )?;
         rows.bind((1, run))?;
         let mut steps = Vec::new();
@@ -614,6 +675,8 @@ impl Store {
                 keep_going: rows.read::<i64, _>(2)? != 0,
                 state: value(&rows.read::<String, _>(3)?)?,
                 reason: rows.read(4)?,
+                next_at: rows.read(5)?,
+                give_up_at: rows.read(6)?,
             });
         }
         Ok(steps)

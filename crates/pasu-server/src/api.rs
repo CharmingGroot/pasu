@@ -36,6 +36,7 @@ use crate::otlp::{self, Encoding, Signal, Unusable};
 use crate::overview::{Overview, Period};
 use crate::playbook::{Plan, Playbooks};
 use crate::retain::Room;
+use crate::retry::Lines;
 use crate::run::{Decision, RunState};
 use crate::search::Search;
 use crate::setup::{Current, Setup};
@@ -77,6 +78,7 @@ pub struct App {
     pub token: Token,
     pub gate: Gate,
     pub health: Arc<Health>,
+    pub lines: Arc<Lines>,
     pub backups: Arc<Backups>,
     pub started_at: Millis,
 }
@@ -509,6 +511,7 @@ async fn overview(
     let overview = Overview::new(
         &setup.sources,
         &setup.correlation,
+        &app.lines,
         totals,
         bars,
         now,

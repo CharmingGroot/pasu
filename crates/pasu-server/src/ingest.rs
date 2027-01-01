@@ -21,9 +21,17 @@ pub struct Source {
     /// How long nothing may arrive before the connector is reported as silent.
     pub silent_after: Option<Millis>,
     /// Where to send what it can be asked to do.
-    pub actions: Option<Endpoint>,
+    pub actions: Option<Actions>,
     /// Added while the server ran, and not by the configuration file.
     pub added: bool,
+}
+
+/// Where the steps of playbooks go that a connector carries out.
+#[derive(Clone)]
+pub struct Actions {
+    pub endpoint: Endpoint,
+    /// How long a step is sent again before it has failed.
+    pub retry_for: Millis,
 }
 
 impl Source {

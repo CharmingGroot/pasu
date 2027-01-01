@@ -26,6 +26,7 @@ pub mod overview;
 pub mod playbook;
 pub mod respond;
 pub mod retain;
+pub mod retry;
 pub mod run;
 pub mod search;
 pub mod setup;

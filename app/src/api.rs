@@ -419,6 +419,15 @@ pub struct Connector {
     pub quarantined: i64,
     pub last_received_at: Option<i64>,
     pub silent: bool,
+    /// It takes no steps of playbooks. An older server does not say it.
+    #[serde(default)]
+    pub held: Option<Hold>,
+}
+
+#[derive(Clone, PartialEq, Deserialize)]
+pub struct Hold {
+    pub since: i64,
+    pub reason: String,
 }
 
 #[derive(Clone, PartialEq, Deserialize)]
@@ -676,6 +685,9 @@ pub struct RunStep {
     pub keep_going: bool,
     pub state: StepState,
     pub reason: Option<String>,
+    /// Until when it is tried again. An older server does not say it.
+    #[serde(default)]
+    pub give_up_at: Option<i64>,
 }
 
 impl Run {

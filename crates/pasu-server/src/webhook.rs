@@ -2,10 +2,11 @@
 //! form of Standard Webhooks.
 
 use std::path::Path;
-use std::time::Duration;
+use std::time::{Duration, UNIX_EPOCH};
 
 use base64::prelude::{Engine as _, BASE64_STANDARD};
 use hmac::{Hmac, KeyInit, Mac};
+use reqwest::header::RETRY_AFTER;
 use reqwest::redirect::Policy;
 use reqwest::{Client, StatusCode, Url};
 use sha2::Sha256;
@@ -34,8 +35,8 @@ impl std::fmt::Debug for Endpoint {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Answer {
     Done,
-    /// The connector says that nothing was done, for now.
-    Later(Reason),
+    /// Nothing was done, for now. The connector can say how long it will take.
+    Later(Reason, Option<Millis>),
     Refused(Reason),
     /// The request was sent, but not whether it was carried out.
     Unknown(Reason),
@@ -50,6 +51,8 @@ pub enum Reason {
     Interrupted,
     /// The configuration has no address for the action any more.
     NoAddress,
+    /// The connector took nothing for so long that it was not asked.
+    NotSent,
 }
 
 impl std::fmt::Display for Reason {
@@ -60,6 +63,7 @@ impl std::fmt::Display for Reason {
             Self::Status(code) => write!(f, "status_{code}"),
             Self::Interrupted => f.write_str("interrupted"),
             Self::NoAddress => f.write_str("no_address"),
+            Self::NotSent => f.write_str("not_sent"),
         }
     }
 }
@@ -143,17 +147,33 @@ pub async fn send(
         .send()
         .await;
     match sent {
-        Ok(response) => judge(response.status()),
-        Err(error) if error.is_connect() => Answer::Later(Reason::Unreachable),
+        Ok(response) => {
+            let asked = response.headers().get(RETRY_AFTER);
+            let asked = asked.and_then(|value| pause(value.to_str().ok()?, now));
+            judge(response.status(), asked)
+        }
+        Err(error) if error.is_connect() => Answer::Later(Reason::Unreachable, None),
         Err(_) => Answer::Unknown(Reason::NoAnswer),
     }
 }
 
-fn judge(status: StatusCode) -> Answer {
+/// Reads `Retry-After`: seconds, or a date.
+fn pause(text: &str, now: Millis) -> Option<Millis> {
+    if let Ok(seconds) = text.parse::<u32>() {
+        return Some(Millis::from(seconds) * 1000);
+    }
+    let at = httpdate::parse_http_date(text).ok()?;
+    let at = at.duration_since(UNIX_EPOCH).ok()?.as_millis();
+    Some(Millis::try_from(at).ok()?.saturating_sub(now).max(0))
+}
+
+fn judge(status: StatusCode, asked: Option<Millis>) -> Answer {
     let reason = Reason::Status(status.as_u16());
     match status {
         _ if status.is_success() => Answer::Done,
-        StatusCode::TOO_MANY_REQUESTS | StatusCode::SERVICE_UNAVAILABLE => Answer::Later(reason),
+        StatusCode::TOO_MANY_REQUESTS | StatusCode::SERVICE_UNAVAILABLE => {
+            Answer::Later(reason, asked)
+        }
         // Something between here and the receiver gave up on it.
         StatusCode::BAD_GATEWAY | StatusCode::GATEWAY_TIMEOUT => Answer::Unknown(reason),
         _ => Answer::Refused(reason),
@@ -200,10 +220,26 @@ mod tests {
     }
 
     #[test]
+    fn a_receiver_can_say_when_it_is_back() {
+        let now = 1_800_000_000_000;
+        for (text, expected) in [
+            ("120", Some(120_000)),
+            ("0", Some(0)),
+            ("Fri, 15 Jan 2027 08:01:00 GMT", Some(60_000)),
+            ("Fri, 15 Jan 2027 07:00:00 GMT", Some(0)),
+            ("-5", None),
+            ("soon", None),
+            ("", None),
+        ] {
+            assert_eq!(pause(text, now), expected, "{text}");
+        }
+    }
+
+    #[test]
     fn only_an_answer_that_says_so_is_safe_to_repeat() {
-        let judge = |code| judge(StatusCode::from_u16(code).unwrap());
+        let judge = |code| judge(StatusCode::from_u16(code).unwrap(), Some(9));
         assert_eq!(judge(204), Answer::Done);
-        assert_eq!(judge(503), Answer::Later(Reason::Status(503)));
+        assert_eq!(judge(503), Answer::Later(Reason::Status(503), Some(9)));
         assert_eq!(judge(504), Answer::Unknown(Reason::Status(504)));
         for code in [302, 400, 401, 404, 500] {
             assert_eq!(judge(code), Answer::Refused(Reason::Status(code)));

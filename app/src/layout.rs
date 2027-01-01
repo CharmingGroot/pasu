@@ -53,6 +53,8 @@ pub struct Row {
     pub icons: Vec<&'static str>,
     pub group: usize,
     pub silent: bool,
+    /// Steps of playbooks wait for it.
+    pub held: bool,
     /// It got something since the last answer.
     pub grew: bool,
 }
@@ -152,6 +154,7 @@ impl Layout {
                     },
                     group: g,
                     silent: ids.len() == 1 && one.silent,
+                    held: ids.len() == 1 && one.held,
                     grew: false,
                 });
                 out.left.push(key);
@@ -178,6 +181,7 @@ impl Layout {
                 },
                 group: 3,
                 silent: false,
+                held: false,
                 grew: false,
             });
             out.kinds.push(key);
@@ -191,6 +195,7 @@ impl Layout {
             icons: vec![names::DOTS],
             group: 3,
             silent: false,
+            held: false,
             grew: false,
         });
         out.kinds.push(Key::Unclassified);
@@ -219,6 +224,7 @@ impl Layout {
                 },
                 group: 3,
                 silent: false,
+                held: false,
                 grew: ids.iter().any(|i| model.rules[*i].grew),
             });
             out.rules.push(key);

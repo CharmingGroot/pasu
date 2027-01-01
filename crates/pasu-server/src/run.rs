@@ -61,8 +61,12 @@ pub struct RunStep {
     pub task: Task,
     pub keep_going: bool,
     pub state: StepState,
-    /// Why the last attempt was not successful.
+    /// Why the last attempt was not successful, or why there was none yet.
     pub reason: Option<String>,
+    /// Of a step that waits for its connector: the next attempt.
+    pub next_at: Option<Millis>,
+    /// Of the same step: the last one.
+    pub give_up_at: Option<Millis>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -142,4 +146,17 @@ pub struct Order {
     pub values: Vec<String>,
     /// The id that the step to take back was sent with.
     pub undoes: Option<String>,
+}
+
+impl Order {
+    #[must_use]
+    pub fn connector(&self) -> &str {
+        connector_of(&self.action)
+    }
+}
+
+/// The connector of an action like `identity.lock-user`.
+#[must_use]
+pub fn connector_of(action: &str) -> &str {
+    action.split_once('.').map_or(action, |(name, _)| name)
 }

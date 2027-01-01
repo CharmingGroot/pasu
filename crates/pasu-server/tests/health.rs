@@ -75,6 +75,7 @@ impl Server {
             token: Token::new(API).unwrap(),
             gate: Gate::default(),
             health: Arc::new(Health::new(LIMIT)),
+            lines: Arc::default(),
             backups: Arc::default(),
             started_at: log::now(),
         });
@@ -108,6 +109,7 @@ impl Server {
             current: current(),
             client: webhook::client().unwrap(),
             health: health(),
+            lines: Arc::clone(&app.lines),
         };
         let alerter = Alerter {
             store: store(),

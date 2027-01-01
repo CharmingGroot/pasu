@@ -1965,6 +1965,7 @@ dependencies = [
  "futures-core",
  "getrandom 0.4.4",
  "hmac",
+ "httpdate",
  "moldette",
  "opentelemetry-proto",
  "prost",

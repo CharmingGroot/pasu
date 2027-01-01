@@ -204,7 +204,7 @@ impl Alerter {
         let Message { number, id, body } = message;
         let result = match webhook::send(&self.client, endpoint, &id, body, now).await {
             Answer::Done => Ok(()),
-            Answer::Later(reason) | Answer::Refused(reason) | Answer::Unknown(reason) => {
+            Answer::Later(reason, _) | Answer::Refused(reason) | Answer::Unknown(reason) => {
                 Err(reason)
             }
         };

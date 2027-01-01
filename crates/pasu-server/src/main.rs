@@ -15,6 +15,7 @@ use pasu_server::event::Millis;
 use pasu_server::health::{self, Health};
 use pasu_server::respond::{self, Responder};
 use pasu_server::retain::{self, Retention};
+use pasu_server::retry::Lines;
 use pasu_server::setup::Current;
 use pasu_server::store::{restore, Reader, Store};
 use pasu_server::token::Token;
@@ -266,12 +267,14 @@ async fn serve(config: &Config) -> Result<()> {
     ));
     let client = webhook::client().context("the client for requests")?;
     let wake = Arc::new(Notify::new());
+    let lines = Arc::new(Lines::default());
     let responder = tokio::spawn(respond::run(
         Arc::new(Responder {
             store: Arc::clone(&store),
             current: Arc::clone(&current),
             client: client.clone(),
             health: Arc::clone(&health),
+            lines: Arc::clone(&lines),
         }),
         Arc::clone(&wake),
         stopped.clone(),
@@ -309,6 +312,7 @@ async fn serve(config: &Config) -> Result<()> {
         token: token(config)?,
         gate: Gate::default(),
         health,
+        lines,
         backups,
         started_at,
     });

@@ -8,6 +8,7 @@ use crate::correlate::Correlation;
 use crate::event::Millis;
 use crate::ingest::Source;
 use crate::normalize::Group;
+use crate::retry::{Hold, Lines};
 use crate::store::{Bars, Flow, IncidentTotal, StateCount, Totals, TALLY_PERIOD};
 
 const MINUTE: Millis = 60 * 1000;
@@ -73,6 +74,8 @@ pub struct ConnectorTotal {
     /// Nothing arrived for longer than the configuration allows, or since the
     /// start of the server if that is later.
     pub silent: bool,
+    /// It takes no steps of playbooks, so they wait.
+    pub held: Option<Hold>,
 }
 
 #[derive(Debug, Serialize)]
@@ -98,6 +101,7 @@ impl Overview {
     pub fn new(
         sources: &BTreeMap<String, Source>,
         correlation: &Correlation,
+        lines: &Lines,
         mut totals: Totals,
         bars: Bars,
         now: Millis,
@@ -116,6 +120,7 @@ impl Overview {
                 quarantined: 0,
                 last_received_at: last,
                 silent: source.is_silent(last, started_at, now),
+                held: lines.hold(name),
             };
             connectors.insert(name.clone(), one);
         }
@@ -131,6 +136,7 @@ impl Overview {
                     quarantined: 0,
                     last_received_at: totals.last_received.get(name).copied(),
                     silent: false,
+                    held: None,
                 });
             one.quarantined = totals.quarantined.get(name).copied().unwrap_or(0);
         }
