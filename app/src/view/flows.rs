@@ -10,7 +10,7 @@ use super::Shared;
 use crate::layout::{
     bars, Columns, Frame, Key, Layout, Region, Row, REST_KINDS, REST_RULES, RULE_GAP,
 };
-use crate::motion::{ease, mix, Moment, Ribbon};
+use crate::motion::{light, mix, Moment, Ribbon};
 use crate::names;
 use crate::text::{number, short, time};
 
@@ -129,14 +129,6 @@ pub fn Flows(act: Act) -> impl IntoView {
                 <pattern id="hatch" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
                     <rect width="2" height="6" fill="var(--dim)"/>
                 </pattern>
-                <linearGradient id="sweep" gradientUnits="userSpaceOnUse"
-                    x1=move || cols.get().rules - 10.0 x2=move || cols.get().incidents>
-                    // Leptos puts an element without a value from Rust into a
-                    // `<g>`, where a gradient does not find it.
-                    {[("0", "0"), ("1", ".16")].map(|(offset, opacity)| view! {
-                        <stop offset=offset stop-color="var(--text)" stop-opacity=opacity/>
-                    }).collect_view()}
-                </linearGradient>
             </defs>
             <g opacity=part(None)>
             <rect x=move || cols.get().kinds - 14.0 width=move || cols.get().kinds_end - cols.get().kinds + 14.0 height="100%" fill="var(--rail)"/>
@@ -241,7 +233,54 @@ pub fn Flows(act: Act) -> impl IntoView {
     }
 }
 
-/// What passes over the lines when something new arrived.
+/// Light that is somewhere on its way: `way` has its faint end and its front.
+/// Other shapes are filled with it by its id.
+#[component]
+fn Light(
+    id: String,
+    #[prop(into)] way: Signal<Option<(f64, f64)>>,
+    #[prop(default = "var(--text)")] color: &'static str,
+    /// Up and down instead of across.
+    #[prop(default = false)]
+    upright: bool,
+) -> impl IntoView {
+    // Before its start and after its end it is where nothing is drawn.
+    let end =
+        move |of: fn((f64, f64)) -> f64| format!("{:.1}", of(way.get().unwrap_or((-9.0, -8.0))));
+    let on = move |across: bool, of: fn((f64, f64)) -> f64| {
+        move || {
+            if across == upright {
+                "0".to_owned()
+            } else {
+                end(of)
+            }
+        }
+    };
+    view! {
+        <linearGradient id=id gradientUnits="userSpaceOnUse"
+            x1=on(true, |way| way.0) x2=on(true, |way| way.1)
+            y1=on(false, |way| way.0) y2=on(false, |way| way.1)>
+            // Leptos puts an element without a value from Rust into a `<g>`,
+            // where a gradient does not find it.
+            {[("0", "0"), (".45", ".35"), (".8", "1"), ("1", "0")].map(|(offset, opacity)| view! {
+                <stop offset=offset stop-color=color stop-opacity=opacity/>
+            }).collect_view()}
+        </linearGradient>
+    }
+}
+
+/// A key as a part of an id. A parenthesis would end an `url()`.
+fn id_of(key: Key) -> String {
+    format!("{key:?}").replace(['(', ')'], "")
+}
+
+/// The connectors start one after another, but not from top to bottom.
+fn order(layout: &Layout, connector: Key) -> f64 {
+    let at = layout.left.iter().position(|key| *key == connector);
+    (at.unwrap_or(0) * 5 % 7) as f64 / 6.0
+}
+
+/// What passes over the picture when something new arrived.
 #[component]
 fn Moves(act: Act) -> impl IntoView {
     let Act {
@@ -251,129 +290,166 @@ fn Moves(act: Act) -> impl IntoView {
         ..
     } = act;
     let cols = act.spread.columns;
-    // Three pieces of different length make soft ends.
-    let new = move |classified: bool, part: usize| {
-        let k = moment.get().travel().map(ease)?;
-        let (middle, half) = (k * 1.4 - 0.2, 0.06 * (part + 1) as f64);
-        Some(layout.with(|layout| {
-            let bands = layout
-                .bands
-                .iter()
-                .filter(|(key, band)| band.grew && (key.1 != Key::Unclassified) == classified);
-            bands
-                .map(|(_, band)| {
-                    let line = band.shape.between(ribbon(cols.get()));
-                    line.piece(middle - half, middle + half, 1.6)
-                })
-                .collect::<String>()
-        }))
+    let arrived = Memo::new(move |_| moment.with(|moment| moment.arrived && moment.at.is_some()));
+    // What got something. The keys stay while the rows move.
+    let bands = Memo::new(move |_| {
+        let grown = |layout: &Layout| {
+            let grown = layout.bands.iter().filter(|(_, band)| band.grew);
+            grown.map(|(key, _)| *key).collect::<Vec<_>>()
+        };
+        if arrived.get() {
+            layout.with(grown)
+        } else {
+            Vec::new()
+        }
+    });
+    let rows = move |of: fn(&Layout) -> &Vec<Key>| {
+        Memo::new(move |_| {
+            let grown = |layout: &Layout| {
+                let grew = |key: &&Key| layout.rows.get(key).is_some_and(|row| row.grew);
+                of(layout).iter().filter(grew).copied().collect::<Vec<_>>()
+            };
+            if arrived.get() {
+                layout.with(grown)
+            } else {
+                Vec::new()
+            }
+        })
     };
-    // The rows that got something: kinds first, the rules when lines reach them.
-    let flash = move || {
-        let k = moment.get().flash()?;
-        Some(layout.with(|layout| {
-            let cols = cols.get();
-            let kinds = layout.kinds.iter().filter_map(|key| layout.rows.get(key));
-            kinds
-                .filter(|row| row.grew)
-                .map(|row| {
-                    let (x, width) = (cols.kinds - 10.0, cols.kinds_end - cols.kinds + 6.0);
-                    let (y, height) = (row.y - row.h / 2.0 + 1.0, row.h - 2.0);
-                    format!("M{x:.1} {y:.1}h{width:.1}v{height:.1}h-{width:.1}Z")
-                })
-                .collect::<String>()
-        }))
-        .map(|path| (path, 0.07 * (1.0 - k)))
+    let kinds = rows(|layout| &layout.kinds);
+    let rules = rows(|layout| &layout.rules);
+    let links = Memo::new(move |_| {
+        rules.with(|rules| {
+            layout.with(|layout| {
+                let links = layout.links.iter().filter(|link| rules.contains(&link.1));
+                links.copied().collect::<Vec<_>>()
+            })
+        })
+    });
+    let sources = move || layout.with(|layout| layout.left.clone());
+    let first = move |kind: Key| {
+        bands.with(|bands| {
+            let to = bands.iter().filter(|band| band.1 == kind);
+            layout.with(|layout| to.map(|band| order(layout, band.0)).fold(1.0, f64::min))
+        })
     };
-    let found = move || {
-        let (drawn, visible) = moment.get().link()?;
-        Some(layout.with(|layout| {
-            let links = layout.links.iter();
-            links
-                .filter(|(_, rule)| layout.rows.get(rule).is_some_and(|row| row.grew))
-                .filter_map(|(kind, rule)| link(layout, cols.get(), *kind, *rule))
-                .map(|line| line.piece(0.0, drawn, 0.0))
-                .collect::<String>()
-        }))
-        .map(|path| (path, 0.7 * visible))
+    let area = move |key: Key, x: f64, end: f64| {
+        layout.with(|layout| {
+            let row = layout.rows.get(&key)?;
+            let (y, height) = (row.y - row.h / 2.0 + 1.0, row.h - 2.0);
+            Some(format!("M{x:.1} {y:.1}H{end:.1}v{height:.1}H{x:.1}Z"))
+        })
     };
-    // The rules that found something.
-    let results = move |layout: &Layout| {
-        let rows = layout.rules.iter().filter_map(|key| layout.rows.get(key));
-        rows.filter(|row| row.grew)
-            .map(|row| (row.key, row.y, row.h))
-            .collect::<Vec<_>>()
-    };
-    // The state that got an incident from a rule: running when a playbook
-    // starts by itself. A result can also join an incident that there was.
-    let reached = Memo::new(move |before: Option<&BTreeMap<Key, usize>>| {
+    // The states that got an incident from a rule: running when a playbook
+    // starts by itself. A result can also join an incident that there was,
+    // which is one of the open ones of the rule.
+    let reached = Memo::new(move |before: Option<&BTreeMap<Key, Vec<usize>>>| {
         if moment.get().risen() {
             return before.cloned().unwrap_or_default();
         }
-        let rules = layout.with(results).into_iter();
-        rules
-            .filter_map(|(key, ..)| {
-                let more = |state: &usize| {
-                    layout.with(|layout| part_of(&layout.outs, key, *state))
-                        > act.outs.with(|outs| part_of(outs, key, *state))
-                };
-                Some((key, [0, 1].into_iter().find(more)?))
-            })
-            .collect()
+        let states = |rule: &Key| {
+            let now = |state: usize| layout.with(|layout| part_of(&layout.outs, *rule, state));
+            let old = |state: usize| act.outs.with(|outs| part_of(outs, *rule, state));
+            let new: Vec<_> = [0, 1]
+                .into_iter()
+                .filter(|one| now(*one) > old(*one))
+                .collect();
+            if new.is_empty() {
+                [0, 1].into_iter().filter(|one| now(*one) > 0).collect()
+            } else {
+                new
+            }
+        };
+        rules.with(|rules| rules.iter().map(|rule| (*rule, states(rule))).collect())
     });
-    let sweep = move || {
-        let (from, to) = moment.get().sweep()?;
-        let (left, right) = (cols.get().rules - 10.0, cols.get().incidents);
-        let (x, end) = (mix(left, right, from), mix(left, right, to));
-        Some(
-            layout
-                .with(results)
-                .into_iter()
-                .map(|(_, y, h)| {
-                    let (y, h) = (y - h / 2.0 + 1.0, h - 2.0);
-                    format!("M{x:.1} {y:.1}H{end:.1}v{h:.1}H{x:.1}Z")
-                })
-                .collect::<String>(),
-        )
-    };
-    let run = move |half: f64| {
-        let (k, _) = moment.get().run()?;
-        let x = cols.get().incidents - 1.0;
-        Some(
-            layout
-                .with(results)
-                .into_iter()
-                .filter_map(|(key, y, _)| {
-                    let state = reached.with(|reached| reached.get(&key).copied())?;
-                    let y = mix(y, ends(frame.get(), state), k) - half;
-                    Some(format!("M{x:.1} {y:.1}h2.5v{:.1}h-2.5Z", half * 2.0))
-                })
-                .collect::<String>(),
-        )
-    };
     Effect::new(move |_| reached.track());
+    let runs = move || {
+        reached.with(|reached| {
+            let all = reached
+                .iter()
+                .flat_map(|(rule, states)| states.iter().map(|one| (*rule, *one)));
+            all.collect::<Vec<_>>()
+        })
+    };
+    // Along the edge of the incidents, and around the corner to the state.
+    let edge = move |rule: Key, state: usize| {
+        let from = layout.with(|layout| layout.rows.get(&rule).map(|row| row.y))?;
+        let (x, to) = (cols.get().incidents + 1.5, ends(frame.get(), state));
+        let bend = (to - from).clamp(-14.0, 14.0);
+        let mark = x + 32.5 - MARK - 5.0;
+        Some(format!(
+            "M{x:.1} {from:.1}V{:.1}Q{x:.1} {to:.1} {:.1} {to:.1}H{mark:.1}",
+            to - bend,
+            x + bend.abs()
+        ))
+    };
+    let along = move |rule: Key, state: usize| {
+        let k = moment.get().run()?;
+        let from = layout.with(|layout| layout.rows.get(&rule).map(|row| row.y))?;
+        let to = ends(frame.get(), state);
+        // A short way would be only the front.
+        let least = if to < from { -60.0 } else { 60.0 };
+        let to = if (to - from).abs() < 60.0 {
+            from + least
+        } else {
+            to
+        };
+        Some(light(from, to, k))
+    };
     let ring = move |state: usize| {
         let k = moment.get().ring()?;
-        reached.with(|reached| reached.values().any(|one| *one == state).then_some(k))
+        reached.with(|reached| {
+            reached
+                .values()
+                .flatten()
+                .any(|one| *one == state)
+                .then_some(k)
+        })
     };
     view! {
         <g class="moves" class:dim=move || act.looked().is_some()>
-            {(0..3).map(|part| view! {
-                <path d=move || new(false, part) fill="var(--text)" opacity=".05"/>
-                <path d=move || new(true, part) fill="var(--text)" opacity=".22"/>
-            }).collect_view()}
-            <path d=move || flash().map(|one| one.0) opacity=move || flash().map(|one| format!("{:.3}", one.1)) fill="var(--text)"/>
-            <path d=move || found().map(|one| one.0) opacity=move || found().map(|one| format!("{:.2}", one.1)) fill="var(--text)"/>
-            <path d=sweep fill="url(#sweep)"/>
-            <g opacity=move || moment.get().run().map(|one| format!("{:.2}", one.1))>
-                {[22.0, 14.0, 7.0].map(|half| view! { <path d=move || run(half) fill="var(--text)" opacity=".45"/> }).collect_view()}
-            </g>
+            <For each=sources key=|key| *key let:key>
+                <Light id=format!("from-{}", id_of(key)) color="var(--glint)" way=Signal::derive(move || {
+                    let k = moment.get().band(layout.with(|layout| order(layout, key)))?;
+                    let (from, to) = ribbon(cols.get());
+                    Some(light(from, to, k))
+                })/>
+            </For>
+            <For each=move || bands.get() key=|key| *key let:key>
+                <path fill=format!("url(#from-{})", id_of(key.0)) opacity=if key.1 == Key::Unclassified { ".3" } else { ".8" }
+                    d=move || layout.with(|layout| layout.bands.get(&key).map(|band| band.shape.between(ribbon(cols.get())).path()))/>
+            </For>
+            <For each=move || kinds.get() key=|key| *key let:key>
+                <Light id=format!("over-{}", id_of(key)) way=Signal::derive(move || {
+                    let k = moment.get().row(first(key))?;
+                    Some(light(cols.get().kinds - 10.0, cols.get().kinds_end, k))
+                })/>
+                <path fill=format!("url(#over-{})", id_of(key)) opacity=".14" d=move || area(key, cols.get().kinds - 10.0, cols.get().kinds_end - 4.0)/>
+            </For>
+            <Light id="links".to_owned() way=Signal::derive(move || {
+                let k = moment.get().link()?;
+                Some(light(cols.get().kinds_end, cols.get().rules, k))
+            })/>
+            <For each=move || links.get() key=|key| *key let:key>
+                <path class="beam" stroke="url(#links)" d=move || layout.with(|layout| link(layout, cols.get(), key.0, key.1).map(|line| line.line()))/>
+            </For>
+            <Light id="found".to_owned() way=Signal::derive(move || {
+                let k = moment.get().sweep()?;
+                Some(light(cols.get().rules - 10.0, cols.get().incidents, k))
+            })/>
+            <For each=move || rules.get() key=|key| *key let:key>
+                <path fill="url(#found)" opacity=".3" d=move || area(key, cols.get().rules - 10.0, cols.get().incidents)/>
+            </For>
+            <For each=runs key=|key| *key let:key>
+                <Light id=format!("to-{}-{}", id_of(key.0), key.1) upright=true way=Signal::derive(move || along(key.0, key.1))/>
+                <path class="beam on" stroke=format!("url(#to-{}-{})", id_of(key.0), key.1) d=move || edge(key.0, key.1)/>
+            </For>
             {[0, 1].map(|state| view! {
-            <Show when=move || ring(state).is_some()>
-                <circle fill="none" stroke="var(--text)" stroke-width="2" cx=move || cols.get().incidents + 34.0 cy=move || ends(frame.get(), state)
-                    r=move || ring(state).map(|k| format!("{:.1}", mix(MARK, 24.0, k)))
-                    opacity=move || ring(state).map(|k| format!("{:.2}", 0.9 * (1.0 - k)))/>
-            </Show>
+                <Show when=move || ring(state).is_some()>
+                    <circle fill="none" stroke="var(--text)" stroke-width="2" cx=move || cols.get().incidents + 34.0 cy=move || ends(frame.get(), state)
+                        r=move || ring(state).map(|k| format!("{:.1}", mix(MARK, 26.0, k)))
+                        opacity=move || ring(state).map(|k| format!("{:.2}", 0.9 * (1.0 - k)))/>
+                </Show>
             }).collect_view()}
         </g>
     }

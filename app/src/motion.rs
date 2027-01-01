@@ -3,26 +3,31 @@
 //! Nothing moves unless the server sent something new. All of it ends well
 //! before the next answer.
 
-use std::fmt::Write;
-
 use crate::layout::Layout;
 
-/// Milliseconds. New events go along the lines, then the numbers count up and
-/// lines reach the rules, then light crosses the rules that found something and
-/// goes along the edge of the incidents.
-pub const TRAVEL: f64 = 1100.0;
+/// Milliseconds. Light goes from the left to the right: along the lines of new
+/// events, over their kinds, along the lines to the rules that found something,
+/// over those, and to the state of the incident. Each part starts when the
+/// light of the one before arrives.
 pub const COUNT: f64 = 600.0;
-pub const LINK: f64 = 450.0;
-pub const SWEEP: f64 = 380.0;
-pub const RUN: f64 = 380.0;
-pub const RING: f64 = 620.0;
-/// How long light takes to go out.
-const OUT: f64 = 300.0;
-pub const FLASH: f64 = 1100.0;
+const BAND: f64 = 950.0;
+/// The connectors do not start at the same time.
+const APART: f64 = 240.0;
+const ROW: f64 = 480.0;
+const ROW_AT: f64 = BAND * 0.75;
+const LINK: f64 = 520.0;
+const LINK_AT: f64 = 1300.0;
+const SWEEP: f64 = 560.0;
+const SWEEP_AT: f64 = LINK_AT + LINK * 0.75;
+const RUN: f64 = 560.0;
+const RUN_AT: f64 = SWEEP_AT + SWEEP * 0.75;
+const RING: f64 = 760.0;
+/// The numbers count when most of the events are there.
+const COUNT_AT: f64 = 900.0;
 /// The columns move to the region that opens.
 pub const SPREAD: f64 = 480.0;
 /// When a result reaches the incidents.
-pub const RISEN: f64 = TRAVEL + LINK + SWEEP + RUN;
+pub const RISEN: f64 = RUN_AT + RUN * 0.75;
 const END: f64 = RISEN + RING;
 
 /// Slow at both ends.
@@ -33,6 +38,17 @@ pub fn ease(k: f64) -> f64 {
     } else {
         1.0 - (2.0 - 2.0 * k).powi(3) / 2.0
     }
+}
+
+/// Where light is that passes from one place to another: its faint end and its
+/// front. It is outside of both at the start and at the end.
+pub fn light(from: f64, to: f64, k: f64) -> (f64, f64) {
+    let way = to - from;
+    let (tail, front) = (way * 0.55, way * 0.12);
+    // Almost even, and softer at the ends.
+    let k = (k + k * k * (3.0 - 2.0 * k)) / 2.0;
+    let head = mix(from - front, to + tail, k);
+    (head - tail, head + front)
 }
 
 pub fn mix(from: f64, to: f64, k: f64) -> f64 {
@@ -77,42 +93,6 @@ impl Ribbon {
         Self { x, ..self }
     }
 
-    fn at(&self, k: f64) -> (f64, f64, f64) {
-        let bend = k * k * (3.0 - 2.0 * k);
-        let along = 1.5 * k * (1.0 - k) + k * k * k;
-        (
-            mix(self.x.0, self.x.1, along),
-            mix(self.y.0, self.y.1, bend),
-            mix(self.wide.0, self.wide.1, bend),
-        )
-    }
-
-    /// The area between two places on the line, at least `least` wide.
-    pub fn piece(&self, from: f64, to: f64, least: f64) -> String {
-        const STEPS: usize = 8;
-        let (from, to) = (from.clamp(0.0, 1.0), to.clamp(0.0, 1.0));
-        if from >= to {
-            return String::new();
-        }
-        let points: Vec<_> = (0..=STEPS)
-            .map(|step| self.at(mix(from, to, step as f64 / STEPS as f64)))
-            .collect();
-        let mut out = String::new();
-        let upper = points
-            .iter()
-            .map(|(x, y, wide)| (x, y - wide.max(least) / 2.0));
-        let lower = points
-            .iter()
-            .rev()
-            .map(|(x, y, wide)| (x, y + wide.max(least) / 2.0));
-        for (x, y) in upper.chain(lower) {
-            let sign = if out.is_empty() { 'M' } else { 'L' };
-            let _ = write!(out, "{sign}{x:.1} {y:.1}");
-        }
-        out.push('Z');
-        out
-    }
-
     pub fn mix(&self, to: &Self, k: f64) -> Self {
         let pair = |a: (f64, f64), b: (f64, f64)| (mix(a.0, b.0, k), mix(a.1, b.1, k));
         Self {
@@ -153,36 +133,29 @@ impl Moment {
         (self.arrived && (0.0..1.0).contains(&k)).then_some(k)
     }
 
-    pub fn travel(self) -> Option<f64> {
-        self.step(0.0, TRAVEL)
+    /// Light along the lines of a connector. `order` is from 0 to 1.
+    pub fn band(self, order: f64) -> Option<f64> {
+        self.step(order * APART, BAND)
     }
 
-    pub fn flash(self) -> Option<f64> {
-        self.step(TRAVEL, FLASH)
+    /// Light over a kind, after the first line that reaches it.
+    pub fn row(self, order: f64) -> Option<f64> {
+        self.step(order * APART + ROW_AT, ROW)
     }
 
-    /// Lines from kinds to rules: how much is drawn, and how visible it is.
-    pub fn link(self) -> Option<(f64, f64)> {
-        let k = self.step(TRAVEL, LINK * 2.0)?;
-        Some((ease(k * 2.0), ((1.0 - k) * 3.0).min(1.0)))
+    /// Light along the lines from kinds to rules.
+    pub fn link(self) -> Option<f64> {
+        self.step(LINK_AT, LINK)
     }
 
-    /// Light over a rule: from where to where, as parts of its width. Its end
-    /// follows when it has reached the incidents.
-    pub fn sweep(self) -> Option<(f64, f64)> {
-        let from = TRAVEL + LINK;
-        self.step(from, SWEEP + OUT)?;
-        let at = self.at? - from;
-        Some((ease((at - SWEEP) / OUT), ease(at / SWEEP)))
+    /// Light over a rule.
+    pub fn sweep(self) -> Option<f64> {
+        self.step(SWEEP_AT, SWEEP)
     }
 
-    /// Light on the edge of the incidents: how far it is, and how visible.
-    pub fn run(self) -> Option<(f64, f64)> {
-        let from = TRAVEL + LINK + SWEEP;
-        self.step(from, RUN + OUT)?;
-        let at = self.at? - from;
-        let visible = (at / 100.0).min(1.0 - (at - RUN) / OUT).clamp(0.0, 1.0);
-        Some((ease(at / RUN), visible))
+    /// Light from a rule to a state of the incidents.
+    pub fn run(self) -> Option<f64> {
+        self.step(RUN_AT, RUN)
     }
 
     /// A ring around the state that a result reached.
@@ -196,7 +169,7 @@ impl Moment {
 
     /// How far rows and numbers are on their way from the old to the new ones.
     pub fn counted(self) -> f64 {
-        let from = if self.arrived { TRAVEL } else { 0.0 };
+        let from = if self.arrived { COUNT_AT } else { 0.0 };
         self.at.map_or(1.0, |at| ease((at - from) / COUNT))
     }
 }
@@ -275,39 +248,33 @@ mod tests {
     }
 
     #[test]
-    fn a_piece_stays_on_its_line() {
-        let line = Ribbon {
-            x: (10.0, 110.0),
-            y: (50.0, 250.0),
-            wide: (8.0, 2.0),
-        };
-        assert_eq!(line.at(0.0), (10.0, 50.0, 8.0));
-        assert_eq!(line.at(1.0), (110.0, 250.0, 2.0));
-        assert_eq!(line.at(0.5).1, 150.0);
-        assert!(line.piece(-0.3, 0.0, 1.0).is_empty());
-        assert!(line.piece(0.9, 1.4, 1.0).contains("L110.0 249.0"));
+    fn light_starts_and_ends_outside() {
+        // Also from the right to the left, or from below.
+        for (from, to) in [(10.0, 110.0), (300.0, 100.0)] {
+            assert_eq!(light(from, to, 0.0).1, from);
+            assert!((light(from, to, 1.0).0 - to).abs() < 1e-9);
+        }
     }
 
     #[test]
     fn steps_follow_each_other_and_end_before_the_next_answer() {
         const { assert!(END < 5000.0) };
         let at = |at| Moment::new(at, true);
-        assert!(at(0.0).travel().is_some() && at(0.0).counted() == 0.0);
-        assert!(at(TRAVEL).travel().is_none() && at(TRAVEL).link().is_some());
+        assert!(at(0.0).band(0.0).is_some() && at(0.0).band(1.0).is_none());
+        assert!(at(0.0).counted() == 0.0);
+        // A part starts before the light of the one before is gone.
+        assert!(at(ROW_AT).band(0.0).is_some() && at(ROW_AT).row(0.0) == Some(0.0));
+        assert!(at(LINK_AT).row(1.0).is_some() && at(LINK_AT).link() == Some(0.0));
+        assert!(at(SWEEP_AT).link().is_some() && at(SWEEP_AT).sweep() == Some(0.0));
+        assert!(at(RUN_AT).sweep().is_some() && at(RUN_AT).run() == Some(0.0));
+        assert!(at(RISEN).run().is_some() && at(RISEN).ring() == Some(0.0));
         assert!(!at(RISEN - 1.0).risen() && at(RISEN).risen());
-        // Light crosses the rule, goes along the edge and ends in a ring.
-        let crossed = TRAVEL + LINK + SWEEP;
-        assert_eq!(at(TRAVEL + LINK).sweep(), Some((0.0, 0.0)));
-        assert_eq!(at(crossed).sweep(), Some((0.0, 1.0)));
-        assert!(at(crossed - 1.0).run().is_none());
-        assert_eq!(at(RISEN).run(), Some((1.0, 1.0)));
-        assert!(at(RISEN - 1.0).ring().is_none() && at(RISEN).ring() == Some(0.0));
         assert_eq!(at(END).at, None);
         assert_eq!(at(END).counted(), 1.0);
         // Another period: the numbers move at once and nothing travels.
         let other = Moment::new(COUNT / 2.0, false);
         assert_eq!(other.counted(), 0.5);
-        assert!(other.travel().is_none() && other.risen());
+        assert!(other.band(0.0).is_none() && other.risen());
         assert!(Moment::new(COUNT - 1.0, false).ring().is_none());
     }
 }
