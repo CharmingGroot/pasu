@@ -32,6 +32,13 @@ p.no { padding: 12px; }
 #rail .end { margin-top: auto; }
 #rail .end span { max-width: 52px; padding: 0 3px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #rail > small { font-size: 10.5px; color: var(--dim); }
+#rail .ver { font-size: 10.5px; animation: come .3s both; }
+#rail .ver .i { color: var(--g0); }
+#rail .who .vs { display: flex; align-items: center; gap: 10px; margin: 0; padding: 4px 10px 12px; color: var(--sub); font-size: 14px; }
+#rail .who .vs b { color: var(--text); }
+#rail .who .vs i { font-style: normal; color: var(--dim); }
+#rail .who > .b { margin: 0 10px 8px; text-align: center; }
+#rail .who > .bad { margin: 0; padding: 0 10px 10px; }
 #rail .who { display: grid; justify-items: stretch; gap: 2px; width: 250px; padding: 8px; left: 72px; bottom: 16px; }
 #rail .who > b, #rail .who > small { padding: 0 10px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #rail .who > b { padding-top: 6px; font-size: 15px; font-weight: 600; letter-spacing: 0; line-height: 1.5; }
