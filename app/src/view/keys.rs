@@ -14,24 +14,20 @@ const ROWS: &str = ".tw button.tr, #assets aside button, #setup aside .fa";
 const CHOICES: &str = ".flt .pop button";
 
 pub fn listen(shared: Shared) {
-    let chosen = window_event_listener_untyped("menu", move |event| {
-        let event = event.dyn_into::<web_sys::CustomEvent>().ok();
-        let word = event.and_then(|event| event.detail().as_string());
-        match word.as_deref() {
-            Some("status") => shared.show(Page::Status),
-            Some("incidents") => shared.show(Page::Incidents),
-            Some("assets") => shared.show(Page::Assets),
-            Some("events") => shared.show(Page::Events),
-            Some("setup") => shared.show(Page::Setup),
-            Some("hour") => shared.period.set(Period::Hour),
-            Some("day") => shared.period.set(Period::Day),
-            Some("week") => shared.period.set(Period::Week),
-            Some("refresh") => shared.refresh(),
-            Some("back") => escape(),
-            Some("find") => find(),
-            Some("filter") => filter(),
-            _ => {}
-        }
+    let chosen = window_event_listener_untyped("menu", move |event| match word(event).as_deref() {
+        Some("status") => shared.show(Page::Status),
+        Some("incidents") => shared.show(Page::Incidents),
+        Some("assets") => shared.show(Page::Assets),
+        Some("events") => shared.show(Page::Events),
+        Some("setup") => shared.show(Page::Setup),
+        Some("hour") => shared.period.set(Period::Hour),
+        Some("day") => shared.period.set(Period::Day),
+        Some("week") => shared.period.set(Period::Week),
+        Some("refresh") => shared.refresh(),
+        Some("back") => escape(),
+        Some("find") => find(),
+        Some("filter") => filter(),
+        _ => {}
     });
     let pressed = window_event_listener(ev::keydown, move |event| {
         let down = match event.key().as_str() {
@@ -48,6 +44,12 @@ pub fn listen(shared: Shared) {
         chosen.remove();
         pressed.remove();
     });
+}
+
+/// What the program of the window says.
+pub fn word(event: web_sys::Event) -> Option<String> {
+    let event = event.dyn_into::<web_sys::CustomEvent>().ok()?;
+    event.detail().as_string()
 }
 
 /// Moves the focus to the next row, and from outside the list to the first.

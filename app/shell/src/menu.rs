@@ -1,8 +1,12 @@
 //! The menu bar of macOS. It names the shortcuts, so the screens do not.
 
 use tauri::menu::{AboutMetadata, Menu, MenuItem, PredefinedMenuItem as Known, Submenu};
+use tauri::tray::TrayIconBuilder;
 use tauri::{AppHandle, Manager, Wry};
 
+/// What the app does itself, in the menu of the icon.
+const OPEN: &str = "open";
+const QUIT: &str = "quit";
 /// What the page does itself: the word it is sent, the name and the keys.
 const PAGES: [(&str, &str, &str); 5] = [
     ("status", "현황", "Cmd+1"),
@@ -88,13 +92,62 @@ pub fn new(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
     )
 }
 
+/// The icon in the menu bar. It is there without a window too.
+pub fn icon(app: &AppHandle) -> tauri::Result<()> {
+    let name = app.package_info().name.clone();
+    let item =
+        |id, text: &str| MenuItem::with_id(app, id, format!("{name} {text}"), true, None::<&str>);
+    let menu = Menu::with_items(app, &[&item(OPEN, "열기")?, &item(QUIT, "종료")?])?;
+    TrayIconBuilder::new()
+        .icon_templated(tauri::include_image!("icons/tray.png"))
+        .tooltip(&name)
+        .menu(&menu)
+        .build(app)?;
+    Ok(())
+}
+
+pub fn open_window(app: &AppHandle) {
+    let _ = app.show();
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.show();
+        let _ = window.unminimize();
+        let _ = window.set_focus();
+    }
+}
+
+/// Closes the window as a person sees it. The app goes on with alerts.
+pub fn hide_window(window: &tauri::Window) {
+    if !window.is_fullscreen().unwrap_or(false) {
+        let _ = window.hide();
+        return;
+    }
+    // A full screen stays black when its window is hidden. It takes a moment
+    // to leave it.
+    let _ = window.set_fullscreen(false);
+    let window = window.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_secs(1));
+        let _ = window.hide();
+    });
+}
+
 /// Tells the page which item was chosen.
 pub fn chosen(app: &AppHandle, id: &str) {
+    match id {
+        OPEN => return open_window(app),
+        QUIT => return app.exit(0),
+        _ => {}
+    }
     let known = [&PAGES[..], &PERIODS, &OTHER, &FIND].concat();
     // Only words of this file become a part of the script.
     let Some((word, ..)) = known.iter().find(|one| one.0 == id) else {
         return;
     };
+    tell(app, word);
+}
+
+/// Sends the page a word of this program.
+pub fn tell(app: &AppHandle, word: &'static str) {
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.eval(format!(
             "window.dispatchEvent(new CustomEvent('menu',{{detail:'{word}'}}))"

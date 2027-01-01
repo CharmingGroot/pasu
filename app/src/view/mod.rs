@@ -13,6 +13,7 @@ mod incidents;
 mod keys;
 mod making;
 mod moving;
+mod notices;
 mod opening;
 mod parts;
 mod review;
@@ -262,6 +263,7 @@ fn Screens(known: RwSignal<Known>, open: RwSignal<bool>) -> impl IntoView {
         },
     );
     keys::listen(shared);
+    notices::follow(shared);
     let menu = move |page: Page, name: &'static str, icon: &'static str| {
         view! {
             <button aria-current=move || (shared.page.get() == page).then_some("page")

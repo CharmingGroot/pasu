@@ -510,6 +510,23 @@ impl Server {
         }
     }
 
+    /// The alerts of the server, the newest first.
+    pub fn newest_alerts(&self, limit: usize) -> Result<String, Problem> {
+        let query = [("order", "newest".to_owned()), ("limit", limit.to_string())];
+        let mut url = self.url("v1/alerts")?;
+        url.query_pairs_mut().extend_pairs(query);
+        let request = self.agent.get(url.as_str());
+        let answer = request
+            .header("Authorization", format!("Bearer {}", self.token))
+            .call()
+            .map_err(|_| Problem::Unreachable)
+            .and_then(received)?;
+        match answer {
+            (404, _) => Err(Problem::OldServer),
+            answer => answered(answer),
+        }
+    }
+
     pub fn change(&self, number: i64, step: &Step) -> Result<(), Problem> {
         let url = self.url(&format!("v1/incidents/{number}"))?;
         self.send(self.agent.patch(url.as_str()), step)

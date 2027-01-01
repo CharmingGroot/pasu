@@ -68,6 +68,19 @@ the address of the server, the theme, 저장 공간, 비밀번호 변경 and 로
 저장 공간 shows the disk of the server and how many events were removed or
 refused. It is also in the menu while the disk has too little room.
 
+## Notifications
+
+On macOS the app shows the alerts of the server in the notification center, and
+says when the server does not answer for a minute. They name the rule or the
+connector, never an account or an address, as a locked screen shows them too.
+Pressing one opens the incident or the connector. What came while the app was
+closed is shown as one number. 관리 > 알림 shows whether macOS allows them and
+turns off single kinds.
+
+Closing the window keeps the app in the menu bar. 종료 there or ⌘Q ends it, and
+nothing is shown after that. The system refuses notifications of an app that
+lies in a temporary folder.
+
 ## Shortcuts
 
 The menu bar of macOS shows them. On Windows and Linux there is no menu yet,
