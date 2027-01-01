@@ -1,0 +1,7 @@
+name: wazuh-check-web-server
+when:
+  rules: { any: [wazuh-web-attack-after-scan] }
+steps:
+  - manual: 웹 서버의 접속 기록에서 공격 요청에 정상 응답한 것이 있는지 확인
+  - manual: 정상 응답이 있으면 서버에 새로 생긴 파일과 프로세스를 확인
+verify: { quiet_for: 1h }

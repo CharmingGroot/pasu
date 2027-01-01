@@ -1,0 +1,125 @@
+- name: failed login
+  record: '{"@timestamp": "2026-01-05T10:01:00.000Z", "id": "1767607200.1", "agent": {"id": "001", "name": "web-01", "ip": "192.0.2.20"}, "manager": {"name": "wazuh.manager"}, "rule": {"id": "5503", "level": 5, "description": "PAM: User login failed.", "groups": ["pam", "syslog", "authentication_failed"], "firedtimes": 1, "mitre": {"id": ["T1110.001"]}}, "location": "/var/log/auth.log", "data": {"srcuser": "jkim", "dstuser": "jkim", "srcip": "192.0.2.10"}, "predecoder": {"hostname": "web-01", "program_name": "sshd"}}'
+  fields:
+    occurred_at: "2026-01-05T10:01:00Z"
+    severity: "low"
+    source_severity: "5"
+    kind: "login_failed"
+    rule: "failed-login"
+    techniques: ["T1110.001"]
+    host: "web-01"
+    user: "jkim"
+    process: "sshd"
+    src_ip: "192.0.2.10"
+    message: "PAM: User login failed."
+    rule_id: "5503"
+- name: repeated failures of a user in brackets
+  record: '{"@timestamp": "2026-01-05T10:02:00.000Z", "id": "1767607200.2", "agent": {"id": "001", "name": "web-01", "ip": "192.0.2.20"}, "manager": {"name": "wazuh.manager"}, "rule": {"id": "9751", "level": 10, "description": "Dovecot brute force attack (multiple auth failures).", "groups": ["dovecot", "authentication_failures"], "firedtimes": 1, "mitre": {"id": ["T1110"]}}, "location": "/var/log/auth.log", "data": {"srcuser": "<jkim>", "srcip": "192.0.2.10", "dstip": "192.0.2.20"}, "predecoder": {"hostname": "mail-01", "program_name": "dovecot"}}'
+  fields:
+    severity: "medium"
+    kind: "repeated_login_failures"
+    host: "mail-01"
+    agent: "web-01"
+    user: "jkim"
+    dst_ip: "192.0.2.20"
+    techniques: ["T1110"]
+- name: login with the time of alerts.json
+  record: '{"id": "1767607200.3", "agent": {"id": "001", "name": "web-01", "ip": "192.0.2.20"}, "manager": {"name": "wazuh.manager"}, "rule": {"id": "5715", "level": 3, "description": "sshd: authentication success.", "groups": ["syslog", "sshd", "authentication_success"], "firedtimes": 1, "mitre": {"id": ["T1078", "T1021"]}}, "location": "/var/log/auth.log", "data": {"srcip": "192.0.2.10", "dstuser": "jkim", "srcport": "55218"}, "predecoder": {"hostname": "web-01", "program_name": "sshd"}, "timestamp": "2026-01-05T19:03:00.250+0900"}'
+  fields:
+    occurred_at: "2026-01-05T19:03:00.25+09:00"
+    severity: "info"
+    kind: "login_succeeded"
+    user: "jkim"
+    techniques: ["T1078", "T1021"]
+- name: sudo is about the one who used it
+  record: '{"@timestamp": "2026-01-05T10:04:00.000Z", "id": "1767607200.4", "agent": {"id": "001", "name": "web-01", "ip": "192.0.2.20"}, "manager": {"name": "wazuh.manager"}, "rule": {"id": "5402", "level": 3, "description": "Successful sudo to ROOT executed.", "groups": ["syslog", "sudo"], "firedtimes": 1, "mitre": {"id": ["T1548.003"]}}, "location": "/var/log/auth.log", "data": {"srcuser": "jkim", "dstuser": "root", "command": "/usr/bin/id"}, "predecoder": {"hostname": "web-01", "program_name": "sudo"}}'
+  fields:
+    kind: "privilege_use"
+    user: "jkim"
+    host: "web-01"
+- name: missing page
+  record: '{"@timestamp": "2026-01-05T10:05:00.000Z", "id": "1767607200.5", "agent": {"id": "001", "name": "web-01", "ip": "192.0.2.20"}, "manager": {"name": "wazuh.manager"}, "rule": {"id": "31101", "level": 5, "description": "Web server 400 error code.", "groups": ["web", "accesslog", "attack"], "firedtimes": 1}, "location": "/var/log/auth.log", "data": {"srcip": "203.0.113.5", "url": "/old", "id": "404", "protocol": "GET"}}'
+  fields:
+    severity: "low"
+    kind: "web_error"
+    rule: "web-error"
+    host: "web-01"
+    src_ip: "203.0.113.5"
+    url: "/old"
+    techniques: null
+- name: many missing pages
+  record: '{"@timestamp": "2026-01-05T10:06:00.000Z", "id": "1767607200.6", "agent": {"id": "001", "name": "web-01", "ip": "192.0.2.20"}, "manager": {"name": "wazuh.manager"}, "rule": {"id": "31151", "level": 10, "description": "Multiple web server 400 error codes from same source ip.", "groups": ["web", "accesslog", "web_scan", "recon"], "firedtimes": 1, "mitre": {"id": ["T1595.002"]}}, "location": "/var/log/auth.log", "data": {"srcip": "203.0.113.5", "url": "/admin", "id": "404", "protocol": "GET"}}'
+  fields:
+    severity: "medium"
+    kind: "web_scan"
+    src_ip: "203.0.113.5"
+- name: web attack
+  record: '{"@timestamp": "2026-01-05T10:07:00.000Z", "id": "1767607200.7", "agent": {"id": "001", "name": "web-01", "ip": "192.0.2.20"}, "manager": {"name": "wazuh.manager"}, "rule": {"id": "31104", "level": 6, "description": "Common web attack.", "groups": ["web", "accesslog", "attack"], "firedtimes": 1, "mitre": {"id": ["T1055", "T1083", "T1190"]}}, "location": "/var/log/auth.log", "data": {"srcip": "203.0.113.5", "url": "/?file=../../etc/passwd", "id": "200", "protocol": "GET"}}'
+  fields:
+    severity: "low"
+    kind: "web_attack"
+    rule: "web-attack"
+    src_ip: "203.0.113.5"
+- name: network sensor with a port in the address
+  record: '{"@timestamp": "2026-01-05T10:08:00.000Z", "id": "1767607200.8", "agent": {"id": "001", "name": "web-01", "ip": "192.0.2.20"}, "manager": {"name": "wazuh.manager"}, "rule": {"id": "20101", "level": 6, "description": "IDS event.", "groups": ["ids"], "firedtimes": 1}, "location": "/var/log/auth.log", "data": {"srcip": "192.0.2.30", "dstip": "198.51.100.7:443", "id": "1:2000001:1"}}'
+  fields:
+    kind: "network_alert"
+    src_ip: "192.0.2.30"
+    dst_ip: "198.51.100.7"
+    dst_port: 443
+- name: network sensor that writes JSON
+  record: '{"@timestamp": "2026-01-05T10:09:00.000Z", "id": "1767607200.9", "agent": {"id": "001", "name": "web-01", "ip": "192.0.2.20"}, "manager": {"name": "wazuh.manager"}, "rule": {"id": "86601", "level": 3, "description": "Suricata: Alert - Example signature", "groups": ["ids", "suricata"], "firedtimes": 1}, "location": "/var/log/auth.log", "data": {"src_ip": "192.0.2.30", "dest_ip": "198.51.100.7", "dest_port": "80", "event_type": "alert", "http": {"url": "/a"}}}'
+  fields:
+    kind: "network_alert"
+    severity: "info"
+    src_ip: "192.0.2.30"
+    dst_ip: "198.51.100.7"
+    dst_port: 80
+    url: "/a"
+- name: changed file
+  record: '{"@timestamp": "2026-01-05T10:00:00.000Z", "id": "1767607200.0", "agent": {"id": "001", "name": "web-01", "ip": "192.0.2.20"}, "manager": {"name": "wazuh.manager"}, "rule": {"id": "550", "level": 7, "description": "Integrity checksum changed.", "groups": ["ossec", "syscheck", "syscheck_entry_modified", "syscheck_file"], "firedtimes": 1}, "location": "/var/log/auth.log"}'
+  fields:
+    kind: "file_changed"
+    severity: "medium"
+    host: "web-01"
+- name: update of a scanner is not malware
+  record: '{"@timestamp": "2026-01-05T10:01:00.000Z", "id": "1767607200.11", "agent": {"id": "001", "name": "web-01", "ip": "192.0.2.20"}, "manager": {"name": "wazuh.manager"}, "rule": {"id": "52507", "level": 3, "description": "ClamAV database update", "groups": ["clamd", "freshclam", "virus"], "firedtimes": 1}, "location": "/var/log/auth.log"}'
+  fields:
+    severity: "info"
+    kind: null
+    rule: null
+- name: highest levels
+  record: '{"@timestamp": "2026-01-05T10:02:00.000Z", "id": "1767607200.12", "agent": {"id": "001", "name": "web-01", "ip": "192.0.2.20"}, "manager": {"name": "wazuh.manager"}, "rule": {"id": "100001", "level": 15, "description": "Example of an attack", "groups": ["local"], "firedtimes": 1}, "location": "/var/log/auth.log"}'
+  fields:
+    severity: "critical"
+    kind: null
+- name: login to a mail server
+  record: '{"@timestamp": "2026-01-05T10:14:00.000Z", "id": "1767607200.14", "agent": {"id": "001", "name": "web-01", "ip": "192.0.2.20"}, "rule": {"id": "9701", "level": 3, "description": "Dovecot Authentication Success.", "groups": ["dovecot", "authentication_success"], "firedtimes": 1, "mitre": {"id": ["T1078"]}}, "predecoder": {"hostname": "mail-01", "program_name": "dovecot"}, "full_log": "Jan  5 10:14:00 mail-01 dovecot: imap-login: Login: user=<jkim>, method=PLAIN, rip=192.0.2.10, lip=192.0.2.20, mpid=9147, TLS"}'
+  fields:
+    kind: "login_succeeded"
+    host: "mail-01"
+    user: "jkim"
+    src_ip: "192.0.2.10"
+- name: page without permission
+  record: '{"@timestamp": "2026-01-05T10:15:00.000Z", "id": "1767607200.15", "agent": {"id": "001", "name": "web-01", "ip": "192.0.2.20"}, "rule": {"id": "30305", "level": 5, "description": "Apache: Attempt to access forbidden file or directory.", "groups": ["apache", "web", "access_denied"], "firedtimes": 1}, "data": {"srcip": "203.0.113.5", "srcport": "40112"}}'
+  fields:
+    kind: "web_error"
+    rule: "web-access-denied"
+- name: scan of a service
+  record: '{"@timestamp": "2026-01-05T10:16:00.000Z", "id": "1767607200.16", "agent": {"id": "001", "name": "web-01", "ip": "192.0.2.20"}, "rule": {"id": "5706", "level": 6, "description": "sshd: insecure connection attempt (scan).", "groups": ["syslog", "sshd", "recon"], "firedtimes": 1, "mitre": {"id": ["T1021.004"]}}, "data": {"srcip": "203.0.113.5", "srcport": "40113"}, "predecoder": {"hostname": "web-01", "program_name": "sshd"}}'
+  fields:
+    kind: "network_alert"
+    rule: "scan"
+    techniques: ["T1021.004"]
+- name: malware
+  record: '{"@timestamp": "2026-01-05T10:17:00.000Z", "id": "1767607200.17", "agent": {"id": "001", "name": "web-01", "ip": "192.0.2.20"}, "rule": {"id": "52502", "level": 8, "description": "ClamAV: Virus detected", "groups": ["clamd", "freshclam", "virus"], "firedtimes": 1}}'
+  fields:
+    kind: "malware_detected"
+    rule: "malware"
+    severity: "medium"
+- name: no level
+  record: '{"id":"1767607200.13","agent":{"name":"web-01"}}'
+  status: missing_required
+- name: a line of a log
+  record: 'Jan  5 10:00:00 web-01 sshd[1]: Failed password for jkim'
+  status: malformed

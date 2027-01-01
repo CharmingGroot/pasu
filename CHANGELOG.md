@@ -100,6 +100,10 @@ All notable changes to pasu are documented here. The format follows
   a person signs in and every six hours, and sends nothing about the person.
 - **The event list opens with the counts of its filter.** With a filter on, the
   connectors and kinds of all events were there for a moment.
+- **`pasu-server` reads Wazuh alerts.** The connector bundle `wazuh` takes the
+  lines of `alerts.json`, names logins, repeated failures, web scans and
+  attacks, network alerts, changed files and malware, and has a rule for a
+  login after repeated failures and one for a web attack after a scan.
 - **A new `pasu-server` has an account to start with.** It is `admin` with the
   password `admin1234`. A server with `behind_tls_proxy: true` does not get it.
   Replace the password in the menu of the app.

@@ -1,0 +1,6 @@
+# Alerts of Wazuh as it writes them to alerts.json, one JSON object per line.
+name: wazuh
+version: "1"
+group: external
+records: lines
+event_id: /id

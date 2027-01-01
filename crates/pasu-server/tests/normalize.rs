@@ -15,11 +15,12 @@ const RECEIVED_AT: i64 = 1_767_614_400_000;
 /// 2026-01-05T10:00:00Z
 const TEN: i64 = 1_767_607_200_000;
 
-const BUNDLES: [&str; 4] = [
+const BUNDLES: [&str; 5] = [
     "generic-alert",
     "agent-activity",
     "pasu-decisions",
     "otel-agent",
+    "wazuh",
 ];
 
 fn shipped(name: &str) -> PathBuf {

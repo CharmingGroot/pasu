@@ -1,0 +1,42 @@
+# Decides kind, rule, techniques and severity from the fields of normalize.yaml.
+# The groups of a Wazuh rule say what it is about.
+mapper:
+  schema: {name: event, version: 1}
+  classifiers:
+    - from: groups
+      fields: [kind, rule]
+      rules:
+        - pattern: '"(authentication_failures|multiple_authentication_failures)"'
+          values: {kind: repeated_login_failures, rule: repeated-login-failures}
+        - pattern: '"(authentication_failed|invalid_login|win_authentication_failed)"'
+          values: {kind: login_failed, rule: failed-login}
+        - pattern: '"authentication_success"'
+          values: {kind: login_succeeded, rule: successful-login}
+        - pattern: '"(sudo|su)"'
+          values: {kind: privilege_use, rule: privilege-use}
+        - pattern: '"web_scan"'
+          values: {kind: web_scan, rule: web-scan}
+        # Also in the group `attack`, though most of them are missing pages.
+        - when: {field: message, matches: '(?i)^web server [45]00 error code'}
+          values: {kind: web_error, rule: web-error}
+        - pattern: '"web".*"attack"'
+          values: {kind: web_attack, rule: web-attack}
+        - pattern: '"web".*"access_denied"'
+          values: {kind: web_error, rule: web-access-denied}
+        - pattern: '"recon"'
+          values: {kind: network_alert, rule: scan}
+        - pattern: '"(ids|suricata)"'
+          values: {kind: network_alert, rule: network-sensor}
+        - pattern: '"(syscheck|syscheck_file)"'
+          values: {kind: file_changed, rule: file-integrity}
+        - pattern: '"(rootcheck|virus|malware)"'
+          when: {field: level, gte: 7}
+          values: {kind: malware_detected, rule: malware}
+  rules:
+    - {target: techniques, from: technique_ids}
+    # The levels as the dashboard of Wazuh groups them, with info for 0 to 3.
+    - {target: severity, constant: critical, when: {field: level, gte: 15}}
+    - {target: severity, constant: high, when: {field: level, gte: 12}}
+    - {target: severity, constant: medium, when: {field: level, gte: 7}}
+    - {target: severity, constant: low, when: {field: level, gte: 4}}
+    - {target: severity, constant: info, when: {field: level, gte: 0}}
