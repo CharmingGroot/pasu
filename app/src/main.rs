@@ -3,6 +3,7 @@
 mod api;
 mod data;
 mod graph;
+mod groups;
 mod layout;
 mod map;
 mod motion;

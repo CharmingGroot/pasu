@@ -1,15 +1,15 @@
 //! Incidents: which results belong to one, and its states.
 
-use std::collections::BTreeMap;
+use std::collections::btree_map::{BTreeMap, Entry};
 
 use serde::de::DeserializeOwned;
 use serde::Serialize;
 
 use super::search::{bind, incident_condition};
-use super::{count, numbered, Bars, Error, Page, Store, Transaction};
+use super::{count, numbered, Bars, Error, Page, Statement, Store, Transaction};
 use crate::event::{Event, Millis, Severity};
 use crate::incident::{
-    Actor, By, Change, Incident, Named, State, Step, Verdict, JOIN_WITHIN, NAMED,
+    Actor, By, Change, Group, Incident, Named, State, Step, Verdict, FEW, JOIN_WITHIN, NAMED,
 };
 use crate::run::RunState;
 use crate::search::Search;
@@ -60,6 +60,10 @@ pub struct IncidentFilter {
     pub kinds: Vec<String>,
     /// The state of the last playbook, or `None` for an incident without one.
     pub runs: Vec<Option<RunState>>,
+    /// The rule that found it last, by which it goes.
+    pub rule: Option<String>,
+    /// Leaves out those that were resolved before.
+    pub resolved_since: Option<Millis>,
     pub search: Option<Search>,
     /// The most severe first, and of those the one with the newest event.
     /// There is only a first page then.
@@ -70,9 +74,57 @@ pub struct IncidentFilter {
 const RANK: &str = "CASE severity WHEN 'critical' THEN 4 WHEN 'high' THEN 3
     WHEN 'medium' THEN 2 WHEN 'low' THEN 1 ELSE 0 END";
 
+/// The rule that found an incident last.
+const RULE: &str = "coalesce((SELECT rule FROM incident_finding AS part
+    JOIN finding ON finding.number=part.finding WHERE part.incident=incident.number
+    GROUP BY rule ORDER BY min(finding.number) DESC LIMIT 1),'')";
+
+/// The state of the last playbook.
+const RUN: &str = "coalesce((SELECT run.state FROM run WHERE run.incident=incident.number
+    ORDER BY run.number DESC LIMIT 1),'none')";
+
+const COLUMNS: &str = "number,entity,severity,state,state_since,verdict,first_at,last_at,
+    opened_at,previous,(SELECT count(*) FROM incident_event WHERE incident=number)";
+
 impl IncidentFilter {
+    /// What a row of `incident` must fulfil, for another condition to follow.
+    fn condition(&self) -> Result<String, Error> {
+        let mut only = self.state.map_or("", |_| "state=?3 AND ").to_owned();
+        only.extend(self.lists()?.into_iter().map(|(_, condition, _)| condition));
+        if self.rule.is_some() {
+            only += &format!("{RULE}=?8 AND ");
+        }
+        if self.resolved_since.is_some() {
+            only += "(state<>'resolved' OR state_since>=?9) AND ";
+        }
+        if let Some(search) = &self.search {
+            only += &incident_condition(search);
+        }
+        Ok(only)
+    }
+
+    /// Gives the condition its values.
+    fn bind(&self, rows: &mut Statement<'_>) -> Result<(), Error> {
+        if let Some(state) = self.state {
+            rows.bind((3, text(&state)?.as_str()))?;
+        }
+        for (place, _, values) in self.lists()? {
+            rows.bind((place, values.as_str()))?;
+        }
+        if let Some(rule) = &self.rule {
+            rows.bind((8, rule.as_str()))?;
+        }
+        if let Some(since) = self.resolved_since {
+            rows.bind((9, since))?;
+        }
+        match &self.search {
+            Some(search) => bind(rows, search, true),
+            None => Ok(()),
+        }
+    }
+
     /// The number of the value, the condition that reads it and the value.
-    fn lists(&self) -> Result<Vec<(usize, &'static str, String)>, Error> {
+    fn lists(&self) -> Result<Vec<(usize, String, String)>, Error> {
         let runs: Vec<_> = self
             .runs
             .iter()
@@ -81,25 +133,24 @@ impl IncidentFilter {
         let mut lists = vec![
             (
                 4,
-                "severity IN (SELECT value FROM json_each(?4)) AND ",
+                "severity IN (SELECT value FROM json_each(?4)) AND ".to_owned(),
                 serde_json::to_string(&self.severity)?,
             ),
             (
                 5,
-                "verdict IN (SELECT value FROM json_each(?5)) AND ",
+                "verdict IN (SELECT value FROM json_each(?5)) AND ".to_owned(),
                 serde_json::to_string(&self.verdicts)?,
             ),
             (
                 6,
                 "EXISTS(SELECT 1 FROM incident_part AS part WHERE part.incident=incident.number
-                     AND field='kind' AND value IN (SELECT value FROM json_each(?6))) AND ",
+                     AND field='kind' AND value IN (SELECT value FROM json_each(?6))) AND "
+                    .to_owned(),
                 serde_json::to_string(&self.kinds)?,
             ),
             (
                 7,
-                "coalesce((SELECT run.state FROM run WHERE run.incident=incident.number
-                     ORDER BY run.number DESC LIMIT 1),'none')
-                     IN (SELECT value FROM json_each(?7)) AND ",
+                format!("{RUN} IN (SELECT value FROM json_each(?7)) AND "),
                 serde_json::to_string(&runs)?,
             ),
         ];
@@ -464,12 +515,7 @@ impl Store {
     }
 
     pub fn incidents(&self, page: Page, wanted: &IncidentFilter) -> Result<Vec<Incident>, Error> {
-        let lists = wanted.lists()?;
-        let mut only = wanted.state.map_or("", |_| "state=?3 AND ").to_owned();
-        only.extend(lists.iter().map(|(_, condition, _)| *condition));
-        if let Some(search) = &wanted.search {
-            only += &incident_condition(search);
-        }
+        let only = wanted.condition()?;
         let listed = if wanted.worst_first {
             // Chosen before anything is counted for them.
             let worst = format!("{RANK} DESC,last_at DESC,number DESC");
@@ -480,21 +526,93 @@ impl Store {
         } else {
             only + &page.sql("number")
         };
-        let mut rows = self.db.prepare(format!(
-            "SELECT number,entity,severity,state,state_since,verdict,first_at,last_at,opened_at,
-                 previous,(SELECT count(*) FROM incident_event WHERE incident=number)
-             FROM incident WHERE {listed}"
-        ))?;
+        let mut rows = self
+            .db
+            .prepare(format!("SELECT {COLUMNS} FROM incident WHERE {listed}"))?;
         page.bind(&mut rows)?;
-        if let Some(state) = wanted.state {
-            rows.bind((3, text(&state)?.as_str()))?;
+        wanted.bind(&mut rows)?;
+        self.listed(&mut rows)
+    }
+
+    /// Every incident that is wanted, counted by state and rule.
+    pub fn incident_groups(&self, wanted: &IncidentFilter) -> Result<Vec<Group>, Error> {
+        let mut rows = self.db.prepare(format!(
+            "SELECT number,state,severity,last_at,{RULE},{RUN} FROM incident
+             WHERE {}1 ORDER BY number",
+            wanted.condition()?
+        ))?;
+        wanted.bind(&mut rows)?;
+        let mut groups: BTreeMap<(String, String), (Group, Vec<i64>)> = BTreeMap::new();
+        while rows.next()? == sqlite::State::Row {
+            let (state, rule): (String, String) = (rows.read(1)?, rows.read(4)?);
+            let (group, numbers) = match groups.entry((rule, state)) {
+                Entry::Occupied(known) => known.into_mut(),
+                Entry::Vacant(new) => {
+                    let (rule, state) = new.key();
+                    let group = Group {
+                        state: value(state)?,
+                        rule: rule.clone(),
+                        count: 0,
+                        severities: BTreeMap::new(),
+                        runs: BTreeMap::new(),
+                        last_at: Millis::MIN,
+                        newest: 0,
+                        targets: BTreeMap::new(),
+                        incidents: Vec::new(),
+                    };
+                    new.insert((group, Vec::new()))
+                }
+            };
+            group.newest = rows.read(0)?;
+            group.count += 1;
+            group.last_at = group.last_at.max(rows.read(3)?);
+            let severity = value(&rows.read::<String, _>(2)?)?;
+            *group.severities.entry(severity).or_default() += 1;
+            let run: String = rows.read(5)?;
+            if run != "none" {
+                *group.runs.entry(value(&run)?).or_default() += 1;
+            }
+            numbers.push(group.newest);
         }
-        for (place, _, values) in &lists {
-            rows.bind((*place, values.as_str()))?;
+        let mut few = self.db.prepare(format!(
+            "SELECT {COLUMNS} FROM incident
+             WHERE number IN (SELECT value FROM json_each(?)) ORDER BY number DESC"
+        ))?;
+        let mut parts = self.db.prepare(
+            "SELECT field,value,total FROM (
+                 SELECT field,value,count(*) OVER (PARTITION BY field) AS total,
+                     row_number() OVER (PARTITION BY field ORDER BY sum(events) DESC,value)
+                         AS place
+                 FROM incident_part
+                 WHERE incident IN (SELECT value FROM json_each(?1)) AND field<>'kind'
+                 GROUP BY field,value)
+             WHERE place<=?2 ORDER BY field,place",
+        )?;
+        let mut found = Vec::new();
+        for (mut group, numbers) in groups.into_values() {
+            let few_of_them = numbers.len() <= FEW;
+            let numbers = serde_json::to_string(&numbers)?;
+            if few_of_them {
+                few.reset()?;
+                few.bind((1, numbers.as_str()))?;
+                group.incidents = self.listed(&mut few)?;
+            } else {
+                parts.reset()?;
+                parts.bind((1, numbers.as_str()))?;
+                parts.bind((2, count(NAMED)))?;
+                while parts.next()? == sqlite::State::Row {
+                    let named = group.targets.entry(parts.read(0)?).or_default();
+                    named.values.push(parts.read(1)?);
+                    named.count = parts.read(2)?;
+                }
+            }
+            found.push(group);
         }
-        if let Some(search) = &wanted.search {
-            bind(&mut rows, search, true)?;
-        }
+        Ok(found)
+    }
+
+    /// The incidents of a statement that reads [`COLUMNS`].
+    fn listed(&self, rows: &mut Statement<'_>) -> Result<Vec<Incident>, Error> {
         let mut rules = self.db.prepare(
             "SELECT rule FROM incident_finding JOIN finding ON number=finding
              WHERE incident=? GROUP BY rule ORDER BY min(number)",

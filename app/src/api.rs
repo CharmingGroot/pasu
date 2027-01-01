@@ -115,10 +115,24 @@ pub enum Resource {
         verdict: Option<String>,
         /// Words to find.
         q: Option<String>,
+        /// The rule that they go by.
+        rule: Option<String>,
+        /// Leaves out those that were resolved before.
+        period: Option<Period>,
         /// The most severe first instead of the newest, without `before`.
         worst_first: bool,
         before: Option<i64>,
         limit: u32,
+    },
+    /// All incidents by state and rule, without those resolved before the period.
+    Groups {
+        /// As for a list of them.
+        severity: Option<String>,
+        kind: Option<String>,
+        run: Option<String>,
+        verdict: Option<String>,
+        q: Option<String>,
+        period: Period,
     },
     /// How many events of a period are found.
     Flows {
@@ -166,6 +180,8 @@ impl Resource {
             run: None,
             verdict: None,
             q: None,
+            rule: None,
+            period: None,
             worst_first: false,
             before: None,
             limit,
@@ -518,6 +534,32 @@ pub struct Incident {
     pub run: Option<Progress>,
 }
 
+/// Incidents of one state that go by the same rule.
+#[derive(Clone, PartialEq, Deserialize)]
+pub struct Group {
+    pub state: State,
+    pub rule: String,
+    pub count: i64,
+    pub severities: BTreeMap<String, i64>,
+    /// How many there are whose last playbook is in each state.
+    pub runs: BTreeMap<RunState, i64>,
+    pub last_at: i64,
+    /// The highest number of them.
+    pub newest: i64,
+    /// What they are about. Empty when `incidents` says it.
+    pub targets: BTreeMap<String, Named>,
+    /// All of them if there are only a few, otherwise none.
+    pub incidents: Vec<Incident>,
+}
+
+impl Group {
+    /// The highest severity of them.
+    pub fn worst(&self) -> Option<&str> {
+        let all = self.severities.keys().map(String::as_str);
+        all.max_by_key(|id| crate::names::severity(id).1)
+    }
+}
+
 /// The first values of a field, and how many there are.
 #[derive(Clone, PartialEq, Eq, Hash, Deserialize)]
 pub struct Named {
@@ -580,7 +622,7 @@ pub struct Held {
     pub reason: String,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum RunState {
     Running,

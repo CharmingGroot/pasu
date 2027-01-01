@@ -53,6 +53,10 @@ pub fn Status() -> impl IntoView {
         if event.key() == "Escape" && !shared.filtering.get_untracked() {
             if open.get_untracked().is_some() {
                 open.set(None);
+            } else if wide.get_untracked() == Some(Region::Incidents)
+                && shared.group.get_untracked().is_some()
+            {
+                shared.group.set(None);
             } else {
                 wide.set(None);
             }

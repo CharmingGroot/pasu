@@ -127,6 +127,7 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/v1/findings", get(findings))
         .route("/v1/findings/{number}", get(finding))
         .route("/v1/incidents", get(incidents))
+        .route("/v1/incidents/groups", get(incident_groups))
         .route(
             "/v1/incidents/{number}",
             get(one_incident).patch(change_incident),
@@ -218,7 +219,9 @@ struct List {
     verdict: Option<String>,
     /// The state of the last playbook, or `none`.
     run: Option<String>,
-    /// Only events since then.
+    /// The rule that found an incident last.
+    rule: Option<String>,
+    /// Only events since then, and only incidents that were not resolved before.
     period: Option<Period>,
     /// Words to find.
     q: Option<String>,
@@ -671,22 +674,47 @@ async fn incidents(
         }
         _ => list.page()?,
     };
+    let wanted = IncidentFilter {
+        search: list.search(&app)?,
+        worst_first,
+        ..incident_filter(&list)?
+    };
+    let rows = stored(&app, move |store| store.incidents(page, &wanted)).await?;
+    Ok(Json(rows).into_response())
+}
+
+/// All incidents that are wanted, by state and rule.
+async fn incident_groups(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    Query(list): Query<List>,
+) -> Result<Response, Failure> {
+    authorize(&app, &headers).await?;
+    let wanted = IncidentFilter {
+        search: search(&app, list.q.as_deref())?,
+        ..incident_filter(&list)?
+    };
+    let groups = stored(&app, move |store| store.incident_groups(&wanted)).await?;
+    Ok(Json(groups).into_response())
+}
+
+/// What a list of incidents is narrowed to, without the words.
+fn incident_filter(list: &List) -> Result<IncidentFilter, Failure> {
     let runs = several::<String>(list.run.as_deref())?;
     let runs = runs.iter().map(|run| match run.as_str() {
         "none" => Ok(vec![None]),
         state => Ok(several(Some(state))?.into_iter().map(Some).collect()),
     });
-    let wanted = IncidentFilter {
+    Ok(IncidentFilter {
         state: list.state,
         severity: several(list.severity.as_deref())?,
         verdicts: several(list.verdict.as_deref())?,
         kinds: several(list.kind.as_deref())?,
         runs: runs.collect::<Result<Vec<Vec<_>>, Failure>>()?.concat(),
-        search: list.search(&app)?,
-        worst_first,
-    };
-    let rows = stored(&app, move |store| store.incidents(page, &wanted)).await?;
-    Ok(Json(rows).into_response())
+        rule: list.rule.clone(),
+        resolved_since: list.period.map(|period| period.bars(log::now()).since),
+        ..IncidentFilter::default()
+    })
 }
 
 const NO_INCIDENT: Failure = Failure(StatusCode::NOT_FOUND, "no such incident");

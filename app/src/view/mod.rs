@@ -49,6 +49,15 @@ pub enum Page {
     Setup,
 }
 
+/// Stays while one of its incidents is looked at.
+#[derive(Clone, PartialEq)]
+pub struct OpenGroup {
+    pub state: State,
+    pub rule: String,
+    /// How many incidents are asked for.
+    pub limit: u32,
+}
+
 /// What all screens read.
 #[derive(Clone, Copy)]
 pub struct Shared {
@@ -84,6 +93,8 @@ pub struct Shared {
     pub incident: RwSignal<Option<i64>>,
     /// The incident that was left, whose row the keys go on from.
     pub left: RwSignal<Option<i64>>,
+    /// The group of incidents that is open.
+    pub group: RwSignal<Option<OpenGroup>>,
     /// The asset that is open.
     pub asset: RwSignal<Option<i64>>,
 }
@@ -120,6 +131,7 @@ impl Shared {
             state: RwSignal::new(State::Waiting),
             incident: RwSignal::new(None),
             left: RwSignal::new(None),
+            group: RwSignal::new(None),
             asset: RwSignal::new(None),
         }
     }
@@ -184,6 +196,7 @@ impl Shared {
 
     pub fn show_incidents(self, state: State) {
         self.in_incidents.clear();
+        self.group.set(None);
         self.state.set(state);
         self.incident.set(None);
         self.page.set(Page::Incidents);

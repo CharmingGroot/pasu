@@ -239,8 +239,7 @@ pub async fn run(plan: Plan, backups: Arc<Backups>, mut stop: watch::Receiver<bo
     let mut not_before = 0;
     while !*stop.borrow() {
         let now = log::now();
-        let due = look(&plan, &backups, now).max(not_before);
-        backups.change(|status| status.next_at = due);
+        let due = look(&plan, &backups, now, not_before);
         if due <= now {
             backups.change(|status| status.running_since = Some(now));
             let started = Instant::now();
@@ -259,7 +258,7 @@ pub async fn run(plan: Plan, backups: Arc<Backups>, mut stop: watch::Receiver<bo
                 Ok(()) => 0,
                 Err(_) => now.saturating_add(RETRY),
             };
-            finish(&plan, &backups, result, started.elapsed());
+            finish(&plan, &backups, result, started.elapsed(), not_before);
             continue;
         }
         tokio::select! {
@@ -269,23 +268,30 @@ pub async fn run(plan: Plan, backups: Arc<Backups>, mut stop: watch::Receiver<bo
     }
 }
 
-/// Returns when the next copy is due.
-fn look(plan: &Plan, backups: &Backups, now: Millis) -> Millis {
+/// Returns when the next copy is due, which is not before `not_before`.
+fn look(plan: &Plan, backups: &Backups, now: Millis, not_before: Millis) -> Millis {
     // Without an answer, a copy is tried, and says what is wrong.
     let copies = plan.copies().unwrap_or_default();
+    let due = plan.due(&copies, now).max(not_before);
     backups.change(|status| {
+        status.next_at = due;
         status.count = copies.len();
         status.last = copies.first().map(|copy| Last {
             at: copy.at,
             bytes: copy.bytes,
         });
     });
-    plan.due(&copies, now)
+    due
 }
 
-fn finish(plan: &Plan, backups: &Backups, result: Result<(), Failure>, took: Duration) {
-    let now = log::now();
-    look(plan, backups, now);
+fn finish(
+    plan: &Plan,
+    backups: &Backups,
+    result: Result<(), Failure>,
+    took: Duration,
+    not_before: Millis,
+) {
+    look(plan, backups, log::now(), not_before);
     match &result {
         Ok(()) => {
             let bytes = backups.status().and_then(|status| status.last);
