@@ -59,6 +59,7 @@ impl Server {
                     token: Token::new(TOKEN).unwrap(),
                     silent_after: None,
                     actions: None,
+                    added: false,
                 };
                 (name.to_owned(), source)
             })

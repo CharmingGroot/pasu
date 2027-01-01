@@ -7,8 +7,9 @@ use super::{
     Deserialize, Failure, HeaderMap, IntoResponse, Json, Path, Response, State, StatusCode,
     UNAVAILABLE,
 };
-use crate::change::{self, Refused, Wanted};
+use crate::change::{self, New, Refused, Wanted};
 use crate::normalize::Connector;
+use crate::token::Token;
 
 /// Revisions that a list has.
 const MAX_REVISIONS: usize = 100;
@@ -44,6 +45,7 @@ pub(super) async fn setup(
                 "assets": connector.assets().is_some(),
                 "kinds": connector.kinds(),
                 "actions": connector.actions().keys().collect::<Vec<_>>(),
+                "added": source.added,
                 "has_address": source.actions.is_some(),
                 "files": connector.files().texts().keys().collect::<Vec<_>>(),
                 "revision": revisions.remove(name),
@@ -113,7 +115,8 @@ struct Draft {
     files: BTreeMap<String, String>,
 }
 
-/// Says what a changed bundle would do. Nothing is stored.
+/// Says what a changed bundle would do, or that of a connector which is not
+/// there yet. Nothing is stored.
 pub(super) async fn check(
     State(app): State<Arc<App>>,
     headers: HeaderMap,
@@ -121,7 +124,6 @@ pub(super) async fn check(
     body: Bytes,
 ) -> Result<Response, Failure> {
     authorize(&app, &headers).await?;
-    connector(&app, &name)?;
     let Draft { files } = read_body(&body)?;
     let checked = blocking(move || {
         let setup = app.current.get();
@@ -143,7 +145,6 @@ pub(super) async fn apply(
     body: Bytes,
 ) -> Result<Response, Failure> {
     let caller = caller(&app, &headers).await?;
-    connector(&app, &name)?;
     let (wanted, note): (Wanted, _) = read_noted(&body)?;
     let by = caller.by(note);
     let connector = name.clone();
@@ -151,35 +152,116 @@ pub(super) async fn apply(
     let applied =
         blocking(move || change::apply(&to.current, &to.store, &name, wanted, &by, log::now()))
             .await?;
-    let refused = |status, body: serde_json::Value| Ok((status, Json(body)).into_response());
-    match applied {
-        Ok(revision) => {
-            log::info(
-                "bundle changed",
-                json!({"connector": connector, "revision": revision.number,
-                    "files": revision.changed}),
-            );
-            app.correlate.notify_one();
-            app.respond.notify_one();
-            let place = format!("/v1/connectors/{connector}/revisions/{}", revision.number);
-            let headers = [(header::LOCATION, place)];
-            Ok((StatusCode::CREATED, headers, Json(revision)).into_response())
-        }
-        Err(Refused::Problems(problems)) => refused(
+    let revision = match applied {
+        Ok(revision) => revision,
+        Err(error) => return refused(error),
+    };
+    log::info(
+        "bundle changed",
+        json!({"connector": connector, "revision": revision.number, "files": revision.changed}),
+    );
+    in_use(&app);
+    let place = format!("/v1/connectors/{connector}/revisions/{}", revision.number);
+    Ok(created(place, revision))
+}
+
+/// What waits for rules and playbooks looks at the new ones.
+fn in_use(app: &App) {
+    app.correlate.notify_one();
+    app.respond.notify_one();
+}
+
+fn created(place: String, body: impl serde::Serialize) -> Response {
+    let headers = [(header::LOCATION, place)];
+    (StatusCode::CREATED, headers, Json(body)).into_response()
+}
+
+fn refused(error: Refused) -> Result<Response, Failure> {
+    let conflict = |reason| Err(Failure(StatusCode::CONFLICT, reason));
+    let (status, body) = match error {
+        Refused::Problems(problems) => (
             StatusCode::UNPROCESSABLE_ENTITY,
             json!({"error": "the bundle cannot be used", "problems": problems}),
         ),
-        Err(Refused::Automatic(playbooks)) => refused(
+        Refused::Automatic(playbooks) => (
             StatusCode::CONFLICT,
             json!({"error": "playbooks would start without a person", "automatic": playbooks}),
         ),
-        Err(Refused::Changed) => Err(Failure(
-            StatusCode::CONFLICT,
-            "the bundle was changed by somebody else",
-        )),
-        Err(Refused::Store(error)) => {
+        Refused::Changed => return conflict("the bundle was changed by somebody else"),
+        Refused::Taken => return conflict("a connector has this name"),
+        Refused::Configured => return conflict("the connector is in the configuration file"),
+        Refused::Unknown => return Err(NO_CONNECTOR),
+        Refused::Store(error) => {
             log::error("storage failed", json!({"error": error.to_string()}));
-            Err(UNAVAILABLE)
+            return Err(UNAVAILABLE);
         }
+    };
+    Ok((status, Json(body)).into_response())
+}
+
+fn new_token() -> Result<(String, Token), Failure> {
+    Token::random().map_err(|error| {
+        log::error("no random numbers", json!({"error": error}));
+        Failure(StatusCode::INTERNAL_SERVER_ERROR, "the request failed")
+    })
+}
+
+/// Adds a connector. Only this answer has its token.
+pub(super) async fn add(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Result<Response, Failure> {
+    let caller = caller(&app, &headers).await?;
+    let (wanted, note): (New, _) = read_noted(&body)?;
+    let by = caller.by(note);
+    let (secret, token) = new_token()?;
+    let to = Arc::clone(&app);
+    let added =
+        blocking(move || change::add(&to.current, &to.store, wanted, &token, &by, log::now()));
+    let (name, revision) = match added.await? {
+        Ok(added) => added,
+        Err(error) => return refused(error),
+    };
+    log::info("a connector was added", json!({"connector": name}));
+    in_use(&app);
+    let place = format!("/v1/connectors/{name}");
+    let body = json!({"id": name, "revision": revision, "token": secret});
+    Ok(created(place, body))
+}
+
+/// Gives an added connector another token. Only this answer has it.
+pub(super) async fn replace_token(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    Path(name): Path<String>,
+) -> Result<Response, Failure> {
+    authorize(&app, &headers).await?;
+    let (secret, token) = new_token()?;
+    let connector = name.clone();
+    let replaced = blocking(move || change::replace_token(&app.current, &app.store, &name, &token));
+    if let Err(error) = replaced.await? {
+        return refused(error);
     }
+    log::info(
+        "the token of a connector was replaced",
+        json!({"connector": connector}),
+    );
+    Ok((StatusCode::CREATED, Json(json!({"token": secret}))).into_response())
+}
+
+pub(super) async fn remove(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    Path(name): Path<String>,
+) -> Result<Response, Failure> {
+    let by = caller(&app, &headers).await?.by(None);
+    let (to, connector) = (Arc::clone(&app), name.clone());
+    let removed = blocking(move || change::remove(&to.current, &to.store, &name, &by, log::now()));
+    if let Err(error) = removed.await? {
+        return refused(error);
+    }
+    log::info("a connector was removed", json!({"connector": connector}));
+    in_use(&app);
+    Ok(StatusCode::NO_CONTENT.into_response())
 }

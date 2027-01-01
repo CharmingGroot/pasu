@@ -84,6 +84,16 @@ struct Server(Arc<App>);
 impl Server {
     async fn send(&self, path: &str, token: &str, body: Option<Value>) -> (StatusCode, Value) {
         let method = if body.is_some() { "POST" } else { "GET" };
+        self.request(method, path, token, body).await
+    }
+
+    async fn request(
+        &self,
+        method: &str,
+        path: &str,
+        token: &str,
+        body: Option<Value>,
+    ) -> (StatusCode, Value) {
         let body = body.map(|body| body.to_string()).unwrap_or_default();
         let request = Request::builder()
             .method(method)
@@ -94,7 +104,11 @@ impl Server {
         let response = router(Arc::clone(&self.0)).oneshot(request).await.unwrap();
         let status = response.status();
         let bytes = to_bytes(response.into_body(), usize::MAX).await.unwrap();
-        (status, serde_json::from_slice(&bytes).unwrap())
+        let body = match &bytes[..] {
+            [] => Value::Null,
+            bytes => serde_json::from_slice(bytes).unwrap(),
+        };
+        (status, body)
     }
 
     async fn get(&self, path: &str) -> Value {
@@ -501,6 +515,15 @@ async fn settings_need_the_token_of_the_api() {
             let (status, _) = server.send(path, token, None).await;
             assert_eq!(status, StatusCode::UNAUTHORIZED, "{path}");
         }
+        for (method, path) in [
+            ("POST", "/v1/connectors"),
+            ("DELETE", ONE),
+            ("POST", &format!("{ONE}/token")),
+        ] {
+            let body = Some(json!({"files": {}}));
+            let (status, _) = server.request(method, path, token, body).await;
+            assert_eq!(status, StatusCode::UNAUTHORIZED, "{method} {path}");
+        }
         for path in ["checks", "revisions"] {
             let body = Some(json!({"base": 1, "files": {}}));
             let (status, _) = server.send(&format!("{ONE}/{path}"), token, body).await;
@@ -514,4 +537,188 @@ async fn settings_need_the_token_of_the_api() {
     ] {
         assert_eq!(server.send(path, API, None).await.0, StatusCode::NOT_FOUND);
     }
+}
+
+/// The shipped bundle under another name, without what only one bundle can
+/// have.
+fn another(name: &str) -> Value {
+    let shipped = Path::new(env!("CARGO_MANIFEST_DIR")).join("connectors");
+    let files = Files::open(&shipped.join(NAME)).unwrap();
+    let files = files.texts().iter().filter(|(path, _)| !path.contains('/'));
+    let text = |text: &str| text.replace(&format!("name: {NAME}"), &format!("name: {name}"));
+    let files = files.map(|(path, one)| (path.clone(), text(one).into()));
+    json!({"files": files.collect::<serde_json::Map<_, _>>()})
+}
+
+const ADD: &str = "/v1/connectors";
+const MORE: &str = "/v1/connectors/more";
+
+fn alert(id: &str) -> Value {
+    json!({"id": id, "message": "Failed login", "source_ip": "192.0.2.7"})
+}
+
+#[tokio::test]
+async fn a_connector_is_added_while_the_server_runs() {
+    let place = Place::new();
+    let server = place.server();
+    let checks = format!("{MORE}/checks");
+    let (status, check) = server.send(&checks, API, Some(another("more"))).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(check["problems"], json!([]), "{check}");
+    assert_eq!(server.send(MORE, API, None).await.0, StatusCode::NOT_FOUND);
+
+    let (status, added) = server.send(ADD, API, Some(another("more"))).await;
+    assert_eq!(status, StatusCode::CREATED, "{added}");
+    assert_eq!(added["id"], "more");
+    assert_eq!(added["revision"]["origin"], "program");
+    let token = added["token"].as_str().unwrap();
+    let records = format!("{MORE}/records");
+    for wrong in [API, &API.replace("api", "own")] {
+        let (status, _) = server.send(&records, wrong, Some(alert("a"))).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+    }
+    let (status, _) = server.send(&records, token, Some(alert("a"))).await;
+    assert_eq!(status, StatusCode::OK);
+    let setup = server.get(SETUP).await;
+    let connectors = setup["connectors"].as_array().unwrap();
+    let those = connectors.iter().map(|one| (&one["id"], &one["added"]));
+    let those: Vec<_> = those.collect();
+    assert_eq!(
+        those,
+        [
+            (&json!(NAME), &json!(false)),
+            (&json!("more"), &json!(true))
+        ]
+    );
+    // The token is in no other answer, and not in the database.
+    assert!(!setup.to_string().contains(token));
+    assert!(!server.get(MORE).await.to_string().contains(token));
+    drop(server);
+    let db = fs::read(place.0.path().join("db")).unwrap();
+    let found = |text: &str| db.windows(text.len()).any(|part| part == text.as_bytes());
+    assert!(found("more") && !found(token));
+
+    // It is there after a restart, with the same token.
+    let server = place.server();
+    let (status, _) = server.send(&records, token, Some(alert("b"))).await;
+    assert_eq!(status, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn only_a_usable_bundle_with_a_free_name_is_added() {
+    let place = Place::new();
+    let server = place.server();
+    let (status, _) = server.send(ADD, API, Some(another(NAME))).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    let (status, body) = server.send(ADD, API, Some(another("No Name"))).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(body["problems"][0]["file"], "connector.yaml", "{body}");
+    let (status, _) = server.send(ADD, API, Some(json!({"files": {}}))).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+
+    // A playbook that starts without a person needs an agreement.
+    let mut wanted = another("more");
+    wanted["files"]["playbooks/a.yaml"] =
+        "name: more-a\nwhen: { kinds: { any: [login_failed] } }\n\
+         automatic: { per_hour: 1 }\nsteps: [{ manual: look }]\nverify: { quiet_for: 1h }\n"
+            .into();
+    let (status, body) = server.send(ADD, API, Some(wanted.clone())).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["automatic"][0]["name"], "more-a");
+    assert_eq!(server.send(MORE, API, None).await.0, StatusCode::NOT_FOUND);
+    wanted["automatic"] = json!(["more-a"]);
+    let (status, body) = server.send(ADD, API, Some(wanted)).await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+}
+
+#[tokio::test]
+async fn a_new_token_replaces_the_one_before() {
+    let place = Place::new();
+    let server = place.server();
+    let (_, added) = server.send(ADD, API, Some(another("more"))).await;
+    let new = format!("{MORE}/token");
+    let (status, new) = server.send(&new, API, Some(json!({}))).await;
+    assert_eq!(status, StatusCode::CREATED);
+    let records = format!("{MORE}/records");
+    let tokens = [&added["token"], &new["token"]].map(|token| token.as_str().unwrap().to_owned());
+    let opens = async |server: Server| {
+        for (token, expected) in tokens
+            .iter()
+            .zip([StatusCode::UNAUTHORIZED, StatusCode::OK])
+        {
+            let (status, _) = server.send(&records, token, Some(alert("a"))).await;
+            assert_eq!(status, expected);
+        }
+    };
+    opens(server).await;
+    opens(place.server()).await;
+}
+
+#[tokio::test]
+async fn a_removed_connector_leaves_its_events() {
+    let place = Place::new();
+    let server = place.server();
+    let (_, added) = server.send(ADD, API, Some(another("more"))).await;
+    let token = added["token"].as_str().unwrap().to_owned();
+    let records = format!("{MORE}/records");
+    server.send(&records, &token, Some(alert("a"))).await;
+    step(&server.0.bus, &server.0.current.get().sources).unwrap();
+
+    let gone = server.request("DELETE", MORE, API, None).await;
+    assert_eq!(gone, (StatusCode::NO_CONTENT, Value::Null));
+    let (status, _) = server.request("DELETE", MORE, API, None).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, _) = server.send(&records, &token, Some(alert("b"))).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    assert_eq!(server.kinds(), ["login_failed"]);
+    drop(server);
+
+    // Also after a restart, and the name is free again.
+    let server = place.server();
+    assert_eq!(server.send(MORE, API, None).await.0, StatusCode::NOT_FOUND);
+    let (status, again) = server.send(ADD, API, Some(another("more"))).await;
+    assert_eq!(status, StatusCode::CREATED);
+    assert!(again["revision"]["changed"].as_array().unwrap().len() > 3);
+    let revisions = server.get(&format!("{MORE}/revisions")).await;
+    assert_eq!(revisions.as_array().unwrap().len(), 2, "{revisions}");
+}
+
+#[tokio::test]
+async fn the_configuration_file_keeps_its_connectors() {
+    let place = Place::new();
+    let server = place.server();
+    let (status, _) = server.request("DELETE", ONE, API, None).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    let token = format!("{ONE}/token");
+    let (status, _) = server.send(&token, API, Some(json!({}))).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+
+    // One name cannot have two tokens.
+    server.send(ADD, API, Some(another("more"))).await;
+    drop(server);
+    let more = place.0.path().join("more");
+    fs::create_dir(&more).unwrap();
+    for (path, text) in another("more")["files"].as_object().unwrap() {
+        fs::write(more.join(path), text.as_str().unwrap()).unwrap();
+    }
+    let config = place.0.path().join("server.yaml");
+    let text = fs::read_to_string(&config).unwrap();
+    let configured = text.replace(NAME, "more");
+    fs::write(&config, &configured).unwrap();
+    let Err(reason) = place.start(false) else {
+        panic!("it started");
+    };
+    let expected = "`more` is in the configuration file";
+    assert!(reason.contains(expected), "{reason}");
+
+    // Its directory counts once the added one was removed.
+    fs::write(&config, &text).unwrap();
+    let server = place.server();
+    let (status, _) = server.request("DELETE", MORE, API, None).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    drop(server);
+    fs::write(&config, &configured).unwrap();
+    let setup = place.server().get(SETUP).await;
+    assert_eq!(setup["connectors"][0]["id"], "more");
+    assert_eq!(setup["connectors"][0]["added"], false);
 }

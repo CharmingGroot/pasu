@@ -121,6 +121,9 @@ fn main() -> Result<()> {
                 let Some((revision, files)) = store.revision(&name)? else {
                     continue;
                 };
+                if files.is_empty() {
+                    continue;
+                }
                 let directory = to.join(&name);
                 files
                     .write(&directory)

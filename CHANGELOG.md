@@ -130,6 +130,12 @@ All notable changes to pasu are documented here. The format follows
   `--token-file`; `POST /v1/sessions` returns a token of the session instead.
   The end of the menu shows who is signed in and the version. The database
   moves to schema 9.
+- **Connectors can be added while `pasu-server` runs.** `POST /v1/connectors`
+  takes the files of a bundle and returns the token for its sender, of which
+  only a digest is stored. `POST /v1/connectors/{name}/token` replaces the
+  token and `DELETE /v1/connectors/{name}` stops receiving and keeps the
+  events. Both refuse the connectors of the configuration file. The database
+  moves to schema 11.
 - **Connector bundles can be changed while `pasu-server` runs.** Every bundle
   in use is stored as a revision. `POST /v1/connectors/{name}/checks` names
   what is wrong with a changed one by file and line, and otherwise reads the

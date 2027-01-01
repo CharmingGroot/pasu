@@ -10,10 +10,12 @@ use serde::{Deserialize, Serialize};
 use crate::bus::lock;
 use crate::event::{Millis, Outcome, Raw};
 use crate::incident::By;
+use crate::ingest::Source;
 use crate::normalize::{Connector, ConnectorError, Files};
 use crate::playbook::Automatic;
 use crate::setup::{Current, Problem, Setup};
 use crate::store::{Error, Revision, Store};
+use crate::token::Token;
 use crate::worker;
 
 pub use effects::{Effect, How, Part};
@@ -79,9 +81,25 @@ pub struct Wanted {
     pub automatic: Vec<String>,
 }
 
+/// A connector that is to be added. Its name is in `connector.yaml`.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct New {
+    pub files: BTreeMap<String, String>,
+    /// The playbooks that the person saw would start on their own.
+    #[serde(default)]
+    pub automatic: Vec<String>,
+}
+
 #[derive(Debug)]
 pub enum Refused {
     Problems(Vec<Problem>),
+    /// A connector has the name already.
+    Taken,
+    /// No connector has the name.
+    Unknown,
+    /// Only the configuration file says whether there is this connector.
+    Configured,
     /// Another change came first.
     Changed,
     /// These start without a person, which nobody has agreed to.
@@ -95,7 +113,8 @@ impl From<Error> for Refused {
     }
 }
 
-/// Reads a changed bundle together with those of all other connectors.
+/// Reads a bundle together with those of all other connectors. Without one of
+/// this name yet, it is that of a new connector.
 fn read(
     before: &Setup,
     name: &str,
@@ -110,7 +129,28 @@ fn read(
         Err(ConnectorError::new(Some("connector.yaml"), reason))
     });
     let connector = connector.map_err(|error| vec![Problem::new(name, error)])?;
-    before.with(connector)
+    if before.sources.contains_key(name) {
+        return before.with(connector);
+    }
+    // Nobody knows this one.
+    let (_, token) = Token::random().map_err(|reason| {
+        let error = ConnectorError::new(None, reason);
+        vec![Problem::new(name, error)]
+    })?;
+    adding(before, connector, token)
+}
+
+fn adding(before: &Setup, connector: Connector, token: Token) -> Result<Setup, Vec<Problem>> {
+    let source = Source {
+        connector: std::sync::Arc::new(connector),
+        token,
+        silent_after: None,
+        actions: None,
+        added: true,
+    };
+    before.using(|sources| {
+        sources.insert(source.connector.name().to_owned(), source);
+    })
 }
 
 /// Changes nothing.
@@ -132,10 +172,14 @@ pub fn check(
             })
         }
     };
-    let records = lock(store).last_records(name, MAX_TRIED, MAX_TRIED_BYTES)?;
-    let with = |setup: &Setup| std::sync::Arc::clone(&setup.sources[name].connector);
     let automatic = after.newly_automatic(before);
-    let (trial, touched) = try_out(&with(before), &with(&after), &records);
+    let (trial, touched) = match before.sources.get(name) {
+        Some(old) => {
+            let records = lock(store).last_records(name, MAX_TRIED, MAX_TRIED_BYTES)?;
+            try_out(&old.connector, &after.sources[name].connector, &records)
+        }
+        None => Default::default(),
+    };
     Ok(Check {
         problems: Vec::new(),
         effects: effects::effects(before, &after, &touched),
@@ -212,14 +256,11 @@ pub fn apply(
 ) -> Result<Revision, Refused> {
     let _changing = current.change();
     let before = current.get();
-    let after = read(&before, name, wanted.files).map_err(Refused::Problems)?;
-    let automatic = after.newly_automatic(&before);
-    if automatic
-        .iter()
-        .any(|one| !wanted.automatic.contains(&one.name))
-    {
-        return Err(Refused::Automatic(automatic));
+    if !before.sources.contains_key(name) {
+        return Err(Refused::Unknown);
     }
+    let after = read(&before, name, wanted.files).map_err(Refused::Problems)?;
+    agreed(&before, &after, &wanted.automatic)?;
 
     // Held until the setup is in use: whatever needs the store sees both.
     let mut store = lock(store);
@@ -233,4 +274,97 @@ pub fn apply(
     let revision = store.revision(name)?.ok_or(Refused::Changed)?.0;
     current.replace(after);
     Ok(revision)
+}
+
+/// Whether a person saw every playbook that would start on its own from now on.
+fn agreed(before: &Setup, after: &Setup, seen: &[String]) -> Result<(), Refused> {
+    let automatic = after.newly_automatic(before);
+    if automatic.iter().any(|one| !seen.contains(&one.name)) {
+        return Err(Refused::Automatic(automatic));
+    }
+    Ok(())
+}
+
+/// Stores a new connector and takes its records from now on.
+pub fn add(
+    current: &Current,
+    store: &Mutex<Store>,
+    wanted: New,
+    token: &Token,
+    by: &By,
+    now: Millis,
+) -> Result<(String, Revision), Refused> {
+    let _changing = current.change();
+    let before = current.get();
+    let mut name = String::new();
+    let connector = Files::new(wanted.files).and_then(|files| {
+        name = files.name()?;
+        Connector::read(files)
+    });
+    let connector =
+        connector.map_err(|error| Refused::Problems(vec![Problem::new(&name, error)]))?;
+    if before.sources.contains_key(&name) {
+        return Err(Refused::Taken);
+    }
+    let after = adding(&before, connector, token.clone()).map_err(Refused::Problems)?;
+    agreed(&before, &after, &wanted.automatic)?;
+
+    let mut store = lock(store);
+    let bundle = (&*name, after.sources[&name].connector.files());
+    store.add_connector(bundle, token, by, &after.playbooks.automatic(), now)?;
+    let revision = store.revision(&name)?.ok_or(Refused::Changed)?.0;
+    current.replace(after);
+    Ok((name, revision))
+}
+
+/// The one that was added, as it is in use.
+fn added<'a>(setup: &'a Setup, name: &str) -> Result<&'a Source, Refused> {
+    let source = setup.sources.get(name).ok_or(Refused::Unknown)?;
+    source.added.then_some(source).ok_or(Refused::Configured)
+}
+
+/// From now on only the new token opens the connector.
+pub fn replace_token(
+    current: &Current,
+    store: &Mutex<Store>,
+    name: &str,
+    token: &Token,
+) -> Result<(), Refused> {
+    let _changing = current.change();
+    let before = current.get();
+    let source = Source {
+        token: token.clone(),
+        ..added(&before, name)?.clone()
+    };
+    let after = before
+        .using(|sources| {
+            sources.insert(name.to_owned(), source);
+        })
+        .map_err(Refused::Problems)?;
+    let mut store = lock(store);
+    store.replace_token(name, token)?;
+    current.replace(after);
+    Ok(())
+}
+
+/// Takes no more records of a connector. Its events stay.
+pub fn remove(
+    current: &Current,
+    store: &Mutex<Store>,
+    name: &str,
+    by: &By,
+    now: Millis,
+) -> Result<(), Refused> {
+    let _changing = current.change();
+    let before = current.get();
+    added(&before, name)?;
+    let after = before
+        .using(|sources| {
+            sources.remove(name);
+        })
+        .map_err(Refused::Problems)?;
+    let mut store = lock(store);
+    store.remove_connector(name, by, &after.playbooks.automatic(), now)?;
+    current.replace(after);
+    Ok(())
 }

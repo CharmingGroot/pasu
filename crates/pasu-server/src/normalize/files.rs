@@ -99,6 +99,12 @@ impl Files {
         &self.0
     }
 
+    /// A connector without files was removed.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
     /// The paths that are not the same in both, sorted.
     #[must_use]
     pub fn changed(&self, other: &Self) -> Vec<String> {

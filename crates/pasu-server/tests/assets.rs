@@ -81,6 +81,7 @@ impl Server {
             token: Token::new("sender-token-sender-token-sender-token").unwrap(),
             silent_after: Some(30 * MINUTE),
             actions: None,
+            added: false,
         };
         let sources = [&bundle("asset-list"), &protection, &bundle("generic-alert")]
             .map(|path| source(path))
