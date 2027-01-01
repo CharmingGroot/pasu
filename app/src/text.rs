@@ -54,6 +54,27 @@ pub fn short(name: &str, width: f64) -> String {
     name.to_owned()
 }
 
+/// Cuts a name to about `width` pixels in its middle: names that begin alike
+/// often differ at the end.
+pub fn middle(name: &str, room: f64) -> String {
+    if width(name) <= room {
+        return name.to_owned();
+    }
+    let room = room - wide('…');
+    let ends = name.char_indices().skip(1).map(|(at, _)| at);
+    let fits = |at: &usize, part: f64| width(&name[*at..]) <= room * part;
+    // The last words, if that leaves the first ones something.
+    let word = |at: &usize| name[..*at].ends_with([' ', '-', '.', '_', '/']);
+    let of_words = ends.clone().filter(word).find(|at| fits(at, 0.6));
+    let Some(end) = of_words.or_else(|| ends.clone().find(|at| fits(at, 0.45))) else {
+        return short(name, room);
+    };
+    let left = room - width(&name[end..]);
+    let start = ends.take_while(|at| width(&name[..*at]) <= left).last();
+    let start = name[..start.unwrap_or(0)].trim_end();
+    format!("{start}…{}", &name[end..])
+}
+
 fn date(at: i64) -> js_sys::Date {
     js_sys::Date::new(&JsValue::from_f64(at as f64))
 }
@@ -178,6 +199,19 @@ pub fn plain(value: &serde_json::Value) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_name_keeps_its_end() {
+        assert_eq!(middle("web-01", 60.0), "web-01");
+        let name = "에이전트 실행 기록 02";
+        assert_eq!(middle(name, 110.0), "에이전…기록 02");
+        assert_eq!(middle("203.0.113.144", 90.0), "203.0.…144");
+        // A last word that is too long is cut too.
+        assert_eq!(middle("aaaaaaaaaaaaaaaa", 80.0), "aaaaa…aaa");
+        for room in 30..200 {
+            assert!(width(&middle(name, f64::from(room))) <= f64::from(room));
+        }
+    }
 
     #[test]
     fn what_is_left_has_one_unit() {

@@ -33,20 +33,37 @@ pub(super) fn about_condition(called: &Called) -> String {
     if texts == 0 {
         return "0 AND ".to_owned();
     }
-    let [field, names, ips] = [ABOUT, ABOUT + 1, ABOUT + 2];
     // The text of the event is looked at first: taking it apart is slow.
     let found: Vec<_> = (0..texts)
         .map(|at| format!("event.body LIKE ?{} ESCAPE '\\'", ABOUT + 3 + at))
         .collect();
     format!(
-        "({}) AND EXISTS(SELECT 1 FROM json_each(event.body,'$.subject') WHERE
-             key=?{field} AND (lower(value) IN (SELECT value FROM json_each(?{names}))
-                 OR key='host' AND instr(value,'.')>1
-                     AND lower(substr(value,1,instr(value,'.')-1))
-                         IN (SELECT value FROM json_each(?{names})))
-             OR key NOT IN ('host','user','agent')
-                 AND value IN (SELECT value FROM json_each(?{ips}))) AND ",
-        found.join(" OR ")
+        "({}) AND EXISTS(SELECT 1 FROM json_each(event.body,'$.subject') WHERE {}) AND ",
+        found.join(" OR "),
+        is_called("key")
+    )
+}
+
+/// The same for a row of `incident`: one of its events is about the asset.
+pub(super) fn incident_about_condition() -> String {
+    // The fields by which an asset has its incidents.
+    format!(
+        "EXISTS(SELECT 1 FROM incident_part AS part WHERE part.incident=incident.number
+             AND field IN ('host','user','src_ip','dst_ip') AND ({})) AND ",
+        is_called("field")
+    )
+}
+
+/// The condition on a field and its `value` that are what an asset is called.
+fn is_called(key: &str) -> String {
+    let [field, names, ips] = [ABOUT, ABOUT + 1, ABOUT + 2];
+    format!(
+        "{key}=?{field} AND (lower(value) IN (SELECT value FROM json_each(?{names}))
+             OR {key}='host' AND instr(value,'.')>1
+                 AND lower(substr(value,1,instr(value,'.')-1))
+                     IN (SELECT value FROM json_each(?{names})))
+         OR {key} NOT IN ('host','user','agent')
+             AND value IN (SELECT value FROM json_each(?{ips}))"
     )
 }
 
@@ -59,12 +76,18 @@ pub(super) fn bind_about(rows: &mut Statement<'_>, called: &Called) -> Result<()
     if texts(called).next().is_none() {
         return Ok(());
     }
-    rows.bind((ABOUT, called.field))?;
-    rows.bind((ABOUT + 1, serde_json::to_string(&called.names)?.as_str()))?;
-    rows.bind((ABOUT + 2, serde_json::to_string(&called.ips)?.as_str()))?;
+    bind_called(rows, called)?;
     for (at, text) in texts(called).enumerate() {
         rows.bind((ABOUT + 3 + at, pattern(&quoted(text)?).as_str()))?;
     }
+    Ok(())
+}
+
+/// Gives [`incident_about_condition`] its values.
+pub(super) fn bind_called(rows: &mut Statement<'_>, called: &Called) -> Result<(), Error> {
+    rows.bind((ABOUT, called.field))?;
+    rows.bind((ABOUT + 1, serde_json::to_string(&called.names)?.as_str()))?;
+    rows.bind((ABOUT + 2, serde_json::to_string(&called.ips)?.as_str()))?;
     Ok(())
 }
 

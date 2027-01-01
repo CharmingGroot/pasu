@@ -155,6 +155,12 @@ impl Spread {
         }
     }
 
+    /// The region that is open, or opens or closes.
+    pub fn region(self) -> Option<Region> {
+        let turn = self.turn.get();
+        turn.to.or(turn.before.filter(|_| turn.k < 1.0))
+    }
+
     /// How far a region is open, from 0 to 1.
     pub fn of(self, region: Region) -> f64 {
         let turn = self.turn.get();

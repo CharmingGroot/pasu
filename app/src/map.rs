@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use crate::api::{Asset, Link};
-use crate::text::{short, width};
+use crate::text::{middle, width};
 
 /// The room of an asset with its icon and its name.
 const TALL: f64 = 60.0;
@@ -61,12 +61,23 @@ pub struct Title {
     pub y: f64,
 }
 
+/// A group of which a column shows only a part.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Cut {
+    pub x: f64,
+    pub y: f64,
+    /// How many are not shown.
+    pub count: usize,
+    pub title: String,
+    /// All assets of the group.
+    pub of: Vec<i64>,
+}
+
 #[derive(Clone, Default, PartialEq, Debug)]
 pub struct Map {
     pub spots: HashMap<i64, Spot>,
     pub titles: Vec<Title>,
-    /// Where a column has more than it shows, and how many.
-    pub more: Vec<(f64, f64, usize)>,
+    pub cut: Vec<Cut>,
 }
 
 /// What the places depend on. When nothing of it changes, nothing moves.
@@ -132,7 +143,7 @@ pub fn folded(links: &[Link], piled: &HashSet<i64>) -> Vec<Link> {
 
 /// The name of an asset as it is shown under it.
 pub fn label(name: &str) -> String {
-    short(name, WIDEST - 8.0)
+    middle(name, WIDEST - 8.0)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -461,12 +472,13 @@ fn column(map: &mut Map, x: f64, side: Side, groups: &[Group], height: f64) {
     let titles = groups.len() as f64 * (TITLE + 8.0);
     let room = height - titles - MARGIN;
     let fits = ((room / ROW) as usize).max(groups.len() * 2);
-    // Rows of each group. One that is cut has a row for how many are left.
+    // Rows of each group. One that is cut has a row for how many are left, which
+    // are at least two: the row could have one itself.
     let shown: Vec<usize> = groups
         .iter()
-        .map(|(_, of)| match total <= fits {
-            true => of.len(),
-            false => (fits * of.len() / total).clamp(1, of.len()),
+        .map(|(_, of)| match (fits * of.len() / total).max(1) {
+            shown if total <= fits || shown + 1 >= of.len() => of.len(),
+            shown => shown,
         })
         .collect();
     let rows: usize = groups
@@ -498,7 +510,13 @@ fn column(map: &mut Map, x: f64, side: Side, groups: &[Group], height: f64) {
             y += step;
         }
         if shown < of.len() {
-            map.more.push((x, y + 14.0, of.len() - shown));
+            map.cut.push(Cut {
+                x,
+                y: y + step / 2.0 + 4.0,
+                count: of.len() - shown,
+                title: (*text).to_owned(),
+                of: (*of).clone(),
+            });
             y += step;
         }
         y += 8.0;
@@ -666,8 +684,10 @@ mod tests {
             ..Around::default()
         };
         let map = around(1, &found, SIZE);
-        let left: usize = map.more.iter().map(|one| one.2).sum();
+        let left: usize = map.cut.iter().map(|one| one.count).sum();
         assert_eq!(map.spots.len() - 1 + left, 99);
+        assert_eq!(map.cut.len(), 1);
+        assert_eq!((map.cut[0].of.len(), map.cut[0].count > 1), (98, true));
         for spot in map.spots.values() {
             assert!((0.0..SIZE.height).contains(&spot.y), "{spot:?}");
         }

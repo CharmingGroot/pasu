@@ -19,7 +19,7 @@ use crate::api::{
     RunState, State, StepState, Task, Verdict,
 };
 use crate::graph::Graph;
-use crate::groups::{self, Entry};
+use crate::groups::{self, Entry, ASSETS};
 use crate::map::Size;
 use crate::names::{self, STATES, SUBJECTS, VERDICTS};
 use crate::progress::{self, Look};
@@ -28,7 +28,7 @@ use crate::text::{actor, entity, length, number, short, target, time, until};
 
 /// Incidents of an open group that one more press adds, and how many the server
 /// gives at most.
-const STEP: u32 = 50;
+pub(super) const STEP: u32 = 50;
 const MOST: u32 = 500;
 /// How often a page asks while a connector is at work.
 const CLOSE: Duration = Duration::from_secs(1);
@@ -46,8 +46,6 @@ const JUDGED: [(&str, &str); 3] = [
     ("false_positive", "오탐"),
     ("undecided", "판단 보류"),
 ];
-/// Subjects that a list shows. A process or a run is not an asset.
-const ASSETS: [&str; 4] = ["host", "user", "src_ip", "dst_ip"];
 
 #[component]
 pub fn Incidents() -> impl IntoView {
@@ -102,6 +100,7 @@ fn All() -> impl IntoView {
         });
         kinds.sort_by(|one, other| one.name.cmp(&other.name));
         vec![
+            sought.asset_field(),
             Field::severity("심각도"),
             Field::of("run", "플레이북", &RUNS),
             Field::of("verdict", "판정", &JUDGED),
@@ -212,6 +211,7 @@ impl Asked {
                 run: values("run"),
                 verdict: values("verdict"),
                 q: sought.and_then(Sought::words),
+                asset: values("asset"),
                 period: shared.period.get(),
                 active: sought.and_then(|_| shared.active.get()),
             }
@@ -406,6 +406,7 @@ fn Members(
                 rule: Some(rule.clone()),
                 period: Some(shared.period.get()),
                 active: sought.and_then(|_| shared.active.get()),
+                asset: values("asset"),
                 worst_first: state != State::Resolved,
                 before: None,
                 limit: limit.get(),

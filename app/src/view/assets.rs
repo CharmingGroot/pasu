@@ -9,14 +9,15 @@ use leptos::prelude::*;
 use super::events::Severity;
 use super::parts::{Icon, Live};
 use super::search::{Choice, Field, Nothing, Search, Sign};
-use super::Shared;
+use super::{incidents, OpenGroup, Shared};
 use crate::api::{
-    self, Asset, AssetKind, AssetRecord, AssetStory, Doubt, Incident, Inventory, Link, Resource,
-    Watched,
+    self, Asset, AssetKind, AssetRecord, AssetStory, Doubt, Group, Inventory, Link, Period,
+    Resource, State, Watched,
 };
+use crate::groups::{self, Entry};
 use crate::map::{self, Around, Map, Side, Size, PILE};
 use crate::names::{self, KINDS};
-use crate::text::{left, number, short, time, width};
+use crate::text::{left, middle, number, time, width};
 
 const UNLISTED: &str = "이벤트에만 나온 장비";
 /// Rows that a list on the left has at first, and that one more press adds.
@@ -25,6 +26,8 @@ const STEP: usize = 50;
 const FEW: usize = 5;
 /// With no more neighbors than this, all of them show their name.
 const NAMED: usize = 14;
+/// Incidents of the open asset that are shown there.
+const NEWEST: usize = 3;
 /// The widest name next to an asset.
 const LONG: f64 = 150.0;
 const CLOSEST: f64 = 10.0;
@@ -81,6 +84,9 @@ struct Screen {
     over: RwSignal<Option<i64>>,
     /// Shows what would fail with the open asset.
     failed: RwSignal<bool>,
+    /// A group around the open asset that has no room in the picture: its name
+    /// and its assets.
+    group: RwSignal<Option<(String, Vec<i64>)>>,
 }
 
 impl Screen {
@@ -199,6 +205,7 @@ pub fn Assets() -> impl IntoView {
         piled: Memo::new(move |_| all.with(|all| map::piled(&all.assets))),
         over: RwSignal::new(None),
         failed: RwSignal::new(false),
+        group: RwSignal::new(None),
     };
     api::poll(
         || Some(Resource::Assets { q: None }),
@@ -233,6 +240,7 @@ pub fn Assets() -> impl IntoView {
     Effect::new(move |_| {
         let open = shared.asset.get();
         screen.failed.set(false);
+        screen.group.set(None);
         screen.over.set(None);
         if story.with_untracked(|story| story.as_ref().map(|one| one.asset.number)) != open {
             story.set(None);
@@ -245,6 +253,8 @@ pub fn Assets() -> impl IntoView {
         }
         if screen.failed.get_untracked() {
             screen.failed.set(false);
+        } else if screen.group.with_untracked(Option::is_some) {
+            screen.group.set(None);
         } else if shared.asset.get_untracked().is_some() {
             shared.asset.set(None);
         } else {
@@ -412,8 +422,23 @@ fn Listed(screen: Screen) -> impl IntoView {
         found.into_values().collect()
     });
     let searched = Memo::new(move |_| screen.found.with(Option::is_some));
+    let grouped = Memo::new(move |_| screen.group.with(Option::is_some));
+    let members = Memo::new(move |_| -> Vec<Asset> {
+        let numbers = screen.group.get().unwrap_or_default().1;
+        numbers
+            .into_iter()
+            .filter_map(|one| screen.asset(one))
+            .collect()
+    });
     view! {
-        {move || if searched.get() {
+        {move || if grouped.get() {
+            view! {
+                <h3>{move || screen.group.with(|group| group.as_ref().map(|one| one.0.clone()))}
+                    <small>{move || number(members.with(Vec::len) as i64)}</small>
+                    <button class="to" on:click=move |_| screen.group.set(None)>"닫기"</button></h3>
+                <Rows assets=members screen/>
+            }.into_any()
+        } else if searched.get() {
             view! {
                 <h3>"검색 결과 "{move || number(found.with(Vec::len) as i64)}</h3>
                 <Show when=move || found.with(Vec::is_empty)>
@@ -725,8 +750,8 @@ fn Picture(screen: Screen) -> impl IntoView {
             .collect_view()
     };
     let titles = move || {
-        let (titles, more) = match one.get() {
-            Some((_, map)) => (map.titles, map.more),
+        let (titles, cut) = match one.get() {
+            Some((_, map)) => (map.titles, map.cut),
             None => {
                 let mut titles = whole
                     .with(|whole| whole.as_ref().map(|map: &Map| map.titles.clone()))
@@ -751,10 +776,22 @@ fn Picture(screen: Screen) -> impl IntoView {
                 <text class="tm" class:mid=centered x=title.x y=title.y>{name}{(title.count > 0).then(|| view! { <tspan dx="7">{number(title.count as i64)}</tspan> })}</text>
             }
         });
-        let more = more.into_iter().map(|(x, y, count)| {
-            view! { <text class="tm mid" x=x y=y>"외 "{number(count as i64)}</text> }
+        let cut = cut.into_iter().map(|cut| {
+            let name = format!("그 외 {}개", number(cut.count as i64));
+            let half = width(&name) / 2.0 + 12.0;
+            let own = (cut.title, cut.of);
+            let group = own.clone();
+            let open = Memo::new(move |_| screen.group.with(|now| now.as_ref() == Some(&group)));
+            view! {
+                <g class="cut" class:on=open role="button" tabindex="0" aria-pressed=move || open.get().to_string()
+                    transform=format!("translate({:.1} {:.1})", cut.x, cut.y)
+                    on:click=move |_| screen.group.update(|now| *now = (now.as_ref() != Some(&own)).then(|| own.clone()))>
+                    <rect x=-half y="-17" width=half * 2.0 height="25" rx="7"/>
+                    <text>{name}</text>
+                </g>
+            }
         });
-        view! { {titles.collect_view()}{more.collect_view()} }
+        view! { {titles.collect_view()}{cut.collect_view()} }
     };
     let numbers = Memo::new(move |_| {
         let mut numbers: Vec<_> = place.with(|places| places.keys().copied().collect());
@@ -965,7 +1002,7 @@ fn Node(
                 <text class="t" class:start=move || side.get() == Side::Left class:end=move || side.get() == Side::Right
                     x=move || match side.get() { Side::Below => 0.0, Side::Left => -away(), Side::Right => away() }
                     y=move || if side.get() == Side::Below { radius() + 17.0 } else { 5.0 }>
-                    {move || if side.get() == Side::Below { map::label(&name.get()) } else { short(&name.get(), LONG) }}
+                    {move || if side.get() == Side::Below { map::label(&name.get()) } else { middle(&name.get(), LONG) }}
                 </text>
             }
         })
@@ -1095,19 +1132,77 @@ fn Overall(screen: Screen) -> impl IntoView {
 fn One(screen: Screen) -> impl IntoView {
     let shared = expect_context::<Shared>();
     let story = Memo::new(move |_| screen.story.get());
-    let events = move |kind: Option<String>| {
-        let asset = story.with_untracked(|one| {
+    let choice = move || {
+        story.with_untracked(|one| {
             let asset = &one.as_ref()?.asset;
             Some(Choice {
                 id: asset.number.to_string(),
                 name: asset.called().to_owned(),
                 sign: Sign::Icon(names::kind(asset.kind).1),
             })
-        });
-        if let Some(asset) = asset {
+        })
+    };
+    let events = move |kind: Option<String>| {
+        if let Some(asset) = choice() {
             shared.show_events_of(asset, kind);
         }
     };
+    // Its open incidents, as the incident menu has them.
+    let groups = RwSignal::new(None::<Vec<Group>>);
+    Effect::new(move |_| {
+        shared.asset.track();
+        groups.set(None);
+    });
+    api::poll(
+        move || {
+            Some(Resource::Groups {
+                severity: None,
+                kind: None,
+                run: None,
+                verdict: None,
+                q: None,
+                asset: Some(shared.asset.get()?.to_string()),
+                period: Period::Hour,
+                active: None,
+            })
+        },
+        move |mut now: Vec<Group>| {
+            now.retain(|one| one.state != State::Resolved);
+            groups.set(Some(now));
+        },
+    );
+    let count = Memo::new(move |_| {
+        groups.with(|all| all.iter().flatten().map(|one| one.count).sum::<i64>())
+    });
+    let show = move |state: State, rule: Option<String>| {
+        let group = rule.map(|rule| OpenGroup {
+            state,
+            rule,
+            limit: incidents::STEP,
+        });
+        if let Some(asset) = choice() {
+            shared.show_incidents_of(asset, state, group);
+        }
+    };
+    // The state that the first ones are in.
+    let first = move || {
+        let waits =
+            |all: &Option<Vec<Group>>| all.iter().flatten().any(|one| one.state == State::Waiting);
+        if groups.with_untracked(waits) {
+            State::Waiting
+        } else {
+            State::Running
+        }
+    };
+    let own = Memo::new(move |_| {
+        story.with(|one| {
+            let records = one.iter().flat_map(|one| &one.records);
+            let names = records.flat_map(|one| one.ips.iter().chain([&one.name]));
+            names
+                .map(|name| name.to_lowercase())
+                .collect::<BTreeSet<_>>()
+        })
+    });
     let rule = move |one: Watched| {
         let kinds: Vec<_> = one.kinds.keys().cloned().collect();
         let only = (kinds.len() == 1).then(|| kinds[0].clone());
@@ -1122,23 +1217,60 @@ fn One(screen: Screen) -> impl IntoView {
             </button>
         }
     };
-    let incident = move |one: Incident| {
-        let (at, rule) = (one.number, one.rule().to_owned());
-        let title = format!(
-            "{} · {}",
-            shared.rule(&rule),
-            names::severity(&one.severity).0
-        );
-        view! {
-            <button title=title on:click=move |_| shared.show_incident(at)>
-                <span class="state"><i class=names::state(one.state).1></i></span>
-                <span>{move || shared.rule(&rule)}</span><Severity id=one.severity.clone()/><time>{time(one.last_at)}</time>
+    let incident = move |entry: Entry| {
+        let known = groups.with(|all| match &entry {
+            Entry::Many(state, rule) => {
+                let mut all = all.iter().flatten();
+                all.find(|one| one.state == *state && one.rule == *rule)
+                    .cloned()
+            }
+            Entry::One(_) => None,
+        });
+        let (state, rule, severity, last_at, targets, count) = match (&entry, known) {
+            (Entry::One(one), _) => (
+                one.state,
+                one.rule().to_owned(),
+                one.severity.clone(),
+                one.last_at,
+                one.targets.clone(),
+                None,
+            ),
+            (_, Some(one)) => (
+                one.state,
+                one.rule.clone(),
+                one.worst().unwrap_or_default().to_owned(),
+                one.last_at,
+                one.targets.clone(),
+                Some(one.count),
+            ),
+            _ => return None,
+        };
+        let who = own.with(|own| groups::others(&targets, own));
+        let name = shared.rule(&rule);
+        let title = format!("{name} {who}");
+        let press = move |_| match &entry {
+            Entry::One(one) => shared.show_incident(one.number),
+            Entry::Many(state, rule) => show(*state, Some(rule.clone())),
+        };
+        Some(view! {
+            <button class="oi" title=title on:click=press>
+                <span class="state"><i class=names::state(state).1></i></span>
+                <span>{name}</span>{count.map(|count| view! { <b>{number(count)}</b> })}
+                <Severity id=severity/>
+                <small>{who}</small><time>{time(last_at)}</time>
             </button>
-        }
+        })
+    };
+    let rows = move || {
+        groups.with(|all| {
+            let mut rows = groups::entries(all.as_deref()?);
+            rows.truncate(NEWEST);
+            Some(rows)
+        })
     };
     view! {
         <footer>
-            <div class="wide"><h3>"소스별 값"</h3>{move || story.get().map(|one| view! { <Values story=one/> })}</div>
+            <div class="wide"><h3>"소스별 값"<button class="to" on:click=move |_| events(None)>"이벤트 보기"</button></h3>{move || story.get().map(|one| view! { <Values story=one/> })}</div>
             <div>
                 <h3>"상관분석 중"</h3>
                 <div class="rk">
@@ -1149,11 +1281,12 @@ fn One(screen: Screen) -> impl IntoView {
                 </div>
             </div>
             <div>
-                <h3>"인시던트"<button class="to" on:click=move |_| events(None)>"이벤트 보기"</button></h3>
+                <h3>"인시던트"<small>{move || (count.get() > 0).then(|| number(count.get()))}</small>
+                    <Show when=move || { count.get() > 0 }><button class="to" on:click=move |_| show(first(), None)>"인시던트 보기"</button></Show></h3>
                 <div class="rk">
-                    {move || story.get().map(|one| match one.incidents.is_empty() {
+                    {move || rows().map(|rows| match rows.is_empty() {
                         true => view! { <p class="no">"없음"</p> }.into_any(),
-                        false => one.incidents.into_iter().map(incident).collect_view().into_any(),
+                        false => rows.into_iter().filter_map(incident).collect_view().into_any(),
                     })}
                 </div>
             </div>

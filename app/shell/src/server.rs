@@ -51,6 +51,8 @@ pub enum Resource {
         period: Option<Period>,
         /// Leaves out open ones without an event since then.
         active: Option<Period>,
+        /// The number of the asset that an event of them is about.
+        asset: Option<String>,
         /// The most severe first instead of the newest, without `before`.
         worst_first: bool,
         before: Option<i64>,
@@ -64,6 +66,7 @@ pub enum Resource {
         run: Option<String>,
         verdict: Option<String>,
         q: Option<String>,
+        asset: Option<String>,
         period: Period,
         active: Option<Period>,
     },
@@ -505,6 +508,7 @@ impl Server {
                 rule,
                 period,
                 active,
+                asset,
                 worst_first,
                 before,
                 limit,
@@ -521,6 +525,7 @@ impl Server {
                     ("verdict", verdict),
                     ("q", q),
                     ("rule", rule),
+                    ("asset", asset),
                 ]));
                 query.extend(period.map(Period::query));
                 query.extend(active.map(|one| ("active", one.name().to_owned())));
@@ -541,6 +546,7 @@ impl Server {
                 run,
                 verdict,
                 q,
+                asset,
                 period,
                 active,
             } => {
@@ -552,6 +558,7 @@ impl Server {
                     ("run", run),
                     ("verdict", verdict),
                     ("q", q),
+                    ("asset", asset),
                 ]));
                 self.get("v1/incidents/groups", &query)
             }
@@ -882,6 +889,7 @@ pub mod tests {
             rule: Some("r 1".into()),
             period: Some(Period::Hour),
             active: None,
+            asset: Some("4".into()),
             worst_first: true,
             before: None,
             limit: 9,
@@ -897,6 +905,7 @@ pub mod tests {
             run: None,
             verdict: None,
             q: None,
+            asset: Some("4".into()),
             period: Period::Day,
             active: Some(Period::Week),
         };
@@ -910,12 +919,11 @@ pub mod tests {
             .contains("authorization: bearer token\r\n"));
         assert!(asked[1].starts_with("GET /v1/incidents/3 "));
         assert!(asked[2].starts_with(
-            "GET /v1/incidents?order=severity&limit=9&kind=a%2Cb&run=none&rule=r+1&period=hour&state=waiting "
+            "GET /v1/incidents?order=severity&limit=9&kind=a%2Cb&run=none&rule=r+1&asset=4&period=hour&state=waiting "
         ));
         assert!(asked[3].starts_with("GET /v1/assets?q=a+b "));
-        assert!(
-            asked[4].starts_with("GET /v1/incidents/groups?period=day&active=week&severity=high ")
-        );
+        assert!(asked[4]
+            .starts_with("GET /v1/incidents/groups?period=day&active=week&severity=high&asset=4 "));
     }
 
     #[test]

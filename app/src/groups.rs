@@ -2,9 +2,13 @@
 //! is one row, and a few are a row each.
 
 use std::cmp::Reverse;
+use std::collections::{BTreeMap, BTreeSet};
 
-use crate::api::{Group, Incident, State};
+use crate::api::{Group, Incident, Named, State};
 use crate::names;
+
+/// Subjects that a list shows. A process or a run is not an asset.
+pub const ASSETS: [&str; 4] = ["host", "user", "src_ip", "dst_ip"];
 
 #[derive(Clone, PartialEq, Eq, Hash)]
 pub enum Entry {
@@ -42,6 +46,29 @@ pub fn entries(groups: &[Group]) -> Vec<Entry> {
     rows.into_iter().map(|(_, entry)| entry).collect()
 }
 
+/// Who and what an incident is about besides the asset with these names and
+/// addresses, which are in small letters.
+pub fn others(targets: &BTreeMap<String, Named>, own: &BTreeSet<String>) -> String {
+    let is_own = |value: &str| {
+        let value = value.to_lowercase();
+        let first = value.split('.').next().unwrap_or_default();
+        own.contains(&value) || own.contains(first)
+    };
+    let of_field = |id: &&str| {
+        let named = targets.get(*id)?;
+        let values: Vec<_> = named.values.iter().filter(|one| !is_own(one)).collect();
+        let first = values.first()?;
+        let left = named.count - (named.values.len() - values.len()) as i64 - 1;
+        let arrow = if *id == "dst_ip" { "→ " } else { "" };
+        Some(match left {
+            0 => format!("{arrow}{first}"),
+            left => format!("{arrow}{first} 외 {left}"),
+        })
+    };
+    let parts: Vec<_> = ASSETS.iter().filter_map(of_field).collect();
+    parts.join(", ")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -61,6 +88,21 @@ mod tests {
                 "incidents":[{ones}]}}"#
         ))
         .unwrap()
+    }
+
+    #[test]
+    fn an_asset_is_not_named_among_the_others() {
+        let targets = serde_json::from_str(
+            r#"{"host":{"values":["WEB-01.example.com"],"count":1},
+                "user":{"values":["deploy","kim"],"count":5},
+                "src_ip":{"values":["192.0.2.7"],"count":1},
+                "dst_ip":{"values":["192.0.2.7","203.0.113.9"],"count":2},
+                "run":{"values":["r1"],"count":1}}"#,
+        )
+        .unwrap();
+        let own = ["web-01", "192.0.2.7"].map(str::to_owned).into();
+        assert_eq!(others(&targets, &own), "deploy 외 4, → 203.0.113.9");
+        assert_eq!(others(&BTreeMap::new(), &own), "");
     }
 
     #[test]

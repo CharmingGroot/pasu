@@ -36,7 +36,6 @@ pub fn Status() -> impl IntoView {
     let frame = RwSignal::new(Frame {
         width: 1376.0,
         height: 620.0,
-        first: [0; 5],
     });
     let measure = move || {
         let size = |value: Result<wasm_bindgen::JsValue, _>| {
@@ -45,7 +44,10 @@ pub fn Status() -> impl IntoView {
         let width = size(window().inner_width()) - RAIL;
         let height = size(window().inner_height());
         let height = height - if height <= LOW { AROUND_LOW } else { AROUND };
-        frame.update(|frame| (frame.width, frame.height) = (width.max(900.0), height.max(320.0)));
+        frame.set(Frame {
+            width: width.max(900.0),
+            height: height.max(320.0),
+        });
     };
     measure();
     let resized = window_event_listener(ev::resize, move |_| measure());
@@ -67,13 +69,27 @@ pub fn Status() -> impl IntoView {
         escaped.remove();
     });
 
-    let target = Memo::new(move |_| model.with(|model| Layout::new(model, frame.get())));
+    let target = Memo::new(move |before: Option<&Layout>| {
+        model.with(|model| Layout::new(model, frame.get(), before))
+    });
     let still = Signal::derive(move || wide.get().is_some());
     let Moving { moment, layout } = Moving::new(target, frame, still);
     // Incidents are a list. The other regions are parts of one picture, which
     // stays and gives the open one more room.
     let list = Memo::new(move |_| wide.get() == Some(Region::Incidents));
     let opened = Signal::derive(move || wide.get().filter(|one| *one != Region::Incidents));
+    let spread = Spread::new(frame, opened);
+    // The open region with all its rows, while it is not closed again.
+    let whole = Memo::new(move |_| {
+        let region = spread.region()?;
+        Some(model.with(|model| Layout::whole(model, frame.get(), region)))
+    });
+    let layout = Memo::new(move |_| match (spread.region(), whole.get()) {
+        (Some(region), Some(whole)) => {
+            layout.with(|layout| layout.unfold(&whole, spread.of(region)))
+        }
+        _ => layout.get(),
+    });
     let act = Act {
         hover,
         open,
@@ -82,7 +98,7 @@ pub fn Status() -> impl IntoView {
         layout,
         outs: super::flows::outs(layout, moment),
         moment,
-        spread: Spread::new(frame, opened),
+        spread,
     };
     on_leave(move || hover.set(None));
     Effect::new(move |_| {
@@ -120,12 +136,6 @@ pub fn Status() -> impl IntoView {
     });
     let lines = Memo::new(move |_| !shown.get() || turning.get().is_some());
     let side = move || format!("{:.0}px", columns(frame.get().width, None).incidents);
-    let drawer = Memo::new(move |_| match open.get() {
-        Some(Key::Connector(at)) => {
-            model.with(|model| model.connectors.get(at).map(|one| one.id.clone()))
-        }
-        _ => None,
-    });
     view! {
         <main on:click=move |_| open.set(None)>
             <header>
@@ -151,8 +161,11 @@ pub fn Status() -> impl IntoView {
                     </div>
                 })}
             </div>
-            <footer class:on=move || matches!(open.get(), Some(Key::Rule(_) | Key::Kind(_) | Key::Unclassified)) on:click=|event| event.stop_propagation()>
+            <footer class:on=move || open.with(Option::is_some) on:click=|event| event.stop_propagation()>
                 {move || match open.get() {
+                    Some(Key::Connector(at)) => model
+                        .with_untracked(|model| model.connectors.get(at).map(|one| one.id.clone()))
+                        .map(|id| view! { <ConnectorDetail id open/> }.into_any()),
                     Some(Key::Rule(at)) => model
                         .with_untracked(|model| model.rules.get(at).map(|rule| rule.id.clone()))
                         .map(|id| view! { <RuleDetail id open/> }.into_any()),
@@ -163,7 +176,6 @@ pub fn Status() -> impl IntoView {
                     _ => Some(view! { <Sums/> }.into_any()),
                 }}
             </footer>
-            {move || drawer.get().map(|id| view! { <ConnectorDetail id open/> })}
         </main>
     }
 }
@@ -341,7 +353,6 @@ fn KindDetail(id: String, open: RwSignal<Option<Key>>) -> impl IntoView {
 fn ConnectorDetail(id: String, open: RwSignal<Option<Key>>) -> impl IntoView {
     let shared = expect_context::<Shared>();
     let (name, icon) = shared.connector(&id);
-    let label = name.clone();
     let wanted = id.clone();
     let one = from_overview(move |overview| {
         overview
@@ -371,52 +382,44 @@ fn ConnectorDetail(id: String, open: RwSignal<Option<Key>>) -> impl IntoView {
     };
     let quarantined = move || one.with(|one| one.as_ref().map_or(0, |one| one.quarantined));
     let silent = move || one.with(|one| one.as_ref().is_some_and(|one| one.silent));
-    let stage = move |name: &'static str,
-                      count: Signal<i64>,
-                      lost: &'static str,
-                      lost_count: Signal<i64>,
-                      bad: bool| {
-        view! {
-            <li class:w=move || bad && (lost_count.get() > 0)>
-                <b>{name}</b><span>{move || number(count.get())}</span>
-                {move || (lost_count.get() > 0).then(|| view! { <small>{lost}" "{number(lost_count.get())}</small> })}
-            </li>
-        }
-    };
-    let (all, own) = (id.clone(), id.clone());
+    let (all, own) = (id.clone(), Node::new(Stage::Connector, &id));
     view! {
-        <aside class="drawer" aria-label=label on:click=|event| event.stop_propagation()>
-            <div class="dh"><Icon path=icon/><h2>{name}</h2>
-                <button aria-label="닫기" on:click=move |_| open.set(None)><Icon path=names::CLOSE/></button>
-            </div>
-            <div class="ds" class:bad=silent>
+        <Close open/>
+        <div class="d1">
+            <h2><Icon path=icon/>{name}</h2>
+            <p class="ds" class:bad=silent>
                 {move || if silent() { view! { <Icon path=names::OFFLINE/>"수신 끊김" }.into_any() }
                     else { view! { <i></i>"수신 중" }.into_any() }}
                 <small>{move || one.with(|one| one.as_ref().and_then(|one| one.last_received_at).map(time))}</small>
-            </div>
+            </p>
             {move || one.with(|one| one.as_ref().and_then(|one| one.held.clone())).map(|held| view! {
-                <div class="ds bad"><Icon path=names::STOPPED/>"전송 대기"
-                    <small>{names::reason(&held.reason)}", "{time(held.since)}"부터"</small></div>
+                <p class="ds bad"><Icon path=names::STOPPED/>"전송 대기"
+                    <small>{names::reason(&held.reason)}", "{time(held.since)}"부터"</small></p>
             })}
-            <h3>"추이"</h3>
-            <Bars values=Signal::derive(move || flows.with(|flows| sum(flows.iter().map(|flow| &flow.bars)))) axis=true/>
-            <h3>"처리 단계"</h3>
-            <ol class="dp">
-                {stage("수신", Signal::derive(move || events(true) + events(false) + quarantined()), "", Signal::derive(|| 0), false)}
-                {stage("정규화", Signal::derive(move || events(true) + events(false)), "변환 실패", Signal::derive(quarantined), true)}
-                {stage("분류", Signal::derive(move || events(true)), "분류 안 됨", Signal::derive(move || events(false)), false)}
-            </ol>
-            <h3>"이벤트"</h3>
+            <div class="mt">
+                <p><span>"수신"</span><b>{move || number(events(true) + events(false) + quarantined())}</b></p>
+                <p><span>"변환 실패"</span><b class:bad=move || { quarantined() > 0 }>{move || number(quarantined())}</b></p>
+                <p><span>"분류 안 됨"</span><b>{move || number(events(false))}</b></p>
+            </div>
+            <button class="b" on:click=move |_| shared.show_events(Some(all.clone()), None)>"이벤트 보기"</button>
+            <button class="b" on:click=move |_| shared.show_setup(own.clone())>"커넥터 관리"</button>
+        </div>
+        <div class="d2">
+            <h3>"유형"</h3>
             <ul class="kinds">
                 {move || flows.with(|flows| flows.iter().map(|flow| {
                     let (name, icon) = shared.kind(flow.kind.as_deref().unwrap_or(""));
                     view! { <li><Icon path=icon/>{name}<b>{number(flow.events)}</b></li> }
                 }).collect_view())}
             </ul>
+        </div>
+        <div class="d3">
+            <h3>"추이"</h3>
+            <Bars values=Signal::derive(move || flows.with(|flows| sum(flows.iter().map(|flow| &flow.bars)))) height=72 axis=true/>
+        </div>
+        <div class="d3">
             <h3>"최근 이벤트"</h3>
-            <Recent connector=Some(id) kind=None limit=6/>
-            <div class="da"><button class="b" on:click=move |_| shared.show_events(Some(all.clone()), None)>"이벤트 보기"</button>
-                <button class="b" on:click=move |_| shared.show_setup(Node::new(Stage::Connector, &own))>"커넥터 설정"</button></div>
-        </aside>
+            <Recent connector=Some(id) kind=None limit=5/>
+        </div>
     }
 }

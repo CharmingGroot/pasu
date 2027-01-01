@@ -5,8 +5,9 @@ use std::collections::btree_map::{BTreeMap, Entry};
 use serde::de::DeserializeOwned;
 use serde::Serialize;
 
-use super::search::{bind, incident_condition};
+use super::search::{bind, bind_called, incident_about_condition, incident_condition};
 use super::{count, numbered, Bars, Error, Page, Statement, Store, Transaction};
+use crate::asset::Called;
 use crate::event::{Event, Millis, Severity};
 use crate::incident::{
     Actor, By, Change, Group, Incident, Named, State, Step, Verdict, FEW, JOIN_WITHIN, NAMED,
@@ -67,6 +68,8 @@ pub struct IncidentFilter {
     /// Leaves out those that are not resolved and have no event since then.
     pub active_since: Option<Millis>,
     pub search: Option<Search>,
+    /// Only those with an event about this asset.
+    pub about: Option<Called>,
     /// The most severe first, and of those the one with the newest event.
     /// There is only a first page then.
     pub worst_first: bool,
@@ -105,6 +108,9 @@ impl IncidentFilter {
         if let Some(search) = &self.search {
             only += &incident_condition(search);
         }
+        if self.about.is_some() {
+            only += &incident_about_condition();
+        }
         Ok(only)
     }
 
@@ -121,6 +127,9 @@ impl IncidentFilter {
         }
         if let Some(since) = self.resolved_since {
             rows.bind((9, since))?;
+        }
+        if let Some(called) = &self.about {
+            bind_called(rows, called)?;
         }
         match &self.search {
             Some(search) => bind(rows, search, true),

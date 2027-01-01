@@ -227,7 +227,7 @@ struct List {
     active: Option<Period>,
     /// Words to find.
     q: Option<String>,
-    /// Only events about the asset with this number.
+    /// Only events about the asset with this number, and only incidents with one.
     asset: Option<i64>,
 }
 
@@ -678,6 +678,7 @@ async fn incidents(
     };
     let wanted = IncidentFilter {
         search: list.search(&app)?,
+        about: about(&app, list.asset).await?,
         worst_first,
         ..incident_filter(&list)?
     };
@@ -694,6 +695,7 @@ async fn incident_groups(
     authorize(&app, &headers).await?;
     let wanted = IncidentFilter {
         search: search(&app, list.q.as_deref())?,
+        about: about(&app, list.asset).await?,
         ..incident_filter(&list)?
     };
     let groups = stored(&app, move |store| store.incident_groups(&wanted)).await?;
