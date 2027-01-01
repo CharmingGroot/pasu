@@ -92,6 +92,9 @@ All notable changes to pasu are documented here. The format follows
   a problem and how the last records would be classified, and opens earlier
   versions. Before a change is used, one more step shows the lines that differ
   and the kinds, rules and playbooks that it reaches.
+- **A new `pasu-server` has an account to start with.** It is `admin` with the
+  password `admin1234`. A server with `behind_tls_proxy: true` does not get it.
+  Replace the password in the menu of the app.
 - **An incident shows how far its handling is.** A line of stages goes from
   waiting over the steps of the playbook to the resolution. The steps of an
   open playbook are there before the approval, and the targets of a step are

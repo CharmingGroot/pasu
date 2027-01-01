@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex};
 use axum::body::{to_bytes, Body};
 use axum::http::{header, HeaderMap, Request, StatusCode};
 use axum::Router;
-use pasu_server::account::Gate;
+use pasu_server::account::{add_first, Gate, FIRST};
 use pasu_server::api::{router, App};
 use pasu_server::bus::Bus;
 use pasu_server::log;
@@ -20,6 +20,7 @@ const PASSWORD: &str = "correct horse battery";
 
 struct Server {
     router: Router,
+    store: Arc<Mutex<Store>>,
     _dir: tempfile::TempDir,
 }
 
@@ -30,7 +31,7 @@ impl Server {
         let setup = Setup::new([].into(), 60).ok().unwrap();
         let app = App {
             bus: Bus::new(Arc::clone(&store), 1),
-            store,
+            store: Arc::clone(&store),
             current: Arc::new(Current::new(setup)),
             respond: Arc::default(),
             correlate: Arc::default(),
@@ -40,6 +41,7 @@ impl Server {
         };
         Self {
             router: router(Arc::new(app)),
+            store,
             _dir: dir,
         }
     }
@@ -196,4 +198,31 @@ async fn guessing_has_to_wait() {
         assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
         assert_eq!(headers[header::RETRY_AFTER], "30");
     }
+}
+
+#[tokio::test]
+async fn a_new_server_has_an_account_until_its_password_is_replaced() {
+    let server = Server::new();
+    let (name, password) = FIRST;
+    assert_eq!(server.sign_in(name, password).await, Err(409));
+    let add = || add_first(&mut server.store.lock().unwrap(), 0).unwrap();
+    assert!(add().is_some());
+    let token = server.sign_in(name, password).await.unwrap();
+    // A person cannot choose one that is as short.
+    let path = format!("/v1/accounts/{name}/password");
+    let change = |to: &str| json!({"current": password, "password": to});
+    assert_eq!(
+        server
+            .status("PUT", &path, &token, change("admin4321"))
+            .await,
+        400
+    );
+    assert_eq!(
+        server.status("PUT", &path, &token, change(PASSWORD)).await,
+        200
+    );
+    // The next start does not bring the known password back.
+    assert!(add().is_none());
+    assert_eq!(server.sign_in(name, password).await, Err(401));
+    assert!(server.sign_in(name, PASSWORD).await.is_ok());
 }

@@ -3,7 +3,7 @@ use std::sync::{Arc, Mutex};
 
 use anyhow::{anyhow, bail, Context, Result};
 use clap::{Parser, Subcommand};
-use pasu_server::account::Gate;
+use pasu_server::account::{self, Gate};
 use pasu_server::api::{router, App};
 use pasu_server::bus::{lock, Bus};
 use pasu_server::config::{Config, Start};
@@ -154,8 +154,15 @@ fn token(config: &Config) -> Result<Token> {
 
 #[tokio::main]
 async fn serve(config: &Config) -> Result<()> {
-    let store = Store::open(&config.database).context("the database")?;
+    let mut store = Store::open(&config.database).context("the database")?;
     let start = start(config, Some(&store), |_| false)?;
+    // Before the first request can come: the hash takes time. The password is
+    // known, so others must not reach the server.
+    let first = if config.behind_tls_proxy {
+        None
+    } else {
+        account::add_first(&mut store, log::now()).map_err(|error| anyhow!(error))?
+    };
     let store = Arc::new(Mutex::new(store));
     let bus = Bus::new(Arc::clone(&store), config.max_pending);
 
@@ -167,6 +174,12 @@ async fn serve(config: &Config) -> Result<()> {
         "listening",
         json!({"address": listener.local_addr()?.to_string()}),
     );
+    if let Some(first) = first {
+        log::info(
+            "the first account was added",
+            json!({"account": first.number, "name": first.name}),
+        );
+    }
     start
         .save(&mut lock(&store), log::now())
         .context("the bundles")?;

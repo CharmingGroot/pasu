@@ -11,7 +11,11 @@ use tokio::sync::Semaphore;
 
 use crate::bus::lock;
 use crate::event::Millis;
+use crate::store::Store;
 
+/// The account that a new server on this computer starts with. Everybody can
+/// know the password, and it is shorter than one that a person may choose.
+pub const FIRST: (&str, &str) = ("admin", "admin1234");
 pub const MIN_PASSWORD: usize = 12;
 const MAX_PASSWORD: usize = 128;
 const MAX_NAME: usize = 64;
@@ -48,6 +52,24 @@ pub fn check_password(password: &str) -> Result<(), &'static str> {
     } else {
         Err("a password needs 12 to 128 characters")
     }
+}
+
+/// Whether an account can have this password. The first one is short.
+#[must_use]
+pub fn possible(password: &str) -> bool {
+    password.chars().count() <= MAX_PASSWORD
+}
+
+/// Adds the [`FIRST`] account when there is none.
+pub fn add_first(store: &mut Store, now: Millis) -> Result<Option<Account>, String> {
+    if store.has_accounts().map_err(|error| error.to_string())? {
+        return Ok(None);
+    }
+    let (name, password) = FIRST;
+    let hash = hash(password)?;
+    store
+        .add_account(name, &hash, now)
+        .map_err(|error| error.to_string())
 }
 
 /// Argon2id with a random salt, as text with its parameters.
