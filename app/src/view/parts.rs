@@ -5,7 +5,7 @@ use leptos::prelude::*;
 use wasm_bindgen::JsCast;
 
 use super::Shared;
-use crate::api::{Numbered, Overview, Period, Resource};
+use crate::api::{Numbered, Overview, Resource};
 use crate::text::{actor, clock, day, number, target, time};
 use crate::{api, names};
 
@@ -23,28 +23,6 @@ pub fn Mark(size: u32) -> impl IntoView {
             <path fill="#f4f3ed" fill-rule="evenodd" d="M15 12h26l10 10v13L41 45H29v-9h8l5-5v-5l-5-5H15z"/>
             <path fill="#ffa552" d="M15 26h21l-5 5h-7v17l-9 6z"/>
         </svg>
-    }
-}
-
-#[component]
-pub fn Periods(
-    /// Whether it changes nothing of what is shown.
-    #[prop(optional, into)]
-    off: Signal<bool>,
-) -> impl IntoView {
-    let shared = expect_context::<Shared>();
-    let one = move |period: Period, name: &'static str| {
-        view! {
-            <button disabled=off aria-pressed=move || (shared.period.get() == period).to_string()
-                on:click=move |_| shared.period.set(period)>{name}</button>
-        }
-    };
-    view! {
-        <div class="per" role="group" aria-label="기간">
-            {one(Period::Hour, "1시간")}
-            {one(Period::Day, "24시간")}
-            {one(Period::Week, "7일")}
-        </div>
     }
 }
 

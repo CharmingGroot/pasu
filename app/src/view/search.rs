@@ -1,5 +1,5 @@
 //! The search of a list: words, and values to choose from. It is the same on
-//! every page that has a list.
+//! every page. The period is one of the values, where it applies.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
@@ -10,6 +10,7 @@ use leptos::prelude::*;
 
 use super::parts::Icon;
 use super::Shared;
+use crate::api::Period;
 use crate::names;
 
 /// What one list is searched for.
@@ -40,6 +41,17 @@ impl Sought {
     pub fn clear(self) {
         self.words.set(String::new());
         self.chosen.set(BTreeMap::new());
+    }
+
+    /// Forgets the values of all other fields.
+    pub fn keep(self, fields: &[Field]) {
+        let known = |id: &str| fields.iter().any(|field| field.id == id);
+        if self
+            .chosen
+            .with_untracked(|all| !all.keys().all(|id| known(id)))
+        {
+            self.chosen.update(|all| all.retain(|id, _| known(id)));
+        }
     }
 
     pub fn track(self) {
@@ -148,33 +160,87 @@ impl Field {
 }
 
 #[component]
-pub fn Search(sought: Sought, #[prop(into)] fields: Signal<Vec<Field>>) -> impl IntoView {
+pub fn Search(
+    sought: Sought,
+    #[prop(into)] fields: Signal<Vec<Field>>,
+    /// Whether the list has only what is of the period.
+    #[prop(optional, into)]
+    dated: Signal<bool>,
+) -> impl IntoView {
     view! {
-        <div class="sr"><Filter sought fields/><Find words=sought.words/></div>
+        <div class="sr"><Filter sought fields dated/><Find words=sought.words/></div>
     }
 }
+
+/// The period alone, for a page without a list.
+#[component]
+pub fn Dated() -> impl IntoView {
+    let none = Signal::derive(Vec::new);
+    view! {
+        <div class="sr"><Filter sought=Sought::new() fields=none dated=Signal::derive(|| true)/></div>
+    }
+}
+
+const PERIODS: [(Period, &str); 3] = [
+    (Period::Hour, "1시간"),
+    (USUAL, "24시간"),
+    (Period::Week, "7일"),
+];
+/// The period without a choice.
+pub const USUAL: Period = Period::Day;
 
 /// A longer field has a line of its own, in several columns.
 const TALL: usize = 8;
 
 /// The values to choose from. Several of one field widen the list, and another
-/// field narrows it.
+/// field narrows it. There is always one period, which the closed button shows:
+/// no number is without its time.
 #[component]
-fn Filter(sought: Sought, fields: Signal<Vec<Field>>) -> impl IntoView {
-    let open = expect_context::<Shared>().filtering;
+fn Filter(sought: Sought, fields: Signal<Vec<Field>>, dated: Signal<bool>) -> impl IntoView {
+    let shared = expect_context::<Shared>();
+    let (open, period) = (shared.filtering, shared.period);
+    let lasts = move || {
+        let now = period.get();
+        let name = PERIODS.iter().find(|one| one.0 == now)?.1;
+        dated.get().then_some(name)
+    };
     super::parts::close_outside(".flt", open);
     let chosen = Memo::new(move |_| {
         fields.with(|fields| {
             let all = fields
                 .iter()
                 .flat_map(|field| field.choices.iter().map(move |one| (field.id, one)));
-            all.filter(|(field, one)| sought.chose(field, &one.id))
-                .map(|(_, one)| one.name.clone())
+            let all = all.filter(|(field, one)| sought.chose(field, &one.id));
+            let first = lasts().map(str::to_owned).into_iter();
+            first
+                .chain(all.map(|(_, one)| one.name.clone()))
                 .collect::<Vec<_>>()
                 .join(", ")
         })
     });
-    let any = Memo::new(move |_| sought.chosen.with(|all| !all.is_empty()));
+    let any = Memo::new(move |_| {
+        sought.chosen.with(|all| !all.is_empty()) || dated.get() && period.get() != USUAL
+    });
+    let clear = move |_| {
+        sought.chosen.set(BTreeMap::new());
+        if dated.get_untracked() {
+            period.set(USUAL);
+        }
+    };
+    let periods = move || {
+        let one = |(one, name): (Period, &'static str)| {
+            view! {
+                <button class="fa" aria-pressed=move || (period.get() == one).to_string()
+                    on:click=move |_| period.set(one)><span>{name}</span></button>
+            }
+        };
+        view! {
+            <div role="group" aria-label="기간">
+                <h3>"기간"</h3>
+                <div class="ch plain">{PERIODS.map(one).collect_view()}</div>
+            </div>
+        }
+    };
     let choice = move |field: &'static str, one: Choice| {
         let id = one.id.clone();
         let sign = match one.sign {
@@ -206,12 +272,14 @@ fn Filter(sought: Sought, fields: Signal<Vec<Field>>) -> impl IntoView {
                 on:click=move |_| open.update(|open| *open = !*open)>
                 <Icon path=names::NARROWED/>
                 <span>{move || if any.get() { chosen.get() } else { "필터".to_owned() }}</span>
+                {move || if any.get() { None } else { lasts() }.map(|name| view! { <small>{name}</small> })}
             </button>
             <Show when=move || any.get()>
-                <button aria-label="필터 지우기" on:click=move |_| sought.chosen.set(BTreeMap::new())><Icon path=names::CLOSE/></button>
+                <button aria-label="필터 지우기" on:click=clear><Icon path=names::CLOSE/></button>
             </Show>
             <Show when=move || open.get()>
                 <div class="pop">
+                    {move || dated.get().then(periods)}
                     {move || fields.get().into_iter().filter(|field| !field.choices.is_empty()).map(column).collect_view()}
                 </div>
             </Show>
@@ -332,5 +400,17 @@ mod tests {
         sought.press("team", "a");
         sought.press("team", "b");
         assert!(!sought.any() && sought.values("team").is_none());
+    }
+
+    #[test]
+    fn a_list_forgets_the_values_that_it_does_not_offer() {
+        let owner = Owner::new();
+        owner.set();
+        let sought = Sought::new();
+        sought.press("team", "a");
+        sought.press("severity", "high");
+        sought.keep(&[Field::severity("심각도")]);
+        assert!(sought.values("team").is_none());
+        assert_eq!(sought.values("severity").as_deref(), Some("high"));
     }
 }

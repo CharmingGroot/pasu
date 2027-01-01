@@ -93,7 +93,7 @@ impl Shared {
         let overview = RwSignal::new(None::<Overview>);
         Self {
             page: RwSignal::new(Page::Status),
-            period: RwSignal::new(Period::Day),
+            period: RwSignal::new(search::USUAL),
             overview,
             names: Memo::new(move |_| {
                 overview.with(|one| {
@@ -142,6 +142,19 @@ impl Shared {
 
     pub fn action(self, id: &str) -> (String, &'static str) {
         self.names.with(|names| names.action(id))
+    }
+
+    /// Whether the period is shorter than the usual one, which can be why a
+    /// list is empty.
+    pub fn hurried(self) -> bool {
+        self.period.get() == Period::Hour
+    }
+
+    /// Back to the usual period, if that shows more.
+    pub fn take_time(self) {
+        if self.period.get_untracked() == Period::Hour {
+            self.period.set(search::USUAL);
+        }
     }
 
     pub fn refresh(self) {
