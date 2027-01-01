@@ -13,6 +13,7 @@ use tokio::sync::{watch, Notify};
 use tokio::task::JoinSet;
 
 use crate::bus::lock;
+use crate::health::{Health, Work};
 use crate::log;
 use crate::run::Order;
 use crate::setup::Current;
@@ -29,6 +30,7 @@ pub struct Responder {
     pub store: Arc<Mutex<Store>>,
     pub current: Arc<Current>,
     pub client: Client,
+    pub health: Arc<Health>,
 }
 
 impl Responder {
@@ -45,6 +47,7 @@ impl Responder {
             Err(_) => "the step panicked".to_owned(),
         };
         log::error("playbooks wait", json!({"error": error}));
+        self.health.failed(Work::Playbooks, error);
         None
     }
 
@@ -115,6 +118,7 @@ pub async fn run(responder: Arc<Responder>, wake: Arc<Notify>, mut stop: watch::
         tokio::time::sleep(TICK).await;
     }
     while !*stop.borrow() {
+        responder.health.begin(Work::Playbooks);
         let free = MAX_SENDING - sending.len();
         let current = Arc::clone(&responder.current);
         let orders = responder
@@ -127,6 +131,9 @@ pub async fn run(responder: Arc<Responder>, wake: Arc<Notify>, mut stop: watch::
                 store.take_steps(free, log::now())
             })
             .await;
+        if orders.is_some() {
+            responder.health.done(Work::Playbooks, TICK);
+        }
         for order in orders.unwrap_or_default() {
             sending.spawn(Arc::clone(&responder).carry_out(order));
         }

@@ -64,21 +64,27 @@ impl std::fmt::Display for Reason {
     }
 }
 
+/// Reads an address that requests may go to.
+pub fn address(url: &str) -> Result<Url, String> {
+    let url: Url = url.parse().map_err(|_| "the address is not a URL")?;
+    let local = match url.host() {
+        Some(url::Host::Ipv4(ip)) => ip.is_loopback(),
+        Some(url::Host::Ipv6(ip)) => ip.is_loopback(),
+        Some(url::Host::Domain(name)) => name == "localhost",
+        None => return Err("the address has no host".to_owned()),
+    };
+    if url.scheme() != "https" && !(url.scheme() == "http" && local) {
+        return Err("the address must use https outside this host".to_owned());
+    }
+    if !url.username().is_empty() || url.password().is_some() {
+        return Err("the address must not have a password".to_owned());
+    }
+    Ok(url)
+}
+
 impl Endpoint {
     pub fn new(url: &str, secret: &str) -> Result<Self, String> {
-        let url: Url = url.parse().map_err(|_| "the address is not a URL")?;
-        let local = match url.host() {
-            Some(url::Host::Ipv4(ip)) => ip.is_loopback(),
-            Some(url::Host::Ipv6(ip)) => ip.is_loopback(),
-            Some(url::Host::Domain(name)) => name == "localhost",
-            None => return Err("the address has no host".to_owned()),
-        };
-        if url.scheme() != "https" && !(url.scheme() == "http" && local) {
-            return Err("the address must use https outside this host".to_owned());
-        }
-        if !url.username().is_empty() || url.password().is_some() {
-            return Err("the address must not have a password".to_owned());
-        }
+        let url = address(url)?;
         let key = secret
             .strip_prefix(PREFIX)
             .and_then(|text| BASE64_STANDARD.decode(text).ok())

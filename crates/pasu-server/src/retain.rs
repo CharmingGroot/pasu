@@ -12,6 +12,7 @@ use tokio::sync::watch;
 
 use crate::bus::lock;
 use crate::event::Millis;
+use crate::health::{Health, Work};
 use crate::log;
 use crate::setup::Current;
 use crate::store::{Error, Old, Size, Store, Swept};
@@ -196,6 +197,7 @@ impl Space {
     }
 }
 
+#[derive(Clone)]
 pub struct Retention {
     pub store: Arc<Mutex<Store>>,
     pub space: Arc<Space>,
@@ -259,32 +261,38 @@ pub async fn run(
     mut retention: Retention,
     current: Arc<Current>,
     database: PathBuf,
+    health: Arc<Health>,
     mut stop: watch::Receiver<bool>,
 ) {
     while !*stop.borrow() {
         let started = Instant::now();
         let reach = current.get().correlation.reach();
-        let path = database.clone();
+        let (path, mut work) = (database.clone(), retention.clone());
+        health.begin(Work::Retention);
         let done = tokio::task::spawn_blocking(move || {
-            let swept = retention.step(Disk::of(&path), reach, log::now());
-            (retention, swept)
+            let swept = work.step(Disk::of(&path), reach, log::now());
+            swept.map(|swept| (work, swept))
         })
         .await;
-        let Ok((same, swept)) = done else {
-            log::error("old records stay", json!({"error": "the step panicked"}));
-            return;
-        };
-        retention = same;
-        let pause = match swept {
-            Ok(swept) if !swept.is_last => {
-                SHORTEST_PAUSE.max(started.elapsed().saturating_mul(PAUSE_FACTOR))
+        let result = match done {
+            Ok(Ok((work, swept))) => {
+                retention = work;
+                let pause = if swept.is_last {
+                    TICK
+                } else {
+                    SHORTEST_PAUSE.max(started.elapsed().saturating_mul(PAUSE_FACTOR))
+                };
+                health.done(Work::Retention, pause);
+                Ok(pause)
             }
-            Ok(_) => TICK,
-            Err(error) => {
-                log::error("old records stay", json!({"error": error.to_string()}));
-                TICK
-            }
+            Ok(Err(error)) => Err(error.to_string()),
+            Err(_) => Err("the step panicked".to_owned()),
         };
+        let pause = result.unwrap_or_else(|error| {
+            log::error("old records stay", json!({"error": error}));
+            health.failed(Work::Retention, error);
+            TICK
+        });
         tokio::select! {
             () = tokio::time::sleep(pause) => {}
             _ = stop.changed() => {}

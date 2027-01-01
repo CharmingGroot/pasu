@@ -225,6 +225,17 @@ pub struct Counts {
     pub oldest_pending: Option<Millis>,
 }
 
+/// Since when the oldest thing waits that a kind of work has to do.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize)]
+pub struct Waiting {
+    /// The receipt of a record.
+    pub normalization: Option<Millis>,
+    /// The receipt of the record of an event.
+    pub correlation: Option<Millis>,
+    /// When a step could have been sent.
+    pub playbooks: Option<Millis>,
+}
+
 /// A part of a list, by the number that each row got when it was stored.
 #[derive(Clone, Copy, Debug)]
 pub enum Page {
@@ -880,6 +891,30 @@ impl Store {
         let last = integer(&self.db, "SELECT coalesce(max(seq),0) FROM raw")?;
         // The last ones may have been removed since.
         Ok((last - self.progress(consumer)?).max(0))
+    }
+
+    /// The oldest thing that each kind of work has to do.
+    pub fn waiting(&self, consumer: &str, now: Millis) -> Result<Waiting, Error> {
+        let first = |sql: &str, bound: i64| -> Result<Option<Millis>, Error> {
+            let mut row = self.db.prepare(sql)?;
+            row.bind((1, bound))?;
+            Ok(match row.next()? {
+                State::Row => row.read(0)?,
+                State::Done => None,
+            })
+        };
+        Ok(Waiting {
+            normalization: first(
+                "SELECT received_at FROM raw WHERE seq>? ORDER BY seq LIMIT 1",
+                self.progress(consumer)?,
+            )?,
+            correlation: first(
+                "SELECT received_at FROM event JOIN raw USING(seq)
+                 WHERE event.seq>? ORDER BY event.seq LIMIT 1",
+                self.evaluated()?.seq,
+            )?,
+            playbooks: self.oldest_step(now)?,
+        })
     }
 
     pub fn counts(&self, consumer: &str) -> Result<Counts, Error> {
