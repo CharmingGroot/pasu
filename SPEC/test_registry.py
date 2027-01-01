@@ -1,4 +1,5 @@
 """Registry eligibility tests. No network, tags or credentials required."""
+import re
 import unittest
 from pathlib import Path
 
@@ -155,6 +156,23 @@ class WorkflowIdentity(unittest.TestCase):
         self.assertNotIn("id-token: write", images)
         self.assertNotIn("cargo publish", images)
         self.assertFalse((directory / "crates.yml").exists())
+
+    def test_only_the_draft_of_the_app_may_write(self):
+        text = (ROOT / ".github" / "workflows" / "app.yml").read_text()
+        build, draft = text.split("\n  draft:\n")
+        self.assertNotIn("write", build)
+        self.assertIn("contents: write", draft)
+        self.assertIn("github.ref_type == 'tag'", draft)
+        self.assertIn("--draft", draft)
+        self.assertNotIn("secrets.", text)
+        # An action runs with what the job may do, so each is one exact commit.
+        for action in re.findall(r"uses: (\S+)", text):
+            self.assertRegex(action, r"@[0-9a-f]{40}$")
+
+    def test_the_app_has_the_version_of_the_tag(self):
+        versions = [re.search(r'^version = "(.+)"$', (ROOT / path).read_text(), re.M)[1]
+                    for path in ("Cargo.toml", "app/Cargo.toml")]
+        self.assertEqual(*versions)
 
 
 if __name__ == "__main__":

@@ -84,8 +84,16 @@ cd app/shell
 cargo tauri build --bundles app
 ```
 
-The result is not signed. The folder is a workspace of its own, so a build of
-the server or the guards does not compile it.
+With `--target universal-apple-darwin --bundles app,dmg` the result is the
+installer, for both kinds of Mac and macOS 13.1 or later.
+`python3 check_installer.py FILE.dmg` opens it and starts the app inside. The
+workflow [app.yml](../.github/workflows/app.yml) does both for a release tag.
+
+The app has no signature of an Apple developer. macOS refuses a downloaded copy
+at the first start; 시스템 설정 > 개인정보 보호 및 보안 > 그래도 열기 allows it.
+It also asks again for the keychain after every update. The folder is a
+workspace of its own, so a build of the server or the guards does not compile
+it.
 
 ```bash
 cd app

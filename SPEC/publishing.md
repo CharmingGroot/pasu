@@ -3,8 +3,9 @@
 Nine portable packages share the workspace version and one release tag. The
 list is `PACKAGES` in [registry.py](registry.py). GHCR images use a separate
 [images.yml](../.github/workflows/images.yml) workflow that listens to the same
-tags. The maintainer decides the version, main commit and tag timing. Each
-version is permanent.
+tags, and [app.yml](../.github/workflows/app.yml) builds the installer of the
+desktop app. The maintainer decides the version, main commit and tag timing.
+Each version is permanent.
 
 | Order | Packages |
 | --- | --- |
@@ -59,7 +60,8 @@ configured, set the repository variable `CRATES_IO_TRUSTED` to `true`.
 ## Later releases
 
 1. Raise `version` in the workspace manifest together with the versions of the
-   pasu packages under `[workspace.dependencies]`. Cut the changelog section.
+   pasu packages under `[workspace.dependencies]`, and the one in
+   `app/Cargo.toml`. Cut the changelog section.
 2. Merge the release branch into `main` and wait for CI.
 3. Push an annotated `vX.Y.Z` tag on that commit with explicit approval. The
    workflow requires a commit on `main` and the same version in all nine
@@ -67,6 +69,9 @@ configured, set the repository variable `CRATES_IO_TRUSTED` to `true`.
 4. Compare the workflow commit with the approved one, then approve the
    `crates-io` deployment in Actions.
 5. Verify the public archives, documentation and a build in a new project.
+6. The tag also leaves a draft release with the macOS installer and its
+   checksum. Install it on a Mac, write the notes and publish the draft. The
+   apps that people have tell of the version from then on.
 
 If publishing stops halfway, read the error, then rerun the failed job. It asks
 the registry which packages still lack the version and publishes only those. Fix

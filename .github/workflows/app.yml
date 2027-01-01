@@ -1,0 +1,107 @@
+name: Desktop app installer
+
+# One stable tag builds the macOS installer and puts it in a draft release. A
+# person publishes the draft; only then the app tells of the new version.
+on:
+  push:
+    tags: ["v*.*.*"]
+  # Builds the installer without a release when what makes it changes.
+  pull_request:
+    paths:
+      - .github/workflows/app.yml
+      - app/Cargo.lock
+      - app/check_installer.py
+      - app/shell/tauri.conf.json
+      - app/shell/icons/**
+
+permissions:
+  contents: read
+
+concurrency:
+  group: app-installer-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  macos:
+    runs-on: macos-latest
+    env:
+      TARGET: universal-apple-darwin
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Require a main commit and the version of the app
+        if: github.ref_type == 'tag'
+        run: |
+          git merge-base --is-ancestor "$GITHUB_SHA" refs/remotes/origin/main
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' app/Cargo.toml | head -1)
+          [ "$GITHUB_REF_NAME" = "v$version" ] || { echo "the app is $version"; exit 1; }
+      - run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          rustup target add wasm32-unknown-unknown aarch64-apple-darwin x86_64-apple-darwin
+      - name: Install the build tools
+        env:
+          GITHUB: https://github.com
+        run: |
+          bindgen=$(sed -n '/^name = "wasm-bindgen"$/{n;s/version = "\(.*\)"/\1/p;}' app/Cargo.lock)
+          mkdir -p "$RUNNER_TEMP/tools" && cd "$RUNNER_TEMP/tools"
+          get() {
+            curl -fsSL --retry 3 -o "$1" "$2"
+            echo "$3  $1" | shasum -a 256 -c -
+            tar -xf "$1"
+          }
+          get trunk.tar.gz "$GITHUB/trunk-rs/trunk/releases/download/v0.22.3/trunk-aarch64-apple-darwin.tar.gz" \
+            776623d7dc86ee370eac8314d5ff1a09a63386cedd19005f768be20df34330b6
+          get tauri.zip "$GITHUB/tauri-apps/tauri/releases/download/tauri-cli-v2.13.1/cargo-tauri-aarch64-apple-darwin.zip" \
+            226c0e0983c7f94df459997f673a8a118c63771b0175f6acf5a21b9307f2f468
+          # A new version in Cargo.lock needs its checksum here.
+          get bindgen.tar.gz "$GITHUB/wasm-bindgen/wasm-bindgen/releases/download/$bindgen/wasm-bindgen-$bindgen-aarch64-apple-darwin.tar.gz" \
+            81d4a23d56b3c3eb8187658329116d50e0b228a93b343825fb71f70179051cd1
+          cp "wasm-bindgen-$bindgen-aarch64-apple-darwin/wasm-bindgen" .
+          chmod +x trunk cargo-tauri wasm-bindgen
+          echo "$PWD" >> "$GITHUB_PATH"
+      - name: Build
+        working-directory: app/shell
+        run: |
+          cargo fetch --locked
+          cargo tauri build --target "$TARGET" --bundles app,dmg -- --offline --locked
+      - name: Check the installer
+        run: |
+          mkdir -p "$RUNNER_TEMP/out"
+          cp "app/target/$TARGET/release/bundle/dmg/"*.dmg "$RUNNER_TEMP/out/"
+          cd "$RUNNER_TEMP/out"
+          python3 -B "$GITHUB_WORKSPACE/app/check_installer.py" ./*.dmg
+          shasum -a 256 ./*.dmg | sed 's#\./##' | tee SHA256SUMS
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: macos-installer
+          path: ${{ runner.temp }}/out/*
+          if-no-files-found: error
+          retention-days: 7
+
+  draft:
+    if: github.ref_type == 'tag' && github.repository == 'CharmingGroot/pasu'
+    needs: macos
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: macos-installer
+          path: out
+      # A published release keeps the files that people already have.
+      - name: Put the installer in the draft release
+        run: |
+          draft=$(gh release view "$TAG" --json isDraft --jq .isDraft 2>/dev/null || echo none)
+          case "$draft" in
+            none) gh release create "$TAG" --verify-tag --draft --title "pasu $TAG" --notes "" ;;
+            false) echo "$TAG is published already"; exit 1 ;;
+          esac
+          gh release upload "$TAG" out/* --clobber
