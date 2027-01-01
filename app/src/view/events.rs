@@ -115,16 +115,16 @@ pub fn Events() -> impl IntoView {
             found.set(None);
         }
     });
-    let flows = Memo::new(move |_| {
-        found.get().unwrap_or_else(|| {
-            shared.overview.with(|overview| {
-                overview
-                    .as_ref()
-                    .map(|overview| overview.flows.clone())
-                    .unwrap_or_default()
-            })
-        })
+    // Before the answer: what was there, but never everything as if it was found.
+    let known = Memo::new(move |before: Option<&Option<Vec<Flow>>>| {
+        if shared.in_events.any() {
+            return found.get().or_else(|| before.cloned().flatten());
+        }
+        shared
+            .overview
+            .with(|overview| overview.as_ref().map(|overview| overview.flows.clone()))
     });
+    let flows = Memo::new(move |_| known.get().unwrap_or_default());
     let bars = Memo::new(move |_| {
         flows.with(|flows| {
             sum(flows
@@ -142,7 +142,7 @@ pub fn Events() -> impl IntoView {
             </aside>
             <section>
                 <div class="hs">
-                    <b>{move || number(bars.with(|bars| bars.iter().sum()))}</b>
+                    <b>{move || known.with(Option::is_some).then(|| number(bars.with(|bars| bars.iter().sum())))}</b>
                     <Bars values=bars height=64 axis=true/>
                 </div>
                 <div class="tw">
