@@ -92,6 +92,9 @@ All notable changes to pasu are documented here. The format follows
   a problem and how the last records would be classified, and opens earlier
   versions. Before a change is used, one more step shows the lines that differ
   and the kinds, rules and playbooks that it reaches.
+- **Light on the main screen goes all the way.** It passes from the
+  connectors over the event types and the rules to the incidents without a
+  break, also when a result joins an incident that there was.
 - **The desktop app shows that it is signing in and loading.** A ring turns in
   the button, then a line runs around the logo until the first numbers are
   there, also at a start with a saved session.
