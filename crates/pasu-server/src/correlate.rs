@@ -15,6 +15,7 @@ use tokio::sync::{watch, Notify};
 use crate::bus::lock;
 use crate::detect::{divide, Candidate, Detector, Match, Open, RuleError, RuleInfo, WINDOW_MARGIN};
 use crate::event::{Event, Millis, Subject};
+use crate::health::{Health, Work};
 use crate::log;
 use crate::setup::Current;
 use crate::store::{Change, Error, Store};
@@ -25,6 +26,7 @@ const MAX_EVENTS: usize = 100_000;
 const MAX_DELAY: Millis = 24 * 60 * 60 * 1000;
 /// An evaluation without new events. The margin of the window is longer.
 const IDLE: Millis = WINDOW_MARGIN / 2;
+const IDLE_PAUSE: Duration = Duration::from_millis(IDLE.unsigned_abs());
 const SHORTEST_PAUSE: Duration = Duration::from_secs(1);
 /// The pause is this many times as long as the evaluation before it.
 const PAUSE_FACTOR: u32 = 4;
@@ -297,9 +299,11 @@ pub async fn run(
     current: Arc<Current>,
     store: Arc<Mutex<Store>>,
     normalized: Arc<Notify>,
+    health: Arc<Health>,
     mut stop: watch::Receiver<bool>,
 ) {
     while !*stop.borrow() {
+        health.begin(Work::Correlation);
         let started = Instant::now();
         let setup = current.get();
         let (work, with) = (Arc::clone(&setup), Arc::clone(&store));
@@ -317,9 +321,12 @@ pub async fn run(
         };
         let pause = if let Some(error) = &failure {
             log::error("correlation waits", json!({"error": error}));
+            health.failed(Work::Correlation, error.clone());
             RETRY
         } else {
-            SHORTEST_PAUSE.max(started.elapsed().saturating_mul(PAUSE_FACTOR))
+            let pause = SHORTEST_PAUSE.max(started.elapsed().saturating_mul(PAUSE_FACTOR));
+            health.done(Work::Correlation, pause + IDLE_PAUSE);
+            pause
         };
         tokio::select! {
             () = tokio::time::sleep(pause) => {}

@@ -74,6 +74,7 @@ impl Place {
             correlate: Arc::default(),
             token: Token::new(API).unwrap(),
             gate: Gate::default(),
+            health: Arc::default(),
             started_at: log::now(),
         }))
     }

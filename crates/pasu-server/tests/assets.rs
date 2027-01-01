@@ -97,6 +97,7 @@ impl Server {
             correlate: Arc::default(),
             token: Token::new(API).unwrap(),
             gate: Gate::default(),
+            health: Arc::default(),
             started_at: now - 60 * MINUTE,
         });
         Self { app, now, dir }

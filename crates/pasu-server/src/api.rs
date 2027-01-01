@@ -26,6 +26,7 @@ use crate::account::{Account, Gate};
 use crate::asset::{AssetSource, Inventory};
 use crate::bus::{lock, Bus, PublishError};
 use crate::event::{Event, Millis, Severity};
+use crate::health::{Health, Work};
 use crate::incident::{self, Actor, By, Incident, Step};
 use crate::ingest::{self, accept, Refusal, Source};
 use crate::log;
@@ -72,6 +73,7 @@ pub struct App {
     pub correlate: Arc<Notify>,
     pub token: Token,
     pub gate: Gate,
+    pub health: Arc<Health>,
     pub started_at: Millis,
 }
 
@@ -110,6 +112,7 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/v1/setup", get(connectors::setup))
         .route("/v1/status", get(status))
         .route("/v1/storage", get(storage))
+        .route("/v1/health", get(health))
         .route("/v1/overview", get(overview))
         .route("/v1/events", get(events))
         .route("/v1/quarantine", get(quarantine))
@@ -420,6 +423,22 @@ struct Front<'a> {
     names: &'a Names,
     automation: Automation,
     storage: Room,
+    /// Kinds of work that stopped.
+    stalled: Vec<Work>,
+}
+
+/// Whether each kind of work goes on. Answers without the database too, which
+/// can be the reason why one does not.
+async fn health(State(app): State<Arc<App>>, headers: HeaderMap) -> Result<Response, Failure> {
+    authorize(&app, &headers).await?;
+    let consumer = app.bus.consumer();
+    let waiting = stored(&app, move |store| store.waiting(consumer, log::now())).await;
+    Ok(Json(json!({
+        "work": app.health.states(),
+        "waiting_since": waiting.ok(),
+        "heartbeat": app.health.signal(),
+    }))
+    .into_response())
 }
 
 /// The room there is, and how many records were removed or not taken.
@@ -465,6 +484,7 @@ async fn overview(
         names: &setup.names,
         automation: Automation::new(&setup, switch),
         storage: app.bus.space().room(),
+        stalled: app.health.stalled(),
     };
     Ok(Json(front).into_response())
 }

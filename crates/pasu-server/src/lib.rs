@@ -13,6 +13,7 @@ pub mod config;
 pub mod correlate;
 pub mod detect;
 pub mod event;
+pub mod health;
 pub mod incident;
 pub mod ingest;
 pub mod log;

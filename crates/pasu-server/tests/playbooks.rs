@@ -133,6 +133,7 @@ impl Server {
             store: Arc::clone(&store),
             current: Arc::clone(&current),
             client: webhook::client().unwrap(),
+            health: Arc::default(),
         });
         let app = Arc::new(App {
             bus: Bus::new(Arc::clone(&store), 100),
@@ -142,6 +143,7 @@ impl Server {
             correlate: Arc::default(),
             token: Token::new(API).unwrap(),
             gate: Gate::default(),
+            health: Arc::default(),
             started_at: log::now(),
         });
         Self {

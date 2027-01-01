@@ -73,6 +73,7 @@ impl Server {
             store,
             token: Token::new("api-token-api-token-api-token-api-token").unwrap(),
             gate: Gate::default(),
+            health: Arc::default(),
             started_at: log::now(),
         };
         Self(Arc::new(app), dir)

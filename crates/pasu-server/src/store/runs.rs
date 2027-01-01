@@ -208,6 +208,20 @@ impl Store {
         Ok(())
     }
 
+    /// Since when the oldest step waits that could be sent.
+    pub(super) fn oldest_step(&self, now: Millis) -> Result<Option<Millis>, Error> {
+        let mut row = self.db.prepare(format!(
+            "SELECT min(max(due_at,started_at,
+                 coalesce((SELECT max(at) FROM run_change WHERE run=run.number),0))) FROM run
+             JOIN run_step AS step ON step.run=run.number AND step.number={CURRENT}
+             WHERE run.state='running' AND step.state='pending' AND action IS NOT NULL
+             AND due_at<=?"
+        ))?;
+        row.bind((1, now))?;
+        row.next()?;
+        Ok(row.read(0)?)
+    }
+
     /// Up to `limit` steps to send now. They are marked as sent.
     pub fn take_steps(&mut self, limit: usize, now: Millis) -> Result<Vec<Order>, Error> {
         let tx = Transaction::begin(&self.db)?;

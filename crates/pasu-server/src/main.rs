@@ -9,6 +9,7 @@ use pasu_server::bus::{lock, Bus};
 use pasu_server::config::{Config, Start};
 use pasu_server::correlate;
 use pasu_server::event::Millis;
+use pasu_server::health::{self, Health};
 use pasu_server::respond::{self, Responder};
 use pasu_server::retain::{self, Retention};
 use pasu_server::setup::Current;
@@ -82,6 +83,7 @@ fn main() -> Result<()> {
         Command::Check { config } => {
             let config = load(&config)?;
             let Start { setup, .. } = start(&config, None, |_| false)?;
+            config.heartbeat().map_err(|error| anyhow!(error))?;
             println!(
                 "{} connectors, {} rules: ok",
                 setup.sources.len(),
@@ -174,6 +176,7 @@ fn token(config: &Config) -> Result<Token> {
 async fn serve(config: &Config) -> Result<()> {
     let mut store = Store::open(&config.database).context("the database")?;
     let start = start(config, Some(&store), |_| false)?;
+    let heartbeat = config.heartbeat().map_err(|error| anyhow!(error))?;
     // Before the first request can come: the hash takes time. The password is
     // known, so others must not reach the server.
     let first = if config.behind_tls_proxy {
@@ -210,16 +213,19 @@ async fn serve(config: &Config) -> Result<()> {
     let current = Arc::new(Current::new(start.setup));
     let (stop, stopped) = watch::channel(false);
     let normalized = Arc::new(Notify::new());
+    let health = Arc::new(Health::default());
     let normalizer = tokio::spawn(worker::normalize(
         bus.clone(),
         Arc::clone(&current),
         Arc::clone(&normalized),
+        Arc::clone(&health),
         stopped.clone(),
     ));
     let correlator = tokio::spawn(correlate::run(
         Arc::clone(&current),
         Arc::clone(&store),
         Arc::clone(&normalized),
+        Arc::clone(&health),
         stopped.clone(),
     ));
     let retention = Retention::new(
@@ -231,18 +237,25 @@ async fn serve(config: &Config) -> Result<()> {
         retention,
         Arc::clone(&current),
         config.database.clone(),
+        Arc::clone(&health),
         stopped.clone(),
     ));
+    let client = webhook::client().context("the client for requests")?;
     let wake = Arc::new(Notify::new());
     let responder = tokio::spawn(respond::run(
         Arc::new(Responder {
             store: Arc::clone(&store),
             current: Arc::clone(&current),
-            client: webhook::client().context("the client for actions")?,
+            client: client.clone(),
+            health: Arc::clone(&health),
         }),
         Arc::clone(&wake),
-        stopped,
+        stopped.clone(),
     ));
+    if let Some(heartbeat) = heartbeat {
+        // Ends by itself: a signal that is under way changes nothing here.
+        tokio::spawn(health::run(Arc::clone(&health), heartbeat, client, stopped));
+    }
 
     let app = Arc::new(App {
         store,
@@ -252,6 +265,7 @@ async fn serve(config: &Config) -> Result<()> {
         correlate: normalized,
         token: token(config)?,
         gate: Gate::default(),
+        health,
         started_at: log::now(),
     });
     axum::serve(listener, router(app))

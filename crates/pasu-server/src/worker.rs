@@ -10,6 +10,7 @@ use tokio::sync::{watch, Notify};
 
 use crate::bus::Bus;
 use crate::event::{Millis, Outcome, Raw};
+use crate::health::{Health, Work};
 use crate::ingest::Source;
 use crate::log;
 use crate::normalize::Connector;
@@ -18,6 +19,8 @@ use crate::store::Error;
 
 const BATCH: usize = 256;
 const RETRY: Duration = Duration::from_secs(1);
+/// A step without a new record, to see that the database answers.
+const IDLE: Duration = Duration::from_secs(30);
 /// How far the clock of a source may be ahead.
 const MAX_AHEAD: Millis = 5 * 60 * 1000;
 
@@ -27,37 +30,35 @@ pub async fn normalize(
     bus: Bus,
     current: Arc<Current>,
     normalized: Arc<Notify>,
+    health: Arc<Health>,
     mut stop: watch::Receiver<bool>,
 ) {
     while !*stop.borrow() {
+        health.begin(Work::Normalization);
         let (work, setup) = (bus.clone(), current.get());
         let done = tokio::task::spawn_blocking(move || step(&work, &setup.sources)).await;
-        let pause = match done {
+        let error = match done {
             Ok(Ok(0)) => None,
             Ok(Ok(_)) => {
+                health.done(Work::Normalization, Duration::ZERO);
                 normalized.notify_one();
                 continue;
             }
-            Ok(Err(error)) => {
-                log::error("normalization waits", json!({"error": error.to_string()}));
-                Some(RETRY)
-            }
-            Err(_) => {
-                log::error("normalization waits", json!({"error": "the step panicked"}));
-                Some(RETRY)
-            }
+            Ok(Err(error)) => Some(error.to_string()),
+            Err(_) => Some("the step panicked".to_owned()),
         };
+        let has_failed = error.is_some();
+        if let Some(error) = error {
+            log::error("normalization waits", json!({"error": error}));
+            health.failed(Work::Normalization, error);
+        } else {
+            health.done(Work::Normalization, IDLE);
+        }
         tokio::select! {
-            () = wait(&bus, pause) => {}
+            () = tokio::time::sleep(if has_failed { RETRY } else { IDLE }) => {}
+            () = bus.published(), if !has_failed => {}
             _ = stop.changed() => {}
         }
-    }
-}
-
-async fn wait(bus: &Bus, pause: Option<Duration>) {
-    match pause {
-        Some(pause) => tokio::time::sleep(pause).await,
-        None => bus.published().await,
     }
 }
 

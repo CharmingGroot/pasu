@@ -4,16 +4,20 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Duration;
 
 use serde::Deserialize;
 
 use crate::event::Millis;
+use crate::health::Heartbeat;
 use crate::ingest::Source;
 use crate::normalize::{Connector, ConnectorError, Files};
 use crate::setup::Setup;
 use crate::store::{Error, Origin, Store};
 use crate::token::Token;
 use crate::webhook::Endpoint;
+
+const MIN_EVERY: u32 = 10;
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -35,7 +39,18 @@ pub struct Config {
     /// How long records and events are kept. Those of a finding stay.
     #[serde(default = "default_retention")]
     pub retention_days: u32,
+    /// Without it, nobody learns from the server that it stopped.
+    pub heartbeat: Option<HeartbeatConfig>,
     pub connectors: Vec<ConnectorConfig>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HeartbeatConfig {
+    /// Has the address, which is a secret. Must use https outside this host.
+    pub url_file: PathBuf,
+    #[serde(default = "default_every")]
+    pub every_seconds: u32,
 }
 
 #[derive(Debug, Deserialize)]
@@ -70,6 +85,10 @@ fn default_lateness() -> u32 {
     60
 }
 
+fn default_every() -> u32 {
+    60
+}
+
 fn default_retention() -> u32 {
     90
 }
@@ -96,6 +115,15 @@ impl Config {
         let base = path.parent().unwrap_or(Path::new("."));
         config.database = base.join(&config.database);
         config.api_token_file = base.join(&config.api_token_file);
+        if let Some(heartbeat) = &mut config.heartbeat {
+            heartbeat.url_file = base.join(&heartbeat.url_file);
+            if heartbeat.every_seconds < MIN_EVERY {
+                return Err(format!(
+                    "{}: `every_seconds` must be at least {MIN_EVERY}",
+                    path.display()
+                ));
+            }
+        }
         for connector in &mut config.connectors {
             connector.bundle = base.join(&connector.bundle);
             connector.token_file = base.join(&connector.token_file);
@@ -104,6 +132,13 @@ impl Config {
             }
         }
         Ok(config)
+    }
+
+    pub fn heartbeat(&self) -> Result<Option<Heartbeat>, String> {
+        let read = |one: &HeartbeatConfig| {
+            Heartbeat::from_file(&one.url_file, Duration::from_secs(one.every_seconds.into()))
+        };
+        self.heartbeat.as_ref().map(read).transpose()
     }
 
     /// Loads every bundle and token. One token opens one thing only.

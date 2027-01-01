@@ -37,6 +37,8 @@ pub const DISK: &str =
     "M4 6.5c0-3.3 16-3.3 16 0s-16 3.3-16 0v11c0 3.3 16 3.3 16 0v-11M4 12c0 3.3 16 3.3 16 0";
 pub const DOWN: &str = "M12 4v11M7.5 10.5L12 15l4.5-4.5M5 20h14";
 pub const CLOCK: &str = "M12 4a8 8 0 1 0 0 16a8 8 0 0 0 0-16M12 8v4.5l3 2";
+/// Work that stopped.
+pub const STOPPED: &str = "M12 4a8 8 0 1 0 0 16a8 8 0 0 0 0-16M10 9.2v5.6M14 9.2v5.6";
 pub const CHECK: &str = "M5 12.5l4.5 4.5L19 7.5";
 const ALERT: &str = "M12 3a9 9 0 1 0 0 18a9 9 0 0 0 0-18M12 7v6M12 16v.1";
 pub const LINK: &str = "M9 15l6-6M8 11l-2 2a4 4 0 0 0 5.5 5.5l2-2M16 13l2-2a4 4 0 0 0-5.5-5.5l-2 2";
@@ -115,6 +117,21 @@ pub fn group(id: &str) -> usize {
 }
 
 /// The fields of a subject, in the order in which one acts on the next.
+/// What stopped on the server, in a few words.
+pub fn stalled(work: &[String]) -> Option<String> {
+    let name = match work.first()?.as_str() {
+        "normalization" => "정규화",
+        "correlation" => "상관분석",
+        "playbooks" => "플레이북",
+        "retention" => "기록 정리",
+        _ => "서버 처리",
+    };
+    Some(match work.len() - 1 {
+        0 => format!("{name} 멈춤"),
+        others => format!("{name} 외 {others}개 멈춤"),
+    })
+}
+
 pub const SUBJECTS: [(&str, &str, &str); 6] = [
     ("src_ip", "출발지", GLOBE),
     ("user", "계정", USER),
@@ -232,6 +249,20 @@ pub fn severity(id: &str) -> (&'static str, usize) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stopped_work_is_named() {
+        let named = |work: &[&str]| {
+            let work: Vec<String> = work.iter().map(ToString::to_string).collect();
+            stalled(&work)
+        };
+        assert_eq!(named(&[]), None);
+        assert_eq!(named(&["correlation"]).unwrap(), "상관분석 멈춤");
+        let two = named(&["normalization", "retention"]);
+        assert_eq!(two.unwrap(), "정규화 외 1개 멈춤");
+        // One that a later server has.
+        assert_eq!(named(&["x"]).unwrap(), "서버 처리 멈춤");
+    }
 
     #[test]
     fn what_has_no_name_is_shown_by_its_id() {
