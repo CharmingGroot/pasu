@@ -3,6 +3,7 @@
 mod account;
 mod applying;
 mod assets;
+mod course;
 mod editor;
 mod events;
 mod flows;

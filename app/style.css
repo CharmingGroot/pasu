@@ -319,16 +319,56 @@ h3 small { margin-left: 10px; font-weight: 400; color: var(--sub); }
 .to:hover { text-decoration: underline; text-underline-offset: 3px; }
 .log { padding: 0 12px; }
 .log li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 10px; padding: 5px 0; }
+.log .new { animation: new 2.4s ease-out; }
+@keyframes new { from { background: var(--sel); box-shadow: 0 0 0 6px var(--sel); border-radius: 2px; } }
 .log small { grid-row: 2; color: var(--dim); }
 .log time { color: var(--dim); font-size: 12.5px; }
-#incident { grid-template-columns: 320px minmax(0, 1fr) 340px; }
-#incident > header { border-bottom: 1px solid var(--line); }
+#incident { grid-template: 72px auto minmax(0, 1fr) / 320px minmax(0, 1fr) 340px; }
+
+/* How far it is. The names stay in their places from the plan to the end. */
+.way { grid-column: 1 / -1; display: flex; padding: 16px 28px 15px; border-block: 1px solid var(--line); transition: background-color .4s; }
+.way.on { background: var(--rail); }
+.way li { flex: 1 1 0; min-width: 0; display: grid; grid-template-columns: 34px minmax(0, 1fr); align-items: center; align-content: start; color: var(--dim); animation: come .3s; transition: color .3s var(--d, 0s); }
+.way li:last-child { flex: 0 1 112px; }
+.way .at { position: relative; width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; border: 1.6px solid var(--line); transition: background-color .3s var(--d, 0s), border-color .3s var(--d, 0s), color .3s var(--d, 0s); }
+.way .at .i { width: 17px; height: 17px; }
+.way .at > svg:last-child { position: absolute; inset: -1.6px; fill: none; stroke: none; stroke-width: 2.2; stroke-linecap: round; transform: rotate(-90deg); }
+.way .ln { height: 2px; margin: 0 9px; border-radius: 1px; background: var(--line); overflow: hidden; }
+.way .ln i { display: block; height: 100%; background: var(--ok); transform: scaleX(0); transform-origin: 0 50%; transition: transform .42s cubic-bezier(.5, 0, .2, 1) var(--d, 0s); }
+.way .past .ln i { transform: none; }
+.way li:last-child .ln { visibility: hidden; }
+.way b, .way small { grid-column: 1 / -1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding-right: 14px; }
+.way b { font-weight: 500; font-size: 13.5px; margin-top: 8px; }
+.way small { font-size: 12.5px; min-height: 18px; color: var(--dim); }
+.way .planned .at { border-style: dashed; border-color: var(--dim); }
+.way .planned .ln { background: repeating-linear-gradient(90deg, var(--line) 0 5px, transparent 5px 10px); }
+.way .done { color: var(--sub); }
+.way .done .at { color: var(--ok); border-color: var(--ok); }
+.way .now { color: var(--text); }
+.way .now b { font-weight: 650; }
+.way .now small { color: var(--sub); }
+.way .now .at { color: var(--bg); background: var(--text); border-color: var(--text); }
+.way .now .at::after { content: ""; position: absolute; inset: -1.6px; border-radius: 50%; border: 2px solid var(--text); opacity: 0; animation: reach .8s ease-out var(--d, 0s); }
+@keyframes reach { from { opacity: .8; } to { transform: scale(1.6); opacity: 0; } }
+/* A connector is asked, or nothing new may happen for a while. */
+.way .sent .at, .way .watched .at { color: var(--text); background: none; border-color: var(--line); }
+.way .sent circle { stroke: var(--text); stroke-dasharray: .28 .72; transform-origin: 50% 50%; animation: turn .9s linear infinite; }
+.way .watched circle { stroke: var(--ok); stroke-dasharray: 1; stroke-dashoffset: 1; animation: ring linear both; }
+.way .failed { color: var(--s4); }
+.way .failed b { font-weight: 650; }
+.way .failed small { color: var(--s4); }
+.way .failed .at { border-color: var(--s4); }
+.way .skipped { opacity: .55; }
+.way.many li:not(.now, .failed, :first-child, :last-child) { flex: 0 1 62px; }
+.way.many li:not(.now, .failed, :first-child, :last-child) :is(b, small) { visibility: hidden; }
+.way.many .ln { margin: 0 4px; }
 #incident > aside { border-right: 1px solid var(--line); padding: 16px 16px 24px 20px; }
 #incident > .about { border: 0; border-left: 1px solid var(--line); padding: 16px 20px; }
 .about h3 { margin: 10px 12px 12px; }
 .about .kinds { padding: 0 12px; }
 /* A playbook: the steps in order, with a mark for what became of each. */
 .plan { display: grid; gap: 2px; margin-bottom: 22px; }
+.plan.live { background: var(--rail); border-radius: 9px; padding-bottom: 4px; }
 .plan .pt { display: flex; align-items: baseline; gap: 10px; width: 100%; padding: 8px 12px; border-radius: 7px; }
 .plan button.pt:hover { background: var(--hov); }
 .plan .pt b { font-weight: 600; font-size: 15px; }
@@ -350,18 +390,25 @@ h3 small { margin-left: 10px; font-weight: 400; color: var(--sub); }
 .tl li { position: relative; transition: opacity .2s; }
 .tl button { display: grid; grid-template-columns: 30px minmax(0, 1fr) auto; width: 100%; padding: 9px 10px 14px; border-radius: 7px; }
 .tl button:hover { background: var(--hov); }
-.tl b { display: block; font-weight: 600; }
-.tl small { display: block; color: var(--sub); font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.tl time { color: var(--dim); font-size: 12.5px; }
+.tl .fl { margin-left: 30px; padding-top: 0; }
+.tl button > .i { grid-row: 1 / 3; }
+.tl button > span { display: contents; }
+.tl b { font-weight: 600; }
+.tl small { grid-area: 2 / 2 / 3 / 4; color: var(--sub); font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tl time { grid-area: 1 / 3; color: var(--dim); font-size: 12.5px; }
 .tl li:not(:last-child)::before { content: ""; position: absolute; left: 19.5px; top: 34px; bottom: -6px; border-left: 1.5px solid var(--dim); opacity: .5; }
 .off { opacity: .2; }
-.gr { padding: 10px 20px 20px; }
+.gr { padding: 16px 20px 20px; grid-template-rows: auto minmax(0, 1fr); }
 .gr svg { width: 100%; height: 100%; min-height: 0; }
 .gr text { text-anchor: middle; paint-order: stroke; stroke: var(--bg); stroke-width: 5px; }
 .gr g, .gr path { transition: opacity .2s; }
 .ed { fill: none; stroke: var(--dim); stroke-opacity: .7; }
 .nd circle { fill: var(--bg); stroke: var(--sub); stroke-width: 1.6; }
-.nd:hover circle { stroke: var(--text); stroke-width: 2.4; }
+.nd circle.ro { fill: none; stroke: none; }
+.nd.at circle.ro { stroke: var(--text); stroke-width: 2; stroke-dasharray: 5 4; animation: come .4s; }
+.nd.er circle { stroke: var(--s4) !important; }
+.nd.ok circle:not(.ro) { stroke: var(--ok); stroke-width: 2.4; transition: stroke .4s; }
+.nd:hover circle:not(.ro) { stroke: var(--text); stroke-width: 2.4; }
 
 /* Assets */
 #assets > section { grid-template-rows: 56px minmax(0, 1fr) 208px; }
@@ -553,6 +600,7 @@ footer h3 .to { float: right; font-size: 12.5px; color: var(--sub); }
   #events .tr { grid-template-columns: 76px minmax(110px, 1fr) minmax(104px, 1fr) minmax(130px, 1.5fr) 58px; }
   #incidents .cases .tr { grid-template-columns: minmax(236px, 1.2fr) minmax(170px, 1.1fr) 54px minmax(80px, .6fr) 70px; }
   #incident { grid-template-columns: 280px minmax(0, 1fr) 300px; }
+  .way { padding-inline: 20px; }
   .find { width: 240px; }
   .ck { gap: 0; }
   .ck > button:not(.b) { padding: 6px 11px; gap: 7px; }
@@ -565,12 +613,17 @@ footer h3 .to { float: right; font-size: 12.5px; color: var(--sub); }
   #assets footer h3 { margin-bottom: 4px; }
   .rk button { padding-block: 2px; }
   .vs { gap: 2px 18px; }
+  #incident { grid-template-rows: 60px auto minmax(0, 1fr); }
+  .way { padding-block: 10px 8px; }
+  .way b { margin-top: 4px; }
   .me b { font-size: 24px; margin-bottom: 6px; }
 }
 @media (prefers-reduced-motion: reduce) {
   * { transition: none !important; animation: none !important; }
   /* Waiting shows without anything that moves. */
   .send[aria-busy=true] svg, .lap { animation: wait 1s ease-in-out infinite alternate !important; }
-  .lap path { stroke-dasharray: none; }
+  .lap path, .way .sent circle { stroke-dasharray: none; }
+  .way .sent circle { animation: wait 1s ease-in-out infinite alternate !important; }
+  .way .watched circle { stroke-dashoffset: 0; }
   .ring .r { stroke-dashoffset: 0; }
 }

@@ -5,13 +5,14 @@ use std::future::Future;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 
-use super::parts::{Icon, Reason};
+use super::parts::{Icon, Reason, Send};
 use super::Shared;
 use crate::api::{
     self, IncidentStory, Plan, Planned, Problem, Run, RunState, RunStep, Start, State, StepState,
     Task, Undo,
 };
 use crate::names::{self, SUBJECTS};
+use crate::progress::Preview;
 use crate::text::{length, number, time};
 
 /// What a step is called, with an icon.
@@ -23,7 +24,7 @@ pub fn label(shared: Shared, task: &Task) -> (String, &'static str) {
 }
 
 /// Which connector is asked, and about whom.
-fn reach(shared: Shared, task: &Task) -> Option<String> {
+pub fn reach(shared: Shared, task: &Task) -> Option<String> {
     let Task::Action {
         action,
         target,
@@ -57,6 +58,51 @@ struct Hand {
     pointed: Pointed,
     /// Why, for whatever is asked next.
     note: RwSignal<String>,
+    open: Open,
+}
+
+/// Which playbook is open, and whether it was approved.
+#[derive(Clone, Copy)]
+pub struct Open {
+    /// A single one is open, unless it was closed.
+    chosen: RwSignal<Option<Option<Start>>>,
+    /// Until the page has the run.
+    approved: RwSignal<bool>,
+}
+
+impl Open {
+    pub fn new() -> Self {
+        Self {
+            chosen: RwSignal::new(None),
+            approved: RwSignal::new(false),
+        }
+    }
+
+    /// What would be done if the open playbook was approved.
+    pub fn preview(self, story: &IncidentStory) -> Option<Preview> {
+        let plans = &story.plans;
+        let (steps, quiet_for) = match self.chosen.get() {
+            Some(None) => return None,
+            Some(Some(Start::Playbook(name))) => {
+                let plan = plans.iter().find(|one| one.playbook == name)?;
+                (&plan.steps, plan.quiet_for)
+            }
+            Some(Some(Start::Undoes(run))) => {
+                (&story.undos.iter().find(|one| one.run == run)?.steps, None)
+            }
+            None => match &plans[..] {
+                [plan] if story.runs.iter().all(|one| one.undoes.is_some()) => {
+                    (&plan.steps, plan.quiet_for)
+                }
+                _ => return None,
+            },
+        };
+        Some(Preview {
+            steps: steps.clone(),
+            quiet_for,
+            approved: self.approved.get(),
+        })
+    }
 }
 
 /// The field and the values of the step under the pointer.
@@ -80,6 +126,8 @@ impl Hand {
             let answer = work.await;
             if answer.is_ok() {
                 self.note.try_set(String::new());
+            } else {
+                self.open.approved.try_set(false);
             }
             // The page can be closed by now.
             let _ = self.busy.try_set(false);
@@ -95,6 +143,7 @@ pub fn Handling(
     answer: RwSignal<Option<IncidentStory>>,
     refused: RwSignal<Option<&'static str>>,
     pointed: Pointed,
+    open: Open,
 ) -> impl IntoView {
     let hand = Hand {
         number,
@@ -103,6 +152,7 @@ pub fn Handling(
         refused,
         pointed,
         note: RwSignal::new(String::new()),
+        open,
     };
     let of = move |what: fn(&IncidentStory) -> Option<Run>| {
         answer.with(|one| one.as_ref().and_then(what))
@@ -144,8 +194,15 @@ pub fn Handling(
             (one.incident.state == State::Waiting).then(|| names::held(&held.reason))
         })
     });
-    // The playbook that is open. A single one is, unless it was closed.
-    let chosen = RwSignal::new(None::<Option<Start>>);
+    let chosen = open.chosen;
+    // The approval stays on the screen until there is a run in its place.
+    Effect::new(move |_| {
+        answer.track();
+        if open.approved.get_untracked() && !hand.busy.get_untracked() {
+            open.approved.set(false);
+            chosen.set(None);
+        }
+    });
     // What was under the pointer can be gone without the pointer leaving it.
     Effect::new(move |_| {
         run.track();
@@ -166,13 +223,13 @@ pub fn Handling(
             let single = plans.len() == 1 && run.with(Option::is_none);
             view! {
                 <div class="plan">
-                    {plans.into_iter().map(|offer| view! { <Offered offer hand chosen single/> }).collect_view()}
+                    {plans.into_iter().map(|offer| view! { <Offered offer hand single/> }).collect_view()}
                 </div>
             }
         })}
         {move || Some(undos.get()).filter(|undos| !undos.is_empty()).map(|undos| view! {
             <div class="plan">
-                {undos.into_iter().map(|offer| view! { <Offered offer hand chosen single=false/> }).collect_view()}
+                {undos.into_iter().map(|offer| view! { <Offered offer hand single=false/> }).collect_view()}
             </div>
         })}
         {move || nothing().then(|| view! { <p class="no">"없음"</p> })}
@@ -231,13 +288,9 @@ pub fn title(shared: Shared, playbook: &str, undo: bool) -> String {
 }
 
 #[component]
-fn Offered(
-    offer: Offer,
-    hand: Hand,
-    chosen: RwSignal<Option<Option<Start>>>,
-    single: bool,
-) -> impl IntoView {
+fn Offered(offer: Offer, hand: Hand, single: bool) -> impl IntoView {
     let shared = hand.shared;
+    let Open { chosen, approved } = hand.open;
     let id = StoredValue::new(offer.what.clone());
     let undo = matches!(offer.what, Start::Undoes(_));
     let playbook = offer.playbook.clone();
@@ -304,14 +357,18 @@ fn Offered(
             </ol>
             <div class="act">
                 <Reason note=hand.note/>
-                <button class="b p" disabled=move || !ready || hand.busy.get()
+                <Send name=if undo { "승인하고 되돌리기" } else { "승인하고 실행" } busy=approved
+                    attr:disabled=move || !ready || hand.busy.get() && !approved.get()
                     on:click=move |_| {
-                        chosen.set(None);
+                        if hand.busy.get_untracked() || approved.get_untracked() {
+                            return;
+                        }
+                        approved.set(true);
                         let plan = plan.with_value(|plan| plan.id.clone());
                         hand.ask(async move {
                             api::start(hand.number, id.get_value(), plan, &hand.note.get_untracked()).await
                         });
-                    }>{if undo { "승인하고 되돌리기" } else { "승인하고 실행" }}</button>
+                    }/>
             </div>
         </Show>
     }
@@ -355,7 +412,7 @@ fn Running(
         }
     });
     view! {
-        <div class="plan">
+        <div class="plan" class:live=run.at_work()>
             <div class="pt"><b>{move || title(shared, &name, undo)}</b><small class:bad=bad>{automatic.then_some("자동, ")}{names::run(state)}</small></div>
             <ol class="sp">{steps}{watch}</ol>
         </div>

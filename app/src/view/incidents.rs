@@ -1,25 +1,30 @@
 //! The incidents of a state, and one incident with its events.
 
 use std::collections::BTreeMap;
+use std::time::Duration;
 
 use leptos::ev;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 
+use super::course::Way;
 use super::events::{Fields, Severity};
-use super::handling::{self, Handling, Pointed};
+use super::handling::{self, Handling, Open, Pointed};
 use super::parts::{Icon, Live, Periods, Reason};
 use super::search::{Choice, Field, Search, Sign};
 use super::Shared;
 use crate::api::{
     self, Incident, IncidentStory, Named, Numbered, Progress, Resource, Run, RunState, State,
-    StepState, Verdict,
+    StepState, Task, Verdict,
 };
 use crate::graph::{Graph, HEIGHT, WIDTH};
 use crate::names::{self, STATES, SUBJECTS, VERDICTS};
+use crate::progress::{self, Look};
 use crate::text::{actor, entity, length, number, short, target, time};
 
 const LIMIT: u32 = 200;
+/// How often a page asks while a connector is at work.
+const CLOSE: Duration = Duration::from_secs(1);
 /// What became of the last playbook, as the server calls it.
 const RUNS: [(&str, &str); 6] = [
     ("none", "실행 안 함"),
@@ -394,19 +399,40 @@ fn Detail(number: i64) -> impl IntoView {
                 .is_some_and(|one| one.runs.iter().any(Run::at_work))
         })
     });
+    let open = Open::new();
+    let preview = Memo::new(move |_| answer.with(|one| open.preview(one.as_ref()?)));
+    // It is the turn of a person to approve something.
+    let offered = Memo::new(move |_| {
+        answer.with(|one| one.as_ref().is_some_and(|one| !one.plans.is_empty()))
+    });
+    let touched = Memo::new(move |_| answer.with(|one| one.as_ref().map_or(Vec::new(), touched)));
+    let asks = Memo::new(move |_| touched.with(|all| all.iter().any(|one| one.look == Look::Sent)));
+    Effect::new(move |_| {
+        if asks.get() {
+            let timer = set_interval_with_handle(move || shared.refresh(), CLOSE);
+            on_cleanup(move || {
+                if let Ok(timer) = timer {
+                    timer.clear();
+                }
+            });
+        }
+    });
+    // The newest entry that was on the screen.
+    let seen = StoredValue::new(None::<i64>);
     view! {
         <main class="page" id="incident">
             <header>
                 <button class="bk" aria-label="목록으로" on:click=move |_| back()><Icon path=names::BACK/></button>
                 <h1>{move || answer.with(|one| one.as_ref().map(|one| shared.rule(one.incident.rule())))}</h1>
-                {move || state.get().map(|state| view! { <Mark state/><Steps number state at_work choosing refused/> })}
+                {move || state.get().map(|state| view! { <Mark state/><Steps number state at_work offered choosing refused/> })}
                 <span class="bad" role="alert">{refused}</span>
                 <Live/>
             </header>
-            {move || events.get().map(|events| view! { <Story events pointed/> })}
+            <Way answer preview pointed/>
+            {move || events.get().map(|events| view! { <Story events pointed touched/> })}
             <aside class="about">
-                <Handling number answer refused pointed/>
-                {move || answer.get().map(|one| view! { <About one/> })}
+                <Handling number answer refused pointed open/>
+                {move || answer.get().map(|one| view! { <About one seen/> })}
             </aside>
         </main>
     }
@@ -419,6 +445,8 @@ fn Steps(
     state: State,
     /// Whether a playbook is.
     at_work: Memo<bool>,
+    /// Whether there is one to approve.
+    offered: Memo<bool>,
     choosing: RwSignal<bool>,
     /// Why the last change was not made. Stays when the state is another one.
     refused: RwSignal<Option<&'static str>>,
@@ -452,26 +480,29 @@ fn Steps(
         State::Running => Some(State::Waiting),
         State::Resolved => None,
     };
-    let (label, class) = match state {
-        State::Resolved => ("판정 변경", "b"),
-        _ => ("해결", "b p"),
+    let label = match state {
+        State::Resolved => "판정 변경",
+        _ => "해결",
     };
+    // What comes next stands out, and not a way around it.
+    let next = move || state != State::Resolved && !at_work.get() && !offered.get();
     view! {
         <div class="do">
             {other.map(|to| view! {
                 <button class="b" disabled=busy on:click=move |_| change(to, None)>
                     {move || match (to, at_work.get()) {
-                        (State::Running, _) => "처리 시작",
+                        (State::Running, _) => "직접 처리",
                         (_, true) => "실행 멈춤",
                         _ => "대기로",
                     }}
                 </button>
             })}
-            <button class=class disabled=busy aria-expanded=move || choosing.get().to_string()
+            <button class="b" class:p=next disabled=busy aria-expanded=move || choosing.get().to_string()
                 on:click=move |event| { event.stop_propagation(); choosing.update(|open| *open = !*open) }>{label}</button>
             <Show when=move || choosing.get()>
                 <div class="pop" on:click=|event| event.stop_propagation()>
                     <h3>"판정"</h3>
+                    {move || at_work.get().then(|| view! { <small class="bad">"실행 중인 플레이북이 멈춤"</small> })}
                     <Reason note/>
                     {VERDICTS.into_iter().map(|(verdict, name)| view! {
                         <button class="b" on:click=move |_| change(State::Resolved, Some(verdict))>{name}</button>
@@ -484,7 +515,12 @@ fn Steps(
 
 /// The events in order, and who acted on what in them.
 #[component]
-fn Story(events: Vec<Numbered>, pointed: Pointed) -> impl IntoView {
+fn Story(
+    events: Vec<Numbered>,
+    pointed: Pointed,
+    /// What the playbook does something to.
+    touched: Memo<Vec<Touched>>,
+) -> impl IntoView {
     let shared = expect_context::<Shared>();
     let graph = Graph::new(&events.iter().map(|one| &one.event).collect::<Vec<_>>());
     // Events to point out: the one under the pointer, or those of a node.
@@ -512,7 +548,10 @@ fn Story(events: Vec<Numbered>, pointed: Pointed) -> impl IntoView {
             let event = one.event.clone();
             let subject = event.subject.clone();
             let (name, icon) = shared.kind(event.kind());
-            let text = format!("{} → {}", actor(&event), target(&event));
+            let text = match (actor(&event), target(&event)) {
+                (actor, target) if target == "-" => actor.to_owned(),
+                (actor, target) => format!("{actor} → {target}"),
+            };
             view! {
                 <li class:off=move || aside(&subject).unwrap_or_else(|| away(&[at]))>
                     <button class:on=move || open.get() == Some(at)
@@ -556,15 +595,27 @@ fn Story(events: Vec<Numbered>, pointed: Pointed) -> impl IntoView {
                 .filter_map(|at| events.get(*at))
                 .map(|one| BTreeMap::from([(id.to_owned(), one.event.subject.get(id).cloned().flatten())]))
                 .collect();
+            let values: Vec<_> = subjects.iter().filter_map(|one| one[id].clone()).collect();
+            let has = StoredValue::new(values);
+            let look = move |wanted: fn(Look) -> bool| {
+                touched.with(|all| {
+                    all.iter().any(|one| {
+                        let same = |value| has.with_value(|has| has.contains(value));
+                        wanted(one.look) && one.field == id && one.values.iter().any(same)
+                    })
+                })
+            };
+            let at_it = move || look(|look| look != Look::Done);
             let aside = move || {
                 let mut all = subjects.iter().map(aside);
                 all.try_fold(true, |out, one| one.map(|one| out && one))
             };
             view! {
-                <g class="nd" class:off=move || aside().unwrap_or_else(|| away(&places)) transform=format!("translate({:.0} {:.0})", node.x, node.y)
+                <g class="nd" class:at=at_it class:er=move || look(|look| look == Look::Failed) class:ok=move || !at_it() && look(|look| look == Look::Done) class:off=move || aside().unwrap_or_else(|| away(&places)) transform=format!("translate({:.0} {:.0})", node.x, node.y)
                     on:mouseenter=move |_| marked.set(Some(shown.clone()))
                     on:mouseleave=move |_| marked.set(None)>
                     <title>{node.name.clone()}</title>
+                    <circle class="ro" r="25.5"/>
                     <circle r="21"/>
                     <path class="st" transform="translate(-10 -10) scale(.83)" d=icon/>
                     <text class="t" y="40">{short(&node.name, 150.0)}</text>
@@ -574,15 +625,49 @@ fn Story(events: Vec<Numbered>, pointed: Pointed) -> impl IntoView {
         })
         .collect_view();
     view! {
-        <aside><ol class="tl">{steps}</ol></aside>
+        <aside><h3>"이벤트 타임라인"<small>{number(events.len() as i64)}</small></h3><ol class="tl">{steps}</ol></aside>
         <section class="gr">
+            <h3>"이벤트 관계"</h3>
             <svg viewBox=format!("0 0 {WIDTH} {HEIGHT}") role="img" aria-label="이벤트 관계">{edges}{nodes}</svg>
         </section>
     }
 }
 
+/// The values of a field that a step is about, and how far the step is.
+#[derive(Clone, PartialEq)]
+struct Touched {
+    field: String,
+    values: Vec<String>,
+    look: Look,
+}
+
+fn touched(story: &IncidentStory) -> Vec<Touched> {
+    // What was taken back is not marked as done.
+    if progress::run(story).is_none_or(|run| run.undoes.is_some()) {
+        return Vec::new();
+    }
+    let of = |one: progress::Stage| match one.task {
+        Some(Task::Action { target, values, .. })
+            if matches!(one.look, Look::Sent | Look::Done | Look::Failed) =>
+        {
+            Some(Touched {
+                field: target,
+                values,
+                look: one.look,
+            })
+        }
+        _ => None,
+    };
+    let all = progress::stages(story, None);
+    all.into_iter().filter_map(of).collect()
+}
+
 #[component]
-fn About(one: IncidentStory) -> impl IntoView {
+fn About(
+    one: IncidentStory,
+    /// The newest entry of the log that was there before.
+    seen: StoredValue<Option<i64>>,
+) -> impl IntoView {
     let shared = expect_context::<Shared>();
     let IncidentStory {
         incident,
@@ -656,10 +741,13 @@ fn About(one: IncidentStory) -> impl IntoView {
         log.push((held.at, text, names::who("playbook", None), None));
     }
     log.sort_by_key(|(at, ..)| std::cmp::Reverse(*at));
+    let before = seen.get_value();
+    seen.set_value(log.first().map(|(at, ..)| *at).or(before));
+    let new = move |at: i64| before.is_some_and(|before| at > before);
     let log = log
         .into_iter()
         .map(|(at, text, who, note)| view! {
-            <li><span>{text}</span><small>{who}</small><time>{time(at)}</time>{note.map(|note| view! { <q>{note}</q> })}</li>
+            <li class:new=new(at)><span>{text}</span><small>{who}</small><time>{time(at)}</time>{note.map(|note| view! { <q>{note}</q> })}</li>
         })
         .collect_view();
     view! {
@@ -675,7 +763,7 @@ fn About(one: IncidentStory) -> impl IntoView {
                     <dd><button class="to" on:click=move |_| shared.show_incident(number)>"인시던트 "{number}</button></dd>
                 })}
             </dl>
-            <h3>"이벤트 "{number(incident.event_count)}</h3>
+            <h3>"이벤트 유형"</h3>
             <ul class="kinds">{kinds}</ul>
             <h3>"상관분석"</h3>
             <ul class="kinds">{incident.rules.iter().map(|rule| view! { <li>{shared.rule(rule)}</li> }).collect_view()}</ul>

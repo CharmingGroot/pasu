@@ -92,6 +92,10 @@ All notable changes to pasu are documented here. The format follows
   a problem and how the last records would be classified, and opens earlier
   versions. Before a change is used, one more step shows the lines that differ
   and the kinds, rules and playbooks that it reaches.
+- **An incident shows how far its handling is.** A line of stages goes from
+  waiting over the steps of the playbook to the resolution. The steps of an
+  open playbook are there before the approval, and the targets of a step are
+  marked in the graph.
 - **The sign-in form does not ask for the address of the server.** The app
   uses `http://127.0.0.1:8787`, where the server listens by default.
   `--address` names another one. Password fields can show their text.

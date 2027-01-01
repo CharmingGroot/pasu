@@ -7,6 +7,7 @@ mod layout;
 mod map;
 mod motion;
 mod names;
+mod progress;
 mod text;
 mod view;
 mod web;
