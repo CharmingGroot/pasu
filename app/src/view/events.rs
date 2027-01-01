@@ -2,10 +2,11 @@
 
 use std::collections::BTreeMap;
 
+use leptos::ev;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 
-use super::parts::{Bars, Icon, Live, Periods};
+use super::parts::{Bars, Icon, Live};
 use super::search::{Field, Nothing, Search};
 use super::Shared;
 use crate::api::{self, Event, Flow, Numbered, Resource};
@@ -23,6 +24,12 @@ pub fn Events() -> impl IntoView {
     let answered = RwSignal::new(false);
     let loading = RwSignal::new(false);
     let open = RwSignal::new(None::<i64>);
+    let escaped = window_event_listener(ev::keydown, move |event| {
+        if event.key() == "Escape" && !shared.filtering.get_untracked() {
+            open.set(None);
+        }
+    });
+    on_cleanup(move || escaped.remove());
     let ask = move |before: Option<i64>| Resource::Events {
         connector: shared.connector.get(),
         kind: shared.kind.get(),
@@ -137,12 +144,16 @@ pub fn Events() -> impl IntoView {
     });
     let narrowed = Signal::derive(move || {
         let chosen = |one: RwSignal<Option<String>>| one.with(Option::is_some);
-        shared.in_events.any() || chosen(shared.connector) || chosen(shared.kind)
+        shared.in_events.any()
+            || shared.hurried()
+            || chosen(shared.connector)
+            || chosen(shared.kind)
     });
     let clear = move || {
         shared.in_events.clear();
         shared.connector.set(None);
         shared.kind.set(None);
+        shared.take_time();
     };
     let fields = Signal::derive(move || {
         let asset = Field {
@@ -154,7 +165,7 @@ pub fn Events() -> impl IntoView {
     });
     view! {
         <main class="page" id="events">
-            <header><h1>"이벤트"</h1><Search sought=shared.in_events fields/><Periods/><Live/></header>
+            <header><h1>"이벤트"</h1><Search sought=shared.in_events fields dated=Signal::derive(|| true)/><Live/></header>
             <aside>
                 <Facet title="커넥터" flows chosen=shared.connector other=shared.kind connector=true/>
                 <Facet title="유형" flows chosen=shared.kind other=shared.connector connector=false/>

@@ -10,7 +10,7 @@ use leptos::task::spawn_local;
 use super::course::Way;
 use super::events::{Fields, Severity};
 use super::handling::{self, Handling, Open, Pointed};
-use super::parts::{Icon, Live, Periods, Reason};
+use super::parts::{Icon, Live, Reason};
 use super::search::{Choice, Field, Nothing, Search, Sign, Sought};
 use super::Shared;
 use crate::api::{
@@ -122,9 +122,9 @@ fn All() -> impl IntoView {
     view! {
         <main class="page" id="incidents">
             <header>
-                <h1>"인시던트"</h1><Search sought fields/>
+                <h1>"인시던트"</h1>
                 // Those that are not resolved are shown whatever their age.
-                <Periods off=Signal::derive(move || shared.state.get() != State::Resolved)/><Live/>
+                <Search sought fields dated=Signal::derive(move || shared.state.get() == State::Resolved)/><Live/>
             </header>
             <aside>
                 {STATES.into_iter().map(|(state, name, class)| view! {
@@ -258,7 +258,18 @@ fn Table(
     #[prop(optional)]
     sought: Option<Sought>,
 ) -> impl IntoView {
+    let shared = expect_context::<Shared>();
     let shown = move || rows.get().unwrap_or_default();
+    let narrowed = Signal::derive(move || {
+        let hurried = || shared.state.get() == State::Resolved && shared.hurried();
+        sought.is_some_and(|sought| sought.any() || hurried())
+    });
+    let clear = move || {
+        if let Some(sought) = sought {
+            sought.clear();
+            shared.take_time();
+        }
+    };
     view! {
         <div class="tw cases" class:all=any>
             <div class="tr th">
@@ -272,8 +283,7 @@ fn Table(
                 <Row one any/>
             </For>
             {move || (current.get() && shown().is_empty()).then(|| view! {
-                <Nothing narrowed=Signal::derive(move || sought.is_some_and(Sought::any))
-                    clear=move || if let Some(sought) = sought { sought.clear() }/>
+                <Nothing narrowed clear/>
             })}
         </div>
     }

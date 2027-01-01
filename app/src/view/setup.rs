@@ -312,6 +312,8 @@ pub fn Management() -> impl IntoView {
         });
     });
     let fields = Memo::new(move |_| fields(shared, &setup.get(), settings.list.get()));
+    // What another list was narrowed by would have no sign here.
+    Effect::new(move |_| fields.with(|fields| shared.in_setup.keep(fields)));
     let notices = RwSignal::new(None::<Notices>);
     Effect::new(move |_| {
         // The permission changes outside of the app.
@@ -363,6 +365,12 @@ pub fn Management() -> impl IntoView {
     }
 }
 
+const GROUPS: [(&str, &str); 3] = [
+    ("agent", names::GROUPS[0]),
+    ("external", names::GROUPS[1]),
+    ("custom", names::GROUPS[2]),
+];
+
 fn fields(shared: Shared, setup: &Setup, list: Stage) -> Vec<Field> {
     let connectors = setup.connectors.iter().map(|one| {
         let (name, icon) = shared.connector(&one.id);
@@ -372,6 +380,17 @@ fn fields(shared: Shared, setup: &Setup, list: Stage) -> Vec<Field> {
             sign: Sign::Icon(icon),
         }
     });
+    if list == Stage::Connector {
+        // The list has the connectors themselves.
+        return vec![
+            Field::of(
+                "receiving",
+                "수신",
+                &[("yes", "수신 중"), ("no", "수신 끊김")],
+            ),
+            Field::of("group", "그룹", &GROUPS),
+        ];
+    }
     let mut fields = vec![Field {
         id: "connector",
         name: "커넥터",
@@ -483,6 +502,19 @@ fn Listed(setup: Memo<Setup>) -> impl IntoView {
     let shared = expect_context::<Shared>();
     let settings = shared.settings;
     let sought = shared.in_setup;
+    // One for assets sends no events.
+    let receiving = move |id: &str| {
+        shared.overview.with(|all| {
+            let one = all.as_ref()?.connectors.iter().find(|one| one.name == id)?;
+            Some(if one.silent { "no" } else { "yes" })
+        })
+    };
+    let group = move |id: &str| {
+        setup.with(|setup| {
+            let one = setup.connectors.iter().find(|one| one.id == id)?;
+            Some(GROUPS[names::group(&one.group)].0)
+        })
+    };
     let rows = Memo::new(move |_| {
         let words = sought.words().unwrap_or_default().to_lowercase();
         let words: Vec<_> = words.split_whitespace().collect();
@@ -496,7 +528,9 @@ fn Listed(setup: Memo<Setup>) -> impl IntoView {
                 format!("{name} {} {} {connector}", row.node.id, row.note).to_lowercase()
             };
             sought.has("connector", [row.connector.as_str()].into_iter())
-                && (list != Stage::Playbook || sought.has("start", [start].into_iter()))
+                && sought.has("start", [start].into_iter())
+                && sought.has("receiving", receiving(&row.connector).into_iter())
+                && sought.has("group", group(&row.connector).into_iter())
                 && words.iter().all(|word| text.contains(word))
         });
         rows

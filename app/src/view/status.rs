@@ -8,7 +8,8 @@ use leptos::prelude::*;
 use super::flows::{Act, Flows};
 use super::incidents::List;
 use super::moving::{calm, on_leave, rolling, Moving, Spread};
-use super::parts::{Bars, Icon, Live, Periods, Recent};
+use super::parts::{Bars, Icon, Live, Recent};
+use super::search::Dated;
 use super::Shared;
 use crate::api::{self, Incident, Overview, Resource};
 use crate::data::sum;
@@ -49,7 +50,7 @@ pub fn Status() -> impl IntoView {
     measure();
     let resized = window_event_listener(ev::resize, move |_| measure());
     let escaped = window_event_listener(ev::keydown, move |event| {
-        if event.key() == "Escape" {
+        if event.key() == "Escape" && !shared.filtering.get_untracked() {
             if open.get_untracked().is_some() {
                 open.set(None);
             } else {
@@ -131,7 +132,7 @@ pub fn Status() -> impl IntoView {
                         <h1>{region.name()}</h1>
                     }.into_any(),
                 }}
-                <Periods/>
+                <Dated/>
                 <Live/>
             </header>
             <div class="flow" class:grow=move || turning.get() == Some(true) class:shrink=move || turning.get() == Some(false)
@@ -406,7 +407,7 @@ fn ConnectorDetail(id: String, open: RwSignal<Option<Key>>) -> impl IntoView {
             </ul>
             <h3>"최근 이벤트"</h3>
             <Recent connector=Some(id) kind=None limit=6/>
-            <div class="df"><button class="b" on:click=move |_| shared.show_events(Some(all.clone()), None)>"이벤트 보기"</button>
+            <div class="da"><button class="b" on:click=move |_| shared.show_events(Some(all.clone()), None)>"이벤트 보기"</button>
                 <button class="b" on:click=move |_| shared.show_setup(Node::new(Stage::Connector, &own))>"커넥터 설정"</button></div>
         </aside>
     }
