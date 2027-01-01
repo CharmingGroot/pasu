@@ -44,6 +44,17 @@ pub fn Periods() -> impl IntoView {
     }
 }
 
+/// Sends a form. While that takes, a ring turns in place of the text.
+#[component]
+pub fn Send(#[prop(into)] name: Signal<&'static str>, busy: RwSignal<bool>) -> impl IntoView {
+    view! {
+        <button class="b p send" aria-busy=move || busy.get().to_string()>
+            <span>{name}</span>
+            <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6" pathLength="1"/></svg>
+        </button>
+    }
+}
+
 /// Why something is done, in the words of the person.
 #[component]
 pub fn Reason(note: RwSignal<String>) -> impl IntoView {
