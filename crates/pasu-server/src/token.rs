@@ -34,6 +34,12 @@ impl Token {
         Self::new(&secret).map(|token| (secret, token))
     }
 
+    /// What [`Self::digest`] gave.
+    #[must_use]
+    pub fn from_digest(digest: &[u8]) -> Option<Self> {
+        digest.try_into().ok().map(Self)
+    }
+
     #[must_use]
     pub fn digest(&self) -> &[u8] {
         &self.0

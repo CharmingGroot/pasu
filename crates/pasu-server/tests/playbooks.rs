@@ -119,6 +119,7 @@ impl Server {
             token: Token::new("sender-token-sender-token-sender-token").unwrap(),
             silent_after: None,
             actions: Some(Endpoint::new(&url, SECRET).unwrap()),
+            added: false,
         };
         let setup = Setup::new([("box".to_owned(), source)].into(), 60);
         let setup = setup.ok().unwrap();

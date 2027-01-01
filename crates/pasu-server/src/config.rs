@@ -153,8 +153,12 @@ impl Config {
                 token,
                 silent_after: silent_after.map(|seconds| Millis::from(seconds) * 1000),
                 actions,
+                added: false,
             };
             sources.insert(name, source);
+        }
+        if let Some(store) = store {
+            add_stored(&mut sources, store)?;
         }
         let mut setup = Setup::new(sources, self.lateness_seconds).map_err(|problems| {
             let problems: Vec<_> = problems.iter().map(ToString::to_string).collect();
@@ -192,11 +196,41 @@ enum Choice {
     Stored(i64, Files, bool),
 }
 
+/// Adds the connectors that were added while a server ran.
+fn add_stored(sources: &mut BTreeMap<String, Source>, store: &Store) -> Result<(), String> {
+    let stored = |error: Error| format!("the connectors of the database: {error}");
+    for (name, token) in store.added_connectors().map_err(stored)? {
+        if sources.contains_key(&name) {
+            return Err(format!(
+                "`{name}` is in the configuration file and was also added to the running server"
+            ));
+        }
+        let (revision, files) = store
+            .revision(&name)
+            .map_err(stored)?
+            .ok_or_else(|| format!("`{name}` has no stored bundle"))?;
+        let connector = Connector::read(files)
+            .map_err(|error| format!("revision {} of `{name}`: {error}", revision.number))?;
+        let source = Source {
+            connector: Arc::new(connector),
+            token,
+            silent_after: None,
+            actions: None,
+            added: true,
+        };
+        sources.insert(name, source);
+    }
+    Ok(())
+}
+
 /// The directory counts until a person changes the bundle over the API.
 fn choose(store: &Store, name: &str, files: &Files, take: bool) -> Result<Choice, Error> {
     let Some((revision, stored)) = store.revision(name)? else {
         return Ok(Choice::Taken);
     };
+    if stored.is_empty() {
+        return Ok(Choice::Taken);
+    }
     if stored == *files {
         return Ok(Choice::Stored(revision.number, stored, false));
     }

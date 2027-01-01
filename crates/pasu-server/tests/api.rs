@@ -39,6 +39,7 @@ impl Server {
             token: Token::new(SENDER).unwrap(),
             silent_after: Some(60_000),
             actions: None,
+            added: false,
         };
         let sources = [("generic-alert".to_owned(), source)].into();
         let setup = Setup::new(sources, 60).ok().unwrap();

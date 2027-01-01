@@ -101,11 +101,11 @@ impl Store {
         Ok(Some((revision(&row)?, files)))
     }
 
-    /// The newest first.
+    /// The newest first, without those of a connector that was removed.
     pub fn revisions(&self, connector: &str, limit: usize) -> Result<Vec<Revision>, Error> {
         let mut rows = self.db.prepare(format!(
             "SELECT {REVISION} FROM bundle_revision
-             WHERE connector=? ORDER BY number DESC LIMIT ?"
+             WHERE connector=? AND files<>'{{}}' ORDER BY number DESC LIMIT ?"
         ))?;
         rows.bind((1, connector))?;
         rows.bind((2, count(limit)))?;
@@ -139,12 +139,24 @@ impl Store {
         automatic: &[Automatic],
         now: Millis,
     ) -> Result<(), Error> {
+        let tx = Transaction::begin(&self.db)?;
+        self.revise(bundles, by, automatic, now)?;
+        tx.commit()
+    }
+
+    /// Inside of a transaction.
+    pub(super) fn revise(
+        &self,
+        bundles: &[(&str, &Files)],
+        by: Option<&By>,
+        automatic: &[Automatic],
+        now: Millis,
+    ) -> Result<(), Error> {
         let origin = match by.map(|by| by.actor) {
             None => Origin::Files,
             Some(Actor::Program) => Origin::Program,
             Some(_) => Origin::Person,
         };
-        let tx = Transaction::begin(&self.db)?;
         for (connector, files) in bundles {
             let before = self.revision(connector)?;
             let before = before.map(|(_, files)| files).unwrap_or_default();
@@ -162,8 +174,7 @@ impl Store {
             insert.bind((7, by.and_then(|by| by.note.as_deref())))?;
             insert.next()?;
         }
-        self.note_automatic(automatic, now)?;
-        tx.commit()
+        self.note_automatic(automatic, now)
     }
 
     /// The last records of a connector, up to a number of them and of bytes.

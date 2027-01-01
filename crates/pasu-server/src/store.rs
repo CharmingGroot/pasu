@@ -3,6 +3,7 @@
 mod accounts;
 mod assets;
 mod automatic;
+mod connectors;
 mod incidents;
 mod revisions;
 mod runs;
@@ -87,6 +88,7 @@ const MIGRATIONS: &[&str] = &[
     revisions::TABLES,
     accounts::TABLES,
     runs::NAMED,
+    connectors::TABLES,
 ];
 
 #[derive(Debug)]
@@ -1056,6 +1058,7 @@ mod tests {
         MIGRATIONS[7],
         MIGRATIONS[8],
         MIGRATIONS[9],
+        MIGRATIONS[10],
         "ALTER TABLE raw ADD COLUMN note TEXT",
     ];
 
@@ -1112,8 +1115,8 @@ mod tests {
         assert_eq!(store.read_after(0, 9).unwrap().len(), 1);
         drop(store);
 
-        let backup = dir.path().join("db.schema-10.backup");
-        assert!(matches!(Store::open(&path), Err(Error::TooNew(11))));
+        let backup = dir.path().join("db.schema-11.backup");
+        assert!(matches!(Store::open(&path), Err(Error::TooNew(12))));
         assert_eq!(
             Store::open(&backup)
                 .unwrap()
@@ -1158,6 +1161,7 @@ mod tests {
             MIGRATIONS[7],
             MIGRATIONS[8],
             MIGRATIONS[9],
+            MIGRATIONS[10],
             "CREATE TABLE extra(x); not sql",
         ];
         assert!(Store::open_with(&path, broken).is_err());

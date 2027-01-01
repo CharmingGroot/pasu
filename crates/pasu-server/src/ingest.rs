@@ -22,6 +22,8 @@ pub struct Source {
     pub silent_after: Option<Millis>,
     /// Where to send what it can be asked to do.
     pub actions: Option<Endpoint>,
+    /// Added while the server ran, and not by the configuration file.
+    pub added: bool,
 }
 
 impl Source {

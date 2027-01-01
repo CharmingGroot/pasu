@@ -152,10 +152,20 @@ impl Setup {
 
     /// The same with another bundle for one connector.
     pub fn with(&self, connector: Connector) -> Result<Self, Vec<Problem>> {
+        self.using(|sources| {
+            if let Some(source) = sources.get_mut(connector.name()) {
+                source.connector = Arc::new(connector);
+            }
+        })
+    }
+
+    /// The same with other connectors.
+    pub fn using(
+        &self,
+        change: impl FnOnce(&mut BTreeMap<String, Source>),
+    ) -> Result<Self, Vec<Problem>> {
         let mut sources = self.sources.clone();
-        if let Some(source) = sources.get_mut(connector.name()) {
-            source.connector = Arc::new(connector);
-        }
+        change(&mut sources);
         Ok(Self {
             passed_over: self.passed_over.clone(),
             ..Self::new(sources, self.lateness_seconds)?
