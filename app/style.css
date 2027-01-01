@@ -632,7 +632,55 @@ footer h3 .to { float: right; font-size: 12.5px; color: var(--sub); }
 .ap .pop p { display: grid; }
 .ap .pop small { color: var(--sub); }
 
+/* A connector from records: the records, what they are read into, and the result. */
+.tm > .make:not(.done) { grid-template-rows: auto minmax(0, 1fr) auto auto; }
+.tm > .make:not(.done) > .vl { grid-template-columns: minmax(0, 320px) minmax(0, 260px); gap: 16px; padding-top: 8px; }
+.make label:first-child input { font-family: inherit; }
+.make .no { color: var(--dim); }
+.make input:focus { color: var(--text); }
+.io { display: grid; grid-template-columns: minmax(0, 1fr) 0fr; min-height: 0; padding: 0 24px 14px; transition: grid-template-columns .32s cubic-bezier(.65, 0, .35, 1); }
+.two .io { grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); }
+.io > label { display: grid; grid-template-columns: auto 1fr; grid-template-rows: auto minmax(0, 1fr); gap: 5px 8px; font-size: 12.5px; color: var(--sub); min-width: 0; min-height: 0; }
+.io > label b { color: var(--text); animation: come .3s; }
+.io textarea { grid-column: 1 / -1; grid-row: 2; width: 100%; height: 100%; min-height: 0; resize: none; font: 12.5px/19px ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace; color: var(--text); background: var(--rail); border: 1px solid var(--line); border-radius: 7px; padding: 10px 12px; outline: 0; white-space: pre; overflow: auto; user-select: text; }
+.io textarea:focus { border-color: var(--text); }
+.us { overflow: auto; min-width: 0; padding: 0 14px 0 28px; animation: come .32s .12s backwards; }
+.us h3 { margin: 20px 0 6px; }
+.us h3:first-child { margin-top: 0; }
+.ff li, .vv li { display: grid; align-items: center; gap: 12px; min-height: 38px; }
+.ff li { grid-template-columns: 76px minmax(0, 1.1fr) minmax(0, 1fr) 28px; }
+.vv li { grid-template-columns: minmax(0, 1fr) 44px minmax(0, 1.3fr); }
+.ff span, .ff small, .vv span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ff span { color: var(--sub); }
+.ff small, .vv small { font-size: 12.5px; color: var(--dim); }
+.vv small { text-align: right; }
+.ff select { appearance: none; -webkit-appearance: none; width: 100%; min-width: 0; height: 30px; font: inherit; color: var(--text); background: var(--rail) no-repeat right 10px center / 10px url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='%23838c94' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2.5 4.5 6 8l3.5-3.5'/%3E%3C/svg%3E"); border: 1px solid var(--line); border-radius: 7px; padding: 0 28px 0 10px; outline: 0; text-overflow: ellipsis; }
+.ff select:hover, .ff select:focus { border-color: var(--sub); }
+.ff select.no { color: var(--dim); }
+.ff .zone { grid-column: 2; margin: -2px 0 6px; }
+.ff button { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 7px; color: var(--dim); }
+.ff button:hover { background: var(--hov); color: var(--text); }
+.ff button .i { width: 14px; height: 14px; }
+.vv .why { width: 100%; height: 30px; }
+.sg { display: flex; align-items: center; gap: 2px; }
+.sg button { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 7px; }
+.sg button i { opacity: .38; transition: opacity .15s, transform .15s; }
+.sg button:hover i { opacity: .8; }
+.sg button[aria-pressed=true] { background: var(--sel); }
+.sg button[aria-pressed=true] i { opacity: 1; transform: scale(1.25); }
+.sg b { font-weight: 500; margin-left: 8px; white-space: nowrap; }
+.se { overflow: auto; height: clamp(112px, 24vh, 226px); margin: 0 12px; border-top: 1px solid var(--line); animation: come .32s .12s backwards; }
+.se .tr { grid-template-columns: 136px minmax(0, 1.1fr) minmax(0, 1fr) minmax(0, 1.5fr) 62px; min-height: 34px; }
+
 @media (max-width: 1180px) {
+  .us { padding-left: 18px; }
+  .vv li { grid-template-columns: minmax(0, 1fr) auto minmax(0, 158px); gap: 8px; }
+  .sg { gap: 0; }
+  .sg button { width: 24px; height: 24px; }
+  .se .tr { grid-template-columns: 76px minmax(0, 1.3fr) minmax(0, 1fr) minmax(0, 1.2fr) 52px; }
+  .ff li { grid-template-columns: 62px minmax(0, 1fr) 28px; }
+  .ff small { display: none; }
+
   .page:not(#incident) { grid-template-columns: 224px minmax(0, 1fr); }
   .page .tr { gap: 0 14px; }
   #events .tr { grid-template-columns: 76px minmax(110px, 1fr) minmax(104px, 1fr) minmax(130px, 1.5fr) 58px; }

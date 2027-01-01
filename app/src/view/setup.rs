@@ -9,6 +9,7 @@ use leptos::task::spawn_local;
 
 use super::adding::{Adding, Connection};
 use super::editor::Editor;
+use super::making::Making;
 use super::parts::{Icon, Live};
 use super::search::{Choice, Field, Search, Sign};
 use super::Shared;
@@ -69,6 +70,9 @@ pub struct Settings {
     pub review: RwSignal<bool>,
     /// Whether a connector is being added.
     pub adding: RwSignal<bool>,
+    /// Whether that is one without a template.
+    pub own: RwSignal<bool>,
+    pub making: Making,
 }
 
 impl Settings {
@@ -80,6 +84,8 @@ impl Settings {
             drafts: RwSignal::new(BTreeMap::new()),
             review: RwSignal::new(false),
             adding: RwSignal::new(false),
+            own: RwSignal::new(false),
+            making: Making::new(),
         }
     }
 
@@ -102,6 +108,8 @@ impl Settings {
 
     pub fn clear(self) {
         self.adding.set(false);
+        self.own.set(false);
+        self.making.clear();
         self.chosen.set(None);
         self.place.set(None);
         self.drafts.set(BTreeMap::new());

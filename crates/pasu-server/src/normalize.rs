@@ -19,6 +19,7 @@ mod assets;
 mod check;
 mod configuration;
 mod convert;
+pub mod draft;
 mod examples;
 mod files;
 mod records;

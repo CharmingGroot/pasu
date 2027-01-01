@@ -8,7 +8,7 @@ use super::{
     UNAVAILABLE,
 };
 use crate::change::{self, New, Refused, Wanted};
-use crate::normalize::Connector;
+use crate::normalize::{draft as drafting, Connector};
 use crate::shipped;
 use crate::token::Token;
 
@@ -53,6 +53,32 @@ pub(super) async fn templates(
     // The first time, all of them are read.
     let all = blocking(move || shipped::connectors().iter().map(one).collect::<Vec<_>>());
     Ok(Json(all.await?).into_response())
+}
+
+/// Writes a bundle from records that somebody has at hand. Nothing is stored.
+pub(super) async fn draft(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Result<Response, Failure> {
+    authorize(&app, &headers).await?;
+    let wanted: drafting::Wanted = read_body(&body)?;
+    let drafted = blocking(move || {
+        let setup = app.current.get();
+        let named = setup.names.kinds.iter();
+        let named = named
+            .map(|(id, label)| (id.clone(), label.name.clone()))
+            .collect();
+        drafting::draft(wanted, &named, log::now())
+    })
+    .await?;
+    Ok(match drafted {
+        Ok(draft) => Json(draft).into_response(),
+        Err(error) => {
+            let body = Json(json!({"error": "unreadable sample", "reason": error.reason}));
+            (StatusCode::UNPROCESSABLE_ENTITY, body).into_response()
+        }
+    })
 }
 
 /// Everything but the texts, in one answer.

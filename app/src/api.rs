@@ -29,6 +29,7 @@ pub enum Problem {
     NoAccount,
     UnknownName,
     NameTaken,
+    Sample,
     OldServer,
     OldApp,
     Changed,
@@ -50,6 +51,7 @@ impl Problem {
             Self::NoAccount => "서버에 계정이 없음",
             Self::UnknownName => "없는 이름",
             Self::NameTaken => "이미 있는 이름",
+            Self::Sample => "JSON 객체, 한 줄에 객체 하나, 객체의 배열만 가능 (512KB까지)",
             Self::OldServer => "서버 업데이트 필요",
             Self::OldApp => "앱 업데이트 필요",
             Self::Changed => "이미 변경된 상태",
@@ -672,6 +674,68 @@ pub struct Given {
     pub token: String,
 }
 
+/// Records that a connector is written from.
+#[derive(Serialize)]
+pub struct Sample {
+    pub name: String,
+    pub title: String,
+    pub sample: String,
+    /// For times that do not say theirs.
+    pub offset: String,
+    pub choices: Option<Choices>,
+}
+
+/// What a draft is written from. The server guesses what is missing.
+#[derive(Clone, Default, PartialEq, Deserialize, Serialize)]
+pub struct Choices {
+    pub event_id: Option<String>,
+    /// From a field to a path.
+    pub fields: BTreeMap<String, String>,
+    pub severities: BTreeMap<String, String>,
+    /// The path that tells the kinds apart.
+    pub kind: Option<String>,
+    /// From a value there to the name of its kind.
+    pub kinds: BTreeMap<String, String>,
+}
+
+#[derive(Clone, PartialEq, Deserialize)]
+pub struct Draft {
+    pub records: i64,
+    pub paths: Vec<At>,
+    pub choices: Choices,
+    /// Whether the times say their offset.
+    pub zoned: Option<bool>,
+    pub severities: Vec<Counted>,
+    pub kinds: Vec<Counted>,
+    /// The names of the kinds of the events.
+    pub called: BTreeMap<String, String>,
+    pub files: Files,
+    pub problem: Option<String>,
+    pub events: Vec<Drafted>,
+}
+
+/// Where the records have a value.
+#[derive(Clone, PartialEq, Deserialize)]
+pub struct At {
+    pub path: String,
+    /// A name for a field with it.
+    pub name: String,
+    pub values: Vec<String>,
+}
+
+#[derive(Clone, PartialEq, Deserialize)]
+pub struct Counted {
+    pub value: String,
+    pub records: i64,
+}
+
+#[derive(Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Drafted {
+    Event(Event),
+    Unread(String),
+}
+
 #[derive(Clone, Default, PartialEq, Deserialize)]
 pub struct RuleOf {
     pub id: String,
@@ -885,6 +949,15 @@ pub async fn add_connector(
         note: said(note),
     };
     parsed(&call("add_connector", &Add { added }).await?)
+}
+
+/// Writes a connector from records. Nothing is added yet.
+pub async fn draft(sample: &Sample) -> Result<Draft, Problem> {
+    #[derive(Serialize)]
+    struct Ask<'a> {
+        sample: &'a Sample,
+    }
+    parsed(&call("draft", &Ask { sample }).await?)
 }
 
 #[derive(Serialize)]

@@ -93,6 +93,11 @@ All notable changes to pasu are documented here. The format follows
   sender, and when the first record came. 연결 of an added connector replaces
   its token or removes it. `GET /v1/templates` has the bundles, and
   `GET /v1/setup` names the path of each connector in `path`.
+- **A connector is made from sample records.** `POST /v1/drafts` takes JSON
+  records and answers with the files of a bundle that reads them, the fields,
+  severities and kinds it chose, and the events they become. It guesses from
+  names and the form of values, and stores nothing. 관리 > 커넥터 추가 >
+  예시로 만들기 shows the events while the choices are changed.
 - **Settings in the desktop app.** The page 관리 edits every file of a connector
   bundle. It checks a change before it is used, shows the file and the line of
   a problem and how the last records would be classified, and opens earlier

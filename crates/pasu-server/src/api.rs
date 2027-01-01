@@ -87,6 +87,7 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/v1/connectors/{name}/otlp/v1/logs", post(otlp_logs))
         .route("/v1/connectors/{name}/otlp/v1/traces", post(otlp_traces))
         .route("/v1/templates", get(connectors::templates))
+        .route("/v1/drafts", post(connectors::draft))
         .route("/v1/connectors", post(connectors::add))
         .route(
             "/v1/connectors/{name}",

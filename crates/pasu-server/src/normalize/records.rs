@@ -21,6 +21,16 @@ pub(super) enum Framing {
 }
 
 impl Framing {
+    /// As `connector.yaml` has it.
+    pub(super) fn name(self) -> &'static str {
+        match self {
+            Self::One => "one",
+            Self::Lines => "lines",
+            Self::JsonArray => "json_array",
+            Self::Otlp => "otlp",
+        }
+    }
+
     pub(super) fn divide(self, body: &[u8]) -> Result<Vec<String>, String> {
         let text = std::str::from_utf8(body).map_err(|_| "the body is not UTF-8".to_owned())?;
         let text = text.strip_prefix(BYTE_ORDER_MARK).unwrap_or(text);
