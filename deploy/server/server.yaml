@@ -29,6 +29,8 @@ connectors:
     # actions:
     #   url: https://alerts.example/pasu
     #   secret_file: secrets/generic-alert-actions
+    #   # How long a step is sent again that the connector did not take.
+    #   retry_for_seconds: 900
 
 # To listen on other addresses, put a proxy that ends TLS in front and state it.
 # listen: 0.0.0.0:8787

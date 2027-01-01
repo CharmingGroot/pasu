@@ -54,6 +54,7 @@ impl Server {
                 token: Token::new(API).unwrap(),
                 gate: Gate::default(),
                 health: Arc::default(),
+                lines: Arc::default(),
                 backups: Arc::default(),
                 started_at: log::now(),
             }),
@@ -527,6 +528,7 @@ async fn a_connector_is_silent_after_its_limit_and_not_right_after_a_start() {
         let overview = Overview::new(
             &app.current.get().sources,
             &app.current.get().correlation,
+            &app.lines,
             totals,
             Period::Hour.bars(now),
             now,

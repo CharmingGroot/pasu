@@ -100,6 +100,7 @@ const MIGRATIONS: &[&str] = &[
     retention::TABLES,
     alerts::TABLES,
     copies::TABLES,
+    runs::RETRIES,
 ];
 
 #[derive(Debug)]
@@ -1086,6 +1087,7 @@ mod tests {
         MIGRATIONS[11],
         MIGRATIONS[12],
         MIGRATIONS[13],
+        MIGRATIONS[14],
         "ALTER TABLE raw ADD COLUMN note TEXT",
     ];
 
@@ -1144,14 +1146,14 @@ mod tests {
 
         let mut names = std::fs::read_dir(dir.path()).unwrap();
         let is_backup =
-            |name: &str| name.starts_with("db.schema-14.") && name.ends_with("Z.backup");
+            |name: &str| name.starts_with("db.schema-15.") && name.ends_with("Z.backup");
         let backup = names
             .find_map(|entry| {
                 let entry = entry.unwrap();
                 is_backup(entry.file_name().to_str()?).then(|| entry.path())
             })
             .unwrap();
-        assert!(matches!(Store::open(&path), Err(Error::TooNew(15))));
+        assert!(matches!(Store::open(&path), Err(Error::TooNew(16))));
         assert_eq!(
             Store::open(&backup)
                 .unwrap()
@@ -1225,6 +1227,7 @@ mod tests {
             MIGRATIONS[11],
             MIGRATIONS[12],
             MIGRATIONS[13],
+            MIGRATIONS[14],
             "CREATE TABLE extra(x); not sql",
         ];
         assert!(Store::open_with(&path, broken, true).is_err());

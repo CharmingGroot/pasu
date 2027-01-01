@@ -61,3 +61,21 @@ fn an_address_for_alerts_is_checked_before_the_start() {
     assert!(alerts("https://notify.example/a", "none").is_err());
     assert!(load(BASE).unwrap().alerts().unwrap().is_none());
 }
+
+#[test]
+fn a_step_is_sent_again_for_a_quarter_of_an_hour_unless_stated() {
+    let config = |extra: &str| {
+        let actions = format!("{{url: 'https://a.example/', secret_file: key{extra}}}");
+        load(&BASE.replace(
+            "[]",
+            &format!("[{{bundle: b, token_file: t, actions: {actions}}}]"),
+        ))
+    };
+    let seconds = |extra: &str| {
+        let actions = config(extra).unwrap().connectors.remove(0).actions;
+        actions.unwrap().retry_for_seconds
+    };
+    assert_eq!(seconds(""), 900);
+    assert_eq!(seconds(", retry_for_seconds: 0"), 0);
+    assert!(config(", retry_for_seconds: 86401").is_err());
+}

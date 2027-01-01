@@ -273,7 +273,8 @@ footer h2 { display: flex; align-items: center; gap: 9px; word-break: keep-all; 
 .dh button { margin-left: auto; color: var(--sub); display: flex; }
 .dh button:hover { color: var(--text); }
 .ds { display: flex; align-items: center; gap: 9px; }
-.ds i { width: 9px; height: 9px; border-radius: 50%; background: var(--ok); }
+.ds i { width: 9px; height: 9px; margin: 0 4.5px; border-radius: 50%; background: var(--ok); }
+.ds + .ds { margin-top: 10px; }
 .ds small { color: var(--sub); margin-left: auto; font-size: var(--t2); }
 .dp li { display: grid; grid-template-columns: 1fr auto; position: relative; padding: 0 0 15px 24px; }
 .dp li::before { content: ""; position: absolute; left: 0; top: 6px; width: 9px; height: 9px; border-radius: 50%; background: var(--ok); z-index: 1; }

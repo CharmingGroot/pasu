@@ -389,6 +389,10 @@ fn ConnectorDetail(id: String, open: RwSignal<Option<Key>>) -> impl IntoView {
                     else { view! { <i></i>"수신 중" }.into_any() }}
                 <small>{move || one.with(|one| one.as_ref().and_then(|one| one.last_received_at).map(time))}</small>
             </div>
+            {move || one.with(|one| one.as_ref().and_then(|one| one.held.clone())).map(|held| view! {
+                <div class="ds bad"><Icon path=names::STOPPED/>"전송 대기"
+                    <small>{names::reason(&held.reason)}", "{time(held.since)}"부터"</small></div>
+            })}
             <h3>"추이"</h3>
             <Bars values=Signal::derive(move || flows.with(|flows| sum(flows.iter().map(|flow| &flow.bars)))) axis=true/>
             <h3>"처리 단계"</h3>

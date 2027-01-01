@@ -11,7 +11,7 @@ use serde::Deserialize;
 use crate::backup::{self, Plan};
 use crate::event::Millis;
 use crate::health::Heartbeat;
-use crate::ingest::Source;
+use crate::ingest::{Actions, Source};
 use crate::names::Names;
 use crate::normalize::{Connector, ConnectorError, Files};
 use crate::setup::Setup;
@@ -20,6 +20,7 @@ use crate::token::Token;
 use crate::webhook::Endpoint;
 
 const MIN_EVERY: u32 = 10;
+const MAX_RETRY_FOR: u32 = 24 * 60 * 60;
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -89,7 +90,28 @@ pub struct ConnectorConfig {
     /// Without it, the server does not judge: some sources rarely send.
     pub silent_after_seconds: Option<u32>,
     /// Without it, no playbook can use the actions of the bundle.
-    pub actions: Option<EndpointConfig>,
+    pub actions: Option<ActionsConfig>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ActionsConfig {
+    /// Receives the signed requests. Must use https outside this host.
+    pub url: String,
+    pub secret_file: PathBuf,
+    /// How long a step is sent again that the connector did not take. With 0,
+    /// it fails at once.
+    #[serde(default = "default_retry_for")]
+    pub retry_for_seconds: u32,
+}
+
+impl ActionsConfig {
+    fn open(&self) -> Result<Actions, String> {
+        Ok(Actions {
+            endpoint: Endpoint::from_file(&self.url, &self.secret_file)?,
+            retry_for: Millis::from(self.retry_for_seconds) * 1000,
+        })
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -120,6 +142,10 @@ fn default_lateness() -> u32 {
 
 fn default_every() -> u32 {
     60
+}
+
+fn default_retry_for() -> u32 {
+    15 * 60
 }
 
 fn default_retention() -> u32 {
@@ -174,6 +200,12 @@ impl Config {
             connector.token_file = base.join(&connector.token_file);
             if let Some(actions) = &mut connector.actions {
                 actions.secret_file = base.join(&actions.secret_file);
+                if actions.retry_for_seconds > MAX_RETRY_FOR {
+                    return Err(format!(
+                        "{}: `retry_for_seconds` must be at most {MAX_RETRY_FOR}",
+                        path.display()
+                    ));
+                }
             }
         }
         Ok(config)
@@ -261,7 +293,7 @@ impl Config {
             let actions = entry
                 .actions
                 .as_ref()
-                .map(EndpointConfig::open)
+                .map(ActionsConfig::open)
                 .transpose()?;
             let silent_after = entry.silent_after_seconds;
             let source = Source {

@@ -22,6 +22,8 @@ clap = { workspace = true, features = ["derive"] }
 flate2 = "1"
 getrandom = "0.4"
 hmac = "0.13"
+# `Retry-After` can be a date.
+httpdate = "1"
 # The messages of OTLP, without a client or a server.
 opentelemetry-proto = { version = "0.33.1", default-features = false, features = ["gen-tonic-messages", "logs", "trace", "with-serde"] }
 prost = "0.14"

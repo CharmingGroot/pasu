@@ -443,7 +443,10 @@ fn Step(
     };
     let reason = step.reason.as_deref().map(names::reason);
     let became = match (step.state, reason) {
-        (StepState::Pending, Some(reason)) => Some(format!("다시 시도함, {reason}")),
+        (StepState::Pending, Some(reason)) => Some(match step.give_up_at {
+            Some(until) => format!("{reason}, {}까지 다시 시도", time(until)),
+            None => format!("다시 시도함, {reason}"),
+        }),
         (StepState::Pending | StepState::Done, _) => None,
         (state, Some(reason)) => Some(format!("{}, {reason}", names::step(state))),
         (state, None) => Some(names::step(state).to_owned()),

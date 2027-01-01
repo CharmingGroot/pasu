@@ -670,11 +670,17 @@ fn Item(
     });
     // A rule has room for its bars also when no region is open.
     let small = move || rule && width.get() >= 290.0 && get(|row| row.h) >= 30.0;
-    let silent = move || row.with(|row| row.as_ref().is_some_and(|row| row.silent));
+    let trouble = Memo::new(move |_| {
+        row.with(|row| {
+            let row = row.as_ref()?;
+            let silent = row.silent.then_some((names::OFFLINE, "수신 끊김"));
+            silent.or(row.held.then_some((names::STOPPED, "전송 대기")))
+        })
+    });
     let room = move || {
         let beside = if one_line() { 60.0 } else { 12.0 }
             + if small() { 66.0 } else { 0.0 }
-            + if silent() { 22.0 } else { 0.0 };
+            + if trouble.get().is_some() { 22.0 } else { 0.0 };
         let closed = width.get() - text.get() - beside;
         let open = cells().name - text.get();
         closed + (open - closed) * wide.get()
@@ -748,15 +754,15 @@ fn Item(
                     <text class="s" x=move || cells().last y="5" text-anchor="end">{move || more.with(|more| more.last.clone())}</text>
                 </g>
             </Show>
-            <Show when=silent>
-                <g role="img" aria-label="수신 끊김" style:color="var(--bad)">
-                    <path class="st" d=names::OFFLINE transform=move || {
+            {move || trouble.get().map(|(icon, name)| view! {
+                <g role="img" aria-label=name style:color="var(--bad)">
+                    <path class="st" d=icon transform=move || {
                         let (x, y) = if one_line() { (width.get() - 66.0, -8.0) } else { (width.get() - 34.0, 2.0) };
                         let k = wide.get();
                         format!("translate({:.0} {:.0}) scale(.66)", x + (cells().name - 4.0 - x) * k, y + (-8.0 - y) * k)
                     }/>
                 </g>
-            </Show>
+            })}
         </g>
     }
 }
