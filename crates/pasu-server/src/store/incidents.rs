@@ -8,7 +8,9 @@ use serde::Serialize;
 use super::search::{bind, incident_condition};
 use super::{count, numbered, Bars, Error, Page, Store, Transaction};
 use crate::event::{Event, Millis, Severity};
-use crate::incident::{Actor, Change, Incident, Named, State, Step, Verdict, JOIN_WITHIN, NAMED};
+use crate::incident::{
+    Actor, By, Change, Incident, Named, State, Step, Verdict, JOIN_WITHIN, NAMED,
+};
 use crate::run::RunState;
 use crate::search::Search;
 
@@ -307,6 +309,8 @@ impl Store {
             &Change {
                 at: now,
                 actor: Actor::Rule,
+                name: None,
+                note: None,
                 state: State::Waiting,
                 verdict: None,
             },
@@ -369,7 +373,8 @@ impl Store {
 
     fn record(&self, incident: i64, change: &Change) -> Result<(), Error> {
         let mut insert = self.db.prepare(
-            "INSERT INTO incident_change(incident,at,actor,state,verdict) VALUES(?,?,?,?,?)",
+            "INSERT INTO incident_change(incident,at,actor,state,verdict,actor_name,note)
+             VALUES(?,?,?,?,?,?,?)",
         )?;
         insert.bind((1, incident))?;
         insert.bind((2, change.at))?;
@@ -379,6 +384,8 @@ impl Store {
             5,
             change.verdict.map(|one| text(&one)).transpose()?.as_deref(),
         ))?;
+        insert.bind((6, change.name.as_deref()))?;
+        insert.bind((7, change.note.as_deref()))?;
         insert.next()?;
         Ok(())
     }
@@ -389,7 +396,7 @@ impl Store {
         &mut self,
         number: i64,
         step: Step,
-        actor: Actor,
+        by: &By,
         now: Millis,
     ) -> Result<Stepped, Error> {
         let tx = Transaction::begin(&self.db)?;
@@ -399,7 +406,7 @@ impl Store {
         if incident.state != step.from {
             return Ok(Stepped::Elsewhere);
         }
-        self.put(number, step.to, step.verdict, actor, now)?;
+        self.put(number, step.to, step.verdict, by, now)?;
         self.halt_run(number, step.to, now)?;
         let incident = self.incident(number)?;
         tx.commit()?;
@@ -413,7 +420,7 @@ impl Store {
         number: i64,
         state: State,
         verdict: Option<Verdict>,
-        actor: Actor,
+        by: &By,
         now: Millis,
     ) -> Result<(), Error> {
         let mut update = self.db.prepare(
@@ -434,7 +441,9 @@ impl Store {
             number,
             &Change {
                 at: now,
-                actor,
+                actor: by.actor,
+                name: by.name.clone(),
+                note: by.note.clone(),
                 state,
                 verdict,
             },
@@ -540,7 +549,7 @@ impl Store {
     /// The first changes of an incident, oldest first.
     pub fn incident_changes(&self, number: i64, limit: usize) -> Result<Vec<Change>, Error> {
         let mut rows = self.db.prepare(
-            "SELECT at,actor,state,verdict FROM incident_change
+            "SELECT at,actor,state,verdict,actor_name,note FROM incident_change
              WHERE incident=? ORDER BY seq LIMIT ?",
         )?;
         rows.bind((1, number))?;
@@ -552,6 +561,8 @@ impl Store {
                 actor: value(&rows.read::<String, _>(1)?)?,
                 state: value(&rows.read::<String, _>(2)?)?,
                 verdict: optional(rows.read(3)?)?,
+                name: rows.read(4)?,
+                note: rows.read(5)?,
             });
         }
         Ok(changes)

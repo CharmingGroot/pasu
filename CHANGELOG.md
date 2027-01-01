@@ -92,6 +92,12 @@ All notable changes to pasu are documented here. The format follows
   a problem and how the last records would be classified, and opens earlier
   versions. Before a change is used, one more step shows the lines that differ
   and the kinds, rules and playbooks that it reaches.
+- **Records name the person, and can say why.** A verdict, an approval of a
+  playbook, a decision about a step and a changed bundle keep the name of the
+  account and an optional reason of one line, which the API takes in `note`.
+  Changes with the API token are recorded as `program`. The desktop app shows
+  both in the record of an incident and in the versions of a bundle. The
+  database moves to schema 10.
 - **People sign in to the desktop app with a name and a password.** The accounts
   are in `pasu-server`, and all of them can do the same. The API token makes an
   account and replaces a forgotten password, both also on the sign-in page. A

@@ -38,8 +38,52 @@ pub enum Actor {
     /// A correlation rule opened the incident.
     Rule,
     Person,
+    /// A program, with the API token.
+    Program,
     /// A step of a playbook, or the watch after the last one.
     Playbook,
+}
+
+/// Who changes something, as it is recorded.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct By {
+    pub actor: Actor,
+    /// The account of a person, as it was called then.
+    pub name: Option<String>,
+    /// Why, in the words of the sender.
+    pub note: Option<String>,
+}
+
+impl From<Actor> for By {
+    fn from(actor: Actor) -> Self {
+        Self {
+            actor,
+            name: None,
+            note: None,
+        }
+    }
+}
+
+impl By {
+    /// For what follows from a change that has the note already.
+    #[must_use]
+    pub fn without_note(&self) -> Self {
+        Self {
+            note: None,
+            ..self.clone()
+        }
+    }
+}
+
+const MAX_NOTE: usize = 500;
+
+/// A note as it is kept: one line, or `None` when nothing was said.
+pub fn note(text: &str) -> Result<Option<String>, &'static str> {
+    let text = text.trim();
+    if text.chars().count() > MAX_NOTE || text.chars().any(char::is_control) {
+        return Err("a note is one line of up to 500 characters");
+    }
+    Ok((!text.is_empty()).then(|| text.to_owned()))
 }
 
 /// A change of the state or, of a resolved incident, of the verdict.
@@ -106,6 +150,8 @@ pub struct Named {
 pub struct Change {
     pub at: Millis,
     pub actor: Actor,
+    pub name: Option<String>,
+    pub note: Option<String>,
     pub state: State,
     pub verdict: Option<Verdict>,
 }
@@ -113,6 +159,15 @@ pub struct Change {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_note_is_one_short_line() {
+        assert_eq!(note("  ").unwrap(), None);
+        assert_eq!(note(" a b ").unwrap().as_deref(), Some("a b"));
+        assert!(note(&"가".repeat(MAX_NOTE)).is_ok());
+        assert!(note(&"가".repeat(MAX_NOTE + 1)).is_err());
+        assert!(note("a\nb").is_err());
+    }
 
     #[test]
     fn only_these_steps_are_possible() {

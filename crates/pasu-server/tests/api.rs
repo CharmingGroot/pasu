@@ -283,7 +283,8 @@ async fn an_incident_is_read_and_changed() {
     assert_eq!(answer["events"].as_array().unwrap().len(), 5);
     assert_eq!(
         answer["changes"],
-        json!([{"at": at, "actor": "rule", "state": "waiting", "verdict": null}])
+        json!([{"at": at, "actor": "rule", "name": null, "note": null, "state": "waiting",
+            "verdict": null}])
     );
 
     let run = r#"{"from":"waiting","state":"running"}"#;

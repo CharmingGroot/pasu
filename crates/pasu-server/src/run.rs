@@ -37,6 +37,10 @@ pub struct Run {
     pub playbook: String,
     /// Started without a person.
     pub automatic: bool,
+    /// Who approved it, or the playbook itself.
+    pub actor: Actor,
+    pub name: Option<String>,
+    pub note: Option<String>,
     /// The run whose steps this one takes back.
     pub undoes: Option<i64>,
     pub state: RunState,
@@ -65,6 +69,8 @@ pub struct RunStep {
 pub struct StepChange {
     pub at: Millis,
     pub actor: Actor,
+    pub name: Option<String>,
+    pub note: Option<String>,
     pub step: i64,
     pub state: StepState,
     pub reason: Option<String>,

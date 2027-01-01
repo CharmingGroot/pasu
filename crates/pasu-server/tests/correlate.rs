@@ -113,7 +113,10 @@ impl Server {
         };
         let now = START + minute * MINUTE;
         let mut store = self.store.lock().unwrap();
-        match store.step(number, step, Actor::Person, now).unwrap() {
+        match store
+            .step(number, step, &Actor::Person.into(), now)
+            .unwrap()
+        {
             Stepped::Done(incident) => *incident,
             other => panic!("{other:?}"),
         }
@@ -407,7 +410,9 @@ fn a_change_is_recorded_and_needs_the_state_it_starts_from() {
     let mut store = server.store.lock().unwrap();
     let mut step = |number, from, to, verdict, minute: Millis| {
         let (step, now) = (Step { from, to, verdict }, START + minute * MINUTE);
-        store.step(number, step, Actor::Person, now).unwrap()
+        store
+            .step(number, step, &Actor::Person.into(), now)
+            .unwrap()
     };
     let verdict = Some(Verdict::FalsePositive);
     assert_eq!(

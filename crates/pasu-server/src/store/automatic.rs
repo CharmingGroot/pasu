@@ -5,7 +5,7 @@ use serde::Serialize;
 use super::incidents::{text, value};
 use super::{Error, Store, Transaction};
 use crate::event::Millis;
-use crate::incident::{Actor, State, JOIN_WITHIN};
+use crate::incident::{Actor, By, State, JOIN_WITHIN};
 use crate::playbook::{Automatic, Playbooks};
 use crate::run::{Held, HeldBecause, RunState};
 
@@ -31,11 +31,14 @@ pub(super) const TABLES: &str = "
 ";
 
 /// The switch for all playbooks that start without a person.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 pub struct Switch {
     pub stopped: bool,
-    /// When a person used it last.
+    /// When it was used last,
     pub since: Option<Millis>,
+    /// and who did.
+    pub actor: Option<Actor>,
+    pub name: Option<String>,
 }
 
 impl Store {
@@ -126,7 +129,7 @@ impl Store {
                     } else if self.started_since(&plan.playbook, now - HOUR)? >= i64::from(*limit) {
                         HeldBecause::Limit
                     } else {
-                        self.begin(number, plan, Actor::Playbook, now)?;
+                        self.begin(number, plan, &Actor::Playbook.into(), now)?;
                         started += 1;
                         continue;
                     }
@@ -178,27 +181,33 @@ impl Store {
     }
 
     pub fn switch(&self) -> Result<Switch, Error> {
-        let mut row = self
-            .db
-            .prepare("SELECT stopped,at FROM automatic_change ORDER BY seq DESC LIMIT 1")?;
-        let used = row.next()? == sqlite::State::Row;
+        let mut row = self.db.prepare(
+            "SELECT stopped,at,actor,actor_name FROM automatic_change
+                 ORDER BY seq DESC LIMIT 1",
+        )?;
+        if row.next()? != sqlite::State::Row {
+            return Ok(Switch::default());
+        }
         Ok(Switch {
-            stopped: used && row.read::<i64, _>(0)? != 0,
-            since: if used { Some(row.read(1)?) } else { None },
+            stopped: row.read::<i64, _>(0)? != 0,
+            since: Some(row.read(1)?),
+            actor: Some(value(&row.read::<String, _>(2)?)?),
+            name: row.read(3)?,
         })
     }
 
     /// Stopping also ends the automatic runs that still have steps to do. They
     /// go on only when a person says so, not when the switch is used again.
-    pub fn set_switch(&mut self, stopped: bool, now: Millis) -> Result<Switch, Error> {
+    pub fn set_switch(&mut self, stopped: bool, by: &By, now: Millis) -> Result<Switch, Error> {
         let tx = Transaction::begin(&self.db)?;
         if self.switch()?.stopped != stopped {
-            let mut insert = self
-                .db
-                .prepare("INSERT INTO automatic_change(at,actor,stopped) VALUES(?,?,?)")?;
+            let mut insert = self.db.prepare(
+                "INSERT INTO automatic_change(at,actor,stopped,actor_name) VALUES(?,?,?,?)",
+            )?;
             insert.bind((1, now))?;
-            insert.bind((2, text(&Actor::Person)?.as_str()))?;
+            insert.bind((2, text(&by.actor)?.as_str()))?;
             insert.bind((3, i64::from(stopped)))?;
+            insert.bind((4, by.name.as_deref()))?;
             insert.next()?;
         }
         if stopped {
@@ -212,7 +221,7 @@ impl Store {
             drop(rows);
             for (run, incident) in running {
                 self.end(run, RunState::Stopped, now)?;
-                self.put(incident, State::Waiting, None, Actor::Person, now)?;
+                self.put(incident, State::Waiting, None, by, now)?;
             }
         }
         let switch = self.switch()?;

@@ -3,8 +3,9 @@
 use std::collections::BTreeMap;
 
 use super::{
-    authorize, blocking, header, json, log, read_body, stored, App, Arc, Bytes, Deserialize,
-    Failure, HeaderMap, IntoResponse, Json, Path, Response, State, StatusCode, UNAVAILABLE,
+    authorize, blocking, caller, header, json, log, read_body, read_noted, stored, App, Arc, Bytes,
+    Deserialize, Failure, HeaderMap, IntoResponse, Json, Path, Response, State, StatusCode,
+    UNAVAILABLE,
 };
 use crate::change::{self, Refused, Wanted};
 use crate::normalize::Connector;
@@ -141,13 +142,15 @@ pub(super) async fn apply(
     Path(name): Path<String>,
     body: Bytes,
 ) -> Result<Response, Failure> {
-    authorize(&app, &headers).await?;
+    let caller = caller(&app, &headers).await?;
     connector(&app, &name)?;
-    let wanted: Wanted = read_body(&body)?;
+    let (wanted, note): (Wanted, _) = read_noted(&body)?;
+    let by = caller.by(note);
     let connector = name.clone();
     let to = Arc::clone(&app);
     let applied =
-        blocking(move || change::apply(&to.current, &to.store, &name, wanted, log::now())).await?;
+        blocking(move || change::apply(&to.current, &to.store, &name, wanted, &by, log::now()))
+            .await?;
     let refused = |status, body: serde_json::Value| Ok((status, Json(body)).into_response());
     match applied {
         Ok(revision) => {

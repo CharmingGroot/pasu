@@ -166,7 +166,7 @@ async fn a_change_of_a_person_outlives_a_restart_and_files_that_changed_later() 
     let changed = server.changed("names.yaml", "외부 경고", "우리 경고");
     let (status, revision) = server.apply(&changed.await).await;
     assert_eq!(status, StatusCode::CREATED, "{revision}");
-    assert_eq!(revision["origin"], "person");
+    assert_eq!(revision["origin"], "program");
     assert_eq!(revision["changed"], json!(["names.yaml"]));
     drop(server);
 
@@ -188,7 +188,7 @@ async fn a_change_of_a_person_outlives_a_restart_and_files_that_changed_later() 
     assert_eq!(start.setup.names.connectors[NAME].name, "바깥 경고");
     let origins = store.revisions(NAME, 10).unwrap();
     let origins: Vec<_> = origins.iter().map(|one| json!(one.origin)).collect();
-    assert_eq!(origins, ["files", "person", "files"]);
+    assert_eq!(origins, ["files", "program", "files"]);
 }
 
 #[tokio::test]
@@ -390,6 +390,34 @@ async fn only_the_bundle_that_was_seen_is_replaced() {
     let back = json!({"base": base, "files": old["files"]});
     assert_eq!(server.apply(&back).await.0, StatusCode::CREATED);
     assert_eq!(server.get(ONE).await["files"], old["files"]);
+}
+
+#[tokio::test]
+async fn a_revision_has_the_name_and_the_note_of_the_person() {
+    let place = Place::new();
+    let server = place.server();
+    let secret = {
+        let mut store = server.0.store.lock().unwrap();
+        let now = log::now();
+        let account = store.add_account("김 a", "hash", now).unwrap().unwrap();
+        let (secret, token) = Token::random().unwrap();
+        assert!(store
+            .open_session(account.number, "hash", &token, now)
+            .unwrap());
+        secret
+    };
+    let mut changed = server.changed("names.yaml", "외부 경고", "우리 경고").await;
+    changed["note"] = json!("이름 통일");
+    let path = format!("{ONE}/revisions");
+    let (status, revision) = server.send(&path, &secret, Some(changed)).await;
+    assert_eq!(status, StatusCode::CREATED, "{revision}");
+    let all = server.get(&path).await;
+    assert_eq!(all[0], revision);
+    assert_eq!(
+        (&all[0]["origin"], &all[0]["name"], &all[0]["note"]),
+        (&json!("person"), &json!("김 a"), &json!("이름 통일"))
+    );
+    assert_eq!(all[1]["name"], Value::Null);
 }
 
 #[tokio::test]

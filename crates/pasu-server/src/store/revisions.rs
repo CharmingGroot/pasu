@@ -8,6 +8,7 @@ use sqlite::{State, Statement};
 use super::incidents::{text, value};
 use super::{count, Error, Store, Transaction};
 use crate::event::{Millis, Raw};
+use crate::incident::{Actor, By};
 use crate::normalize::Files;
 use crate::playbook::Automatic;
 
@@ -30,6 +31,8 @@ pub enum Origin {
     Files,
     /// A person, over the API.
     Person,
+    /// A program, with the API token.
+    Program,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -38,11 +41,14 @@ pub struct Revision {
     pub number: i64,
     pub at: Millis,
     pub origin: Origin,
+    /// The account of the person.
+    pub name: Option<String>,
+    pub note: Option<String>,
     /// The files that the revision before had not, or not like this.
     pub changed: Vec<String>,
 }
 
-const REVISION: &str = "number,at,origin,changed";
+const REVISION: &str = "number,at,origin,changed,actor_name,note";
 
 fn revision(row: &Statement<'_>) -> Result<Revision, Error> {
     Ok(Revision {
@@ -50,6 +56,8 @@ fn revision(row: &Statement<'_>) -> Result<Revision, Error> {
         at: row.read(1)?,
         origin: value(&row.read::<String, _>(2)?)?,
         changed: serde_json::from_str(&row.read::<String, _>(3)?)?,
+        name: row.read(4)?,
+        note: row.read(5)?,
     })
 }
 
@@ -89,7 +97,7 @@ impl Store {
         if row.next()? != State::Row {
             return Ok(None);
         }
-        let files = serde_json::from_str(&row.read::<String, _>(4)?)?;
+        let files = serde_json::from_str(&row.read::<String, _>(6)?)?;
         Ok(Some((revision(&row)?, files)))
     }
 
@@ -116,27 +124,33 @@ impl Store {
         ))?;
         let mut found = BTreeMap::new();
         while rows.next()? == State::Row {
-            found.insert(rows.read(4)?, revision(&rows)?);
+            found.insert(rows.read(6)?, revision(&rows)?);
         }
         Ok(found)
     }
 
     /// Stores bundles that are used from now on, with the playbooks that then
-    /// start without a person. All or none.
+    /// start without a person. All or none. Without `by`, they come from the
+    /// directory.
     pub fn save_revisions(
         &mut self,
         bundles: &[(&str, &Files)],
-        origin: Origin,
+        by: Option<&By>,
         automatic: &[Automatic],
         now: Millis,
     ) -> Result<(), Error> {
+        let origin = match by.map(|by| by.actor) {
+            None => Origin::Files,
+            Some(Actor::Program) => Origin::Program,
+            Some(_) => Origin::Person,
+        };
         let tx = Transaction::begin(&self.db)?;
         for (connector, files) in bundles {
             let before = self.revision(connector)?;
             let before = before.map(|(_, files)| files).unwrap_or_default();
             let mut insert = self.db.prepare(
-                "INSERT INTO bundle_revision(connector,at,origin,changed,files)
-                 VALUES(?,?,?,?,?)",
+                "INSERT INTO bundle_revision(connector,at,origin,changed,files,actor_name,note)
+                 VALUES(?,?,?,?,?,?,?)",
             )?;
             insert.bind((1, *connector))?;
             insert.bind((2, now))?;
@@ -144,6 +158,8 @@ impl Store {
             let changed = serde_json::to_string(&files.changed(&before))?;
             insert.bind((4, changed.as_str()))?;
             insert.bind((5, serde_json::to_string(files)?.as_str()))?;
+            insert.bind((6, by.and_then(|by| by.name.as_deref())))?;
+            insert.bind((7, by.and_then(|by| by.note.as_deref())))?;
             insert.next()?;
         }
         self.note_automatic(automatic, now)?;

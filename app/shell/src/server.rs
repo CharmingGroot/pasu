@@ -90,6 +90,9 @@ pub struct Bundle {
     pub files: Files,
     /// The playbooks that the page showed to start without a person.
     pub automatic: Vec<String>,
+    /// Why, if the person said so. An older server does not know it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize)]
@@ -115,6 +118,9 @@ pub struct Step {
     pub from: State,
     pub state: State,
     pub verdict: Option<Verdict>,
+    /// Why, if the person said so. An older server does not know it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
 }
 
 /// Starts a playbook, if it is still the one that the page showed.
@@ -127,6 +133,9 @@ pub struct Approval {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub undoes: Option<i64>,
     pub plan: String,
+    /// Why, if the person said so. An older server does not know it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize)]
@@ -145,6 +154,9 @@ pub enum StepState {
 pub struct Decision {
     pub from: StepState,
     pub state: StepState,
+    /// Why, if the person said so. An older server does not know it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize)]
@@ -748,13 +760,15 @@ mod tests {
             from: State::Running,
             state: State::Resolved,
             verdict: Some(Verdict::FalsePositive),
+            note: Some("왜".into()),
         };
         assert_eq!(server.change(3, &step), Ok(()));
         assert_eq!(server.change(3, &step), Err(Problem::Changed));
         let asked = asked.join().unwrap();
         assert!(asked[0].starts_with("PATCH /v1/incidents/3 "));
-        assert!(asked[0]
-            .ends_with(r#"{"from":"running","state":"resolved","verdict":"false_positive"}"#));
+        assert!(asked[0].ends_with(
+            r#"{"from":"running","state":"resolved","verdict":"false_positive","note":"왜"}"#
+        ));
     }
 
     #[test]
@@ -765,10 +779,12 @@ mod tests {
             playbook: Some("box-stop".into()),
             undoes: None,
             plan: "0a".into(),
+            note: None,
         };
         let decision = Decision {
             from: StepState::Unknown,
             state: StepState::Done,
+            note: None,
         };
         assert_eq!(server.start(3, &approval), Ok(()));
         assert_eq!(server.decide(3, 5, 1, &decision), Ok(()));
@@ -799,6 +815,7 @@ mod tests {
             base: 4,
             files,
             automatic: vec!["p".into()],
+            note: None,
         };
         assert_eq!(server.apply_bundle("box", &bundle), Ok(()));
         assert_eq!(server.apply_bundle("box", &bundle), Err(Problem::Failed));

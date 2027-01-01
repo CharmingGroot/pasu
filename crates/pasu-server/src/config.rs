@@ -180,7 +180,7 @@ impl Start {
         let taken = self.taken.iter().map(|(name, files)| (&**name, files));
         let taken: Vec<_> = taken.collect();
         let automatic = self.setup.playbooks.automatic();
-        store.save_revisions(&taken, Origin::Files, &automatic, now)
+        store.save_revisions(&taken, None, &automatic, now)
     }
 }
 

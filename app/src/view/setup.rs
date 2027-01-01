@@ -588,10 +588,9 @@ fn Revisions(open: RwSignal<bool>) -> impl IntoView {
         let take = take.clone();
         let number = one.number;
         let files: Vec<_> = one.changed.iter().map(|path| file_name(path)).collect();
-        let origin = if one.origin == "files" {
-            "파일"
-        } else {
-            "화면"
+        let origin = match one.origin.as_str() {
+            "files" => "파일".to_owned(),
+            origin => names::who(origin, one.name.as_deref()),
         };
         view! {
             <button class="fa" aria-pressed=(current == Some(number)).to_string() on:click=move |_| take(number)>
@@ -601,6 +600,7 @@ fn Revisions(open: RwSignal<bool>) -> impl IntoView {
                     view! { <span>{files.join(", ")}</span> }.into_any()
                 }}
                 <small>{origin}", "{time(one.at)}</small>
+                {one.note.map(|note| view! { <q>{note}</q> })}
             </button>
         }
     };

@@ -86,6 +86,7 @@ const MIGRATIONS: &[&str] = &[
     assets::TABLES,
     revisions::TABLES,
     accounts::TABLES,
+    runs::NAMED,
 ];
 
 #[derive(Debug)]
@@ -1042,6 +1043,7 @@ fn private(options: &mut OpenOptions) -> &mut OpenOptions {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::incident::Actor;
 
     const NEXT: &[&str] = &[
         MIGRATIONS[0],
@@ -1053,6 +1055,7 @@ mod tests {
         MIGRATIONS[6],
         MIGRATIONS[7],
         MIGRATIONS[8],
+        MIGRATIONS[9],
         "ALTER TABLE raw ADD COLUMN note TEXT",
     ];
 
@@ -1109,8 +1112,8 @@ mod tests {
         assert_eq!(store.read_after(0, 9).unwrap().len(), 1);
         drop(store);
 
-        let backup = dir.path().join("db.schema-9.backup");
-        assert!(matches!(Store::open(&path), Err(Error::TooNew(10))));
+        let backup = dir.path().join("db.schema-10.backup");
+        assert!(matches!(Store::open(&path), Err(Error::TooNew(11))));
         assert_eq!(
             Store::open(&backup)
                 .unwrap()
@@ -1119,6 +1122,24 @@ mod tests {
                 .len(),
             1
         );
+    }
+
+    #[test]
+    fn an_older_run_says_what_started_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("db");
+        let old = Store::open_with(&path, &MIGRATIONS[..9]).unwrap();
+        old.db
+            .execute(
+                "PRAGMA foreign_keys=OFF;
+                 INSERT INTO run(incident,playbook,state,started_at,automatic)
+                 VALUES(1,'a','finished',1,0),(1,'b','finished',2,1)",
+            )
+            .unwrap();
+        drop(old);
+        let runs = Store::open(&path).unwrap().runs(1, 9).unwrap();
+        let actors: Vec<_> = runs.iter().map(|run| run.actor).collect();
+        assert_eq!(actors, [Actor::Person, Actor::Playbook]);
     }
 
     #[test]
@@ -1136,6 +1157,7 @@ mod tests {
             MIGRATIONS[6],
             MIGRATIONS[7],
             MIGRATIONS[8],
+            MIGRATIONS[9],
             "CREATE TABLE extra(x); not sql",
         ];
         assert!(Store::open_with(&path, broken).is_err());

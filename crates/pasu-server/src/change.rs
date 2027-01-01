@@ -9,10 +9,11 @@ use serde::{Deserialize, Serialize};
 
 use crate::bus::lock;
 use crate::event::{Millis, Outcome, Raw};
+use crate::incident::By;
 use crate::normalize::{Connector, ConnectorError, Files};
 use crate::playbook::Automatic;
 use crate::setup::{Current, Problem, Setup};
-use crate::store::{Error, Origin, Revision, Store};
+use crate::store::{Error, Revision, Store};
 use crate::worker;
 
 pub use effects::{Effect, How, Part};
@@ -206,6 +207,7 @@ pub fn apply(
     store: &Mutex<Store>,
     name: &str,
     wanted: Wanted,
+    by: &By,
     now: Millis,
 ) -> Result<Revision, Refused> {
     let _changing = current.change();
@@ -227,7 +229,7 @@ pub fn apply(
     }
     let files = after.sources[name].connector.files();
     let playbooks = after.playbooks.automatic();
-    store.save_revisions(&[(name, files)], Origin::Person, &playbooks, now)?;
+    store.save_revisions(&[(name, files)], Some(by), &playbooks, now)?;
     let revision = store.revision(name)?.ok_or(Refused::Changed)?.0;
     current.replace(after);
     Ok(revision)
