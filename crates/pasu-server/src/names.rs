@@ -74,8 +74,18 @@ impl Label {
     }
 }
 
+/// What a name can be for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Sort {
+    Connector,
+    Kind,
+    Rule,
+    Playbook,
+    Action,
+}
+
 /// The names of all configured bundles.
-#[derive(Debug, Default, Serialize)]
+#[derive(Clone, Debug, Default, Serialize)]
 pub struct Names {
     pub connectors: BTreeMap<String, Label>,
     pub kinds: BTreeMap<String, Label>,
@@ -85,7 +95,55 @@ pub struct Names {
     pub actions: BTreeMap<String, Label>,
 }
 
+impl Bundle {
+    /// All of its names, as those of one connector.
+    fn of(self, connector: &str) -> Names {
+        let own = self.connector.map(|label| (connector.to_owned(), label));
+        let actions = self.actions.into_iter();
+        Names {
+            connectors: own.into_iter().collect(),
+            kinds: self.kinds,
+            rules: self.rules,
+            playbooks: self.playbooks,
+            actions: actions
+                .map(|(id, label)| (format!("{connector}.{id}"), label))
+                .collect(),
+        }
+    }
+}
+
 impl Names {
+    /// The names in texts of `names.yaml` with their connectors, the newest
+    /// first. One that cannot be read any more is passed over.
+    #[must_use]
+    pub fn past(texts: &[(String, String)]) -> Self {
+        let mut past = Self::default();
+        for (connector, text) in texts {
+            if let Ok(bundle) = Bundle::read(text) {
+                past.add(bundle.of(connector), |_, _| true);
+            }
+        }
+        past
+    }
+
+    /// Takes what has no name here, if `wanted` says so of its sort and id.
+    pub(crate) fn add(&mut self, other: Self, wanted: impl Fn(Sort, &str) -> bool) {
+        let sorts = [
+            (Sort::Connector, &mut self.connectors, other.connectors),
+            (Sort::Kind, &mut self.kinds, other.kinds),
+            (Sort::Rule, &mut self.rules, other.rules),
+            (Sort::Playbook, &mut self.playbooks, other.playbooks),
+            (Sort::Action, &mut self.actions, other.actions),
+        ];
+        for (sort, own, others) in sorts {
+            for (id, label) in others {
+                if wanted(sort, &id) {
+                    own.entry(id).or_insert(label);
+                }
+            }
+        }
+    }
+
     /// Joins the names of `connectors` and says what is odd about them. If two
     /// connectors name a kind differently, the first one counts.
     #[must_use]

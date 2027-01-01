@@ -198,7 +198,7 @@ fn Sums() -> impl IntoView {
     view! {
         {one("수집", all, "var(--sub)")}
         {one("분류", classified, "var(--g0)")}
-        {one("인시던트", found, "var(--s3)")}
+        {one("인시던트", found, "var(--inc)")}
     }
 }
 
@@ -265,7 +265,7 @@ fn RuleDetail(id: String, open: RwSignal<Option<Key>>) -> impl IntoView {
         <div class="d3">
             <h3>"추이"</h3>
             <Bars values=Signal::derive(move || rule.with(|rule| rule.as_ref().map(|rule| rule.bars.clone()).unwrap_or_default()))
-                color="var(--s3)" height=72 axis=true/>
+                color="var(--inc)" height=72 axis=true/>
         </div>
         <div class="d3">
             <h3>"최근 인시던트"</h3>

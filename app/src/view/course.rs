@@ -5,7 +5,7 @@ use leptos::prelude::*;
 use super::handling::{label, reach, Pointed};
 use super::parts::Icon;
 use super::Shared;
-use crate::api::{IncidentStory, State, Task};
+use crate::api::{IncidentStory, Run, State, Task};
 use crate::names;
 use crate::progress::{self, Key, Look, Preview, Stage};
 use crate::text::{length, time};
@@ -64,6 +64,11 @@ pub fn Way(
                     let text = move || answer.with(|story| {
                         one.with(|one| said(story.as_ref()?, one.as_ref()?, preview.with(Option::is_some)))
                     });
+                    // It was begun, so it is not as faint as what never was.
+                    let cut = move || key == Key::Watch && look() == Look::Skipped && answer.with(|story| {
+                        let run = story.as_ref().and_then(progress::run);
+                        run.and_then(Run::unwatched).is_some()
+                    });
                     // The ring fills while nothing new happens.
                     let watch = move || (look() == Look::Watched).then(|| answer.with(|story| {
                         let run = progress::run(story.as_ref()?)?;
@@ -76,6 +81,7 @@ pub fn Way(
                     }));
                     view! {
                         <li class=move || class(look()) class:past=move || one.with(|one| one.as_ref().is_some_and(|one| one.passed))
+                            class:cut=cut
                             aria-current=move || matches!(look(), Look::Turn | Look::Sent | Look::Watched).then_some("step")
                             style:--d=delay title=title
                             on:mouseenter=point on:mouseleave=move |_| pointed.set(None)>
@@ -139,6 +145,9 @@ fn said(story: &IncidentStory, one: &Stage, offered: bool) -> Option<String> {
         .rfind(|one| one.state == State::Running);
     let reason = one.reason.as_deref().map(names::reason);
     match (one.key, one.look) {
+        (Key::Watch, Look::Skipped) if run.and_then(Run::unwatched).is_some() => {
+            Some("중단됨".to_owned())
+        }
         (_, Look::Skipped) => Some("안 함".to_owned()),
         (Key::Waiting, Look::Turn) if offered => Some("승인 필요".to_owned()),
         (Key::Waiting, Look::Turn) => (!story.plans.is_empty()).then(|| "플레이북 선택".to_owned()),

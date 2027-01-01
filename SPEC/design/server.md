@@ -31,14 +31,14 @@
 | `/v1/connectors/{이름}/records` | `POST` | 커넥터가 받은 원본 추가. 커넥터의 토큰 사용 | 구현 |
 | `/v1/connectors/{이름}/otlp/v1/logs`, `/v1/connectors/{이름}/otlp/v1/traces` | `POST` | OTLP/HTTP로 보낸 로그와 스팬 추가. 커넥터의 토큰 사용 | 구현 |
 | `/v1/overview?period=hour\|day\|week` | `GET` | 현황의 집계 | 구현 |
-| `/v1/events`, `/v1/findings`, `/v1/candidates`, `/v1/quarantine` | `GET` | 이벤트, 상관분석 결과, 기다리는 결과, 격리 목록. 이벤트는 `connector`, `kind`, `severity`, `period`, `q`로 좁힐 수 있고, 빈 `kind`는 분류되지 않은 이벤트임([검색](#검색)) | 구현 |
-| `/v1/flows?period=hour\|day\|week&severity=&q=` | `GET` | 검색한 이벤트의 커넥터별, 유형별 건수와 추이 | 구현 |
+| `/v1/events`, `/v1/findings`, `/v1/candidates`, `/v1/quarantine` | `GET` | 이벤트, 상관분석 결과, 기다리는 결과, 격리 목록. 이벤트는 `connector`, `kind`, `severity`, `period`, `asset`, `q`로 좁힐 수 있고, 빈 `kind`는 분류되지 않은 이벤트임([검색](#검색)) | 구현 |
+| `/v1/flows?period=hour\|day\|week&severity=&asset=&q=` | `GET` | 검색한 이벤트의 커넥터별, 유형별 건수와 추이 | 구현 |
 | `/v1/findings/{번호}` | `GET` | 상관분석 결과 하나와 근거 이벤트(최대 200건) | 구현 |
 | `/v1/storage` | `GET` | 디스크 여유와 단계, DB 크기, 가장 오래된 기록의 시각, 삭제하거나 거부한 건수([세부](operations.md#보관-기간과-디스크-2027-01-01)) | 구현 |
 | `/v1/health` | `GET` | 정규화, 상관분석, 플레이북, 기록 정리, 알림의 정지 여부와 마지막 성공 시각, 가장 오래 대기한 항목의 시각, 외부 감시 신호와 알림 전송의 결과([세부](operations.md#정지-판정과-외부-감시-신호-2027-01-01)) | 구현 |
 | `/v1/alerts` | `GET` | 사람의 조치가 필요한 상태의 알림. 종류, 심각도, 인시던트 번호, 발생과 해소 시각, 전송한 시각과 실패 이유([세부](operations.md#알림-판정과-외부-전송-2027-01-01)) | 구현 |
 | `/v1/status`, `/v1/version` | `GET` | 서버 상태, API 버전 | 구현 |
-| `/v1/incidents` | `GET` | 인시던트 목록. `state`, `severity`, `kind`, `run`, `verdict`, `q`로 좁힐 수 있음([검색](#검색)) | 구현 |
+| `/v1/incidents` | `GET` | 인시던트 목록. `state`, `severity`, `kind`, `run`, `verdict`, `q`로 좁힐 수 있음([검색](#검색)). `order=severity`는 심각도가 높은 순, 같으면 마지막 이벤트가 최근인 순이며 최대 200건만 반환하고 다음 쪽은 없음 | 구현 |
 | `/v1/incidents/{번호}` | `GET`, `PATCH` | 인시던트 하나와 근거 이벤트(최대 200건), 처리 기록, 조건이 맞는 플레이북(`plans`)과 실행한 플레이북(`runs`), 자동 실행을 하지 않은 이유(`held`), 되돌릴 수 있는 실행(`undos`). 상태와 판정 변경([인시던트 저장](#인시던트-저장)) | 구현 |
 | `/v1/incidents/{번호}/runs` | `POST` | 플레이북 승인과 실행. `{"playbook": …, "plan": …}`. 실행 되돌리기는 `{"undoes": 실행 번호, "plan": …}` | 구현 |
 | `/v1/incidents/{번호}/runs/{번호}/steps/{번호}` | `PATCH` | 사람이 정하는 단계의 상태. `{"from": "pending", "state": "done"}` | 구현 |
@@ -63,7 +63,8 @@
 - 인시던트에서는 대상, 룰의 id와 표시 이름, 묶인 이벤트를 봄. IP 주소 하나로 관련 인시던트를 찾을 수 있음
 - `severity`, `run`, `verdict`와 인시던트의 `kind`는 쉼표로 여러 값을 받음. 하나라도 맞으면 포함하고, 조건끼리는 모두 맞아야 함. 정해진 값이 아니면 400임
 - `run`은 마지막으로 실행한 플레이북의 상태(`running`, `watching`, `stopped`, `recurred`, `finished`)이며, 실행한 적이 없으면 `none`임
-- `q`, `period`, `severity`는 최신순(`order=newest`)에서만 사용함. 최근 이벤트 20만 건까지만 읽음. 읽는 동안 저장이 기다리기 때문임
+- 이벤트의 `asset`은 자산의 번호임. 그 자산을 소스들이 부르는 모든 이름(장비는 도메인을 제외하고 비교)과 다른 자산이 사용하지 않는 IP 중 하나가 대상에 있는 이벤트만 찾음. 메시지에 이름이 나오는 이벤트는 포함하지 않음. 없는 자산이면 결과가 없음
+- `q`, `period`, `severity`, `asset`은 오래된 순(기본값)에서 사용할 수 없음. 최근 이벤트 20만 건까지만 읽음. 읽는 동안 저장이 기다리기 때문임
 - 색인을 두지 않음. 20만 건보다 오래된 이벤트의 검색이 필요해지면 전문 검색 색인을 검토함
 
 ### 묶음 변경

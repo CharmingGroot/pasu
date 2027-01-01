@@ -100,6 +100,8 @@ pub enum Resource {
         severity: Option<String>,
         /// Words to find.
         q: Option<String>,
+        /// The number of the asset that they are about.
+        asset: Option<String>,
         before: Option<i64>,
         limit: u32,
     },
@@ -113,6 +115,8 @@ pub enum Resource {
         verdict: Option<String>,
         /// Words to find.
         q: Option<String>,
+        /// The most severe first instead of the newest, without `before`.
+        worst_first: bool,
         before: Option<i64>,
         limit: u32,
     },
@@ -121,6 +125,7 @@ pub enum Resource {
         period: Period,
         severity: Option<String>,
         q: Option<String>,
+        asset: Option<String>,
     },
     Incident {
         number: i64,
@@ -161,6 +166,7 @@ impl Resource {
             run: None,
             verdict: None,
             q: None,
+            worst_first: false,
             before: None,
             limit,
         }
@@ -611,6 +617,8 @@ pub struct Run {
     pub quiet_for: Option<i64>,
     pub started_at: i64,
     pub watched_from: Option<i64>,
+    #[serde(default)]
+    pub ended_at: Option<i64>,
     pub steps: Vec<RunStep>,
     pub changes: Vec<StepChange>,
 }
@@ -649,6 +657,13 @@ impl Run {
 
     pub fn at_work(&self) -> bool {
         matches!(self.state, RunState::Running | RunState::Watching)
+    }
+
+    /// How much of the watch was left when a person ended it with the incident.
+    pub fn unwatched(&self) -> Option<i64> {
+        let until = self.watched_from? + self.quiet_for?;
+        let left = until - self.ended_at?;
+        (self.state == RunState::Finished && left > 0).then_some(left)
     }
 }
 

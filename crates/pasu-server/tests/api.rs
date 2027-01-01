@@ -475,6 +475,43 @@ async fn an_incident_is_found_by_its_entity_rule_and_events() {
 }
 
 #[tokio::test]
+async fn the_most_severe_incidents_can_be_the_first() {
+    let server = Server::new(100);
+    let severities = ["low", "critical", "medium", "critical"];
+    for (at, severity) in severities.iter().enumerate() {
+        for id in 0..5 {
+            let record = alert_from(&format!("{at}-{id}"), &format!("10.0.0.{at}"));
+            let mut record: Value = serde_json::from_str(&record).unwrap();
+            record["severity"] = json!(severity);
+            server.send(ALERT, SENDER, Some(&record.to_string())).await;
+        }
+    }
+    server.normalize();
+    server.evaluate(1_767_607_200_000 + 120_000);
+    let order = async |path: &str| {
+        let (status, found) = server.send(path, API, None).await;
+        assert_eq!(status, StatusCode::OK, "{path}: {found}");
+        let found = found.as_array().unwrap().iter();
+        let found = found.map(|one| one["entity"].as_str().unwrap().to_owned());
+        found.collect::<Vec<_>>()
+    };
+    let from = |last: [u8; 4]| last.map(|last| format!("ip:10.0.0.{last}"));
+    let worst = "/v1/incidents?order=severity&state=waiting";
+    assert_eq!(order(worst).await, from([3, 1, 2, 0]));
+    let first = from([3, 1, 2, 0])[..2].to_vec();
+    assert_eq!(order(&format!("{worst}&limit=2")).await, first);
+    let found = order(&format!("{worst}&severity=low,medium&q=10.0.0")).await;
+    assert_eq!(found, from([3, 1, 2, 0])[2..]);
+    for path in [
+        "/v1/incidents?order=severity&before=3",
+        "/v1/events?order=severity",
+    ] {
+        let (status, _) = server.send(path, API, None).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{path}");
+    }
+}
+
+#[tokio::test]
 async fn a_connector_is_silent_after_its_limit_and_not_right_after_a_start() {
     let server = Server::new(100);
     let app = &server.app;

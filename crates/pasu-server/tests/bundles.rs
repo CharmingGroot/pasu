@@ -764,6 +764,41 @@ async fn a_removed_connector_leaves_its_events() {
 }
 
 #[tokio::test]
+async fn what_is_gone_keeps_its_name() {
+    let place = Place::new();
+    let server = place.server();
+    let mut more = another("more");
+    let named =
+        "{connector: {name: Second desk, icon: bell}, kinds: {paper_jam: {name: Paper jam}}}";
+    more["files"]["names.yaml"] = named.into();
+    server.send(ADD, API, Some(more)).await;
+    server.request("DELETE", MORE, API, None).await;
+    let names = async |server: &Server| server.get("/v1/overview").await["names"].clone();
+    let after = names(&server).await;
+    assert_eq!(after["connectors"]["more"]["name"], "Second desk");
+    assert_eq!(after["connectors"]["more"]["icon"], "bell");
+    assert_eq!(after["kinds"]["paper_jam"]["name"], "Paper jam");
+
+    // Something in use is called what its bundle says now, or by its id.
+    let own = after["connectors"][NAME]["name"].as_str().unwrap();
+    let changed = server.changed("names.yaml", own, "Another name").await;
+    assert_eq!(server.apply(&changed).await.0, StatusCode::CREATED);
+    let text = changed["files"]["names.yaml"].as_str().unwrap();
+    let line = text
+        .lines()
+        .find(|line| line.contains("Another name"))
+        .unwrap();
+    let changed = server.changed("names.yaml", line, "").await;
+    let (status, answer) = server.apply(&changed).await;
+    assert_eq!(status, StatusCode::CREATED, "{answer}");
+    assert_eq!(names(&server).await["connectors"][NAME], Value::Null);
+    drop(server);
+    let after = names(&place.server()).await;
+    assert_eq!(after["connectors"]["more"]["name"], "Second desk");
+    assert_eq!(after["connectors"][NAME], Value::Null);
+}
+
+#[tokio::test]
 async fn the_configuration_file_keeps_its_connectors() {
     let place = Place::new();
     let server = place.server();

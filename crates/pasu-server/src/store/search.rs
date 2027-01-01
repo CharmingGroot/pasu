@@ -1,6 +1,7 @@
 //! Finds events and incidents by a part of what they have.
 
 use super::{Bars, Error, Flow, Statement, Store};
+use crate::asset::Called;
 use crate::event::Severity;
 use crate::search::Search;
 
@@ -18,6 +19,59 @@ pub(super) fn bind_severity(rows: &mut Statement<'_>, any: &[Severity]) -> Resul
         rows.bind((6, serde_json::to_string(any)?.as_str()))?;
     }
     Ok(())
+}
+
+/// The most names and addresses of an asset that events are searched for.
+const MAX_CALLED: usize = 60;
+/// Where the values of [`about_condition`] begin: behind those of every word.
+const ABOUT: usize = 60;
+
+/// The condition on a row of `event` that is about an asset. Names are compared
+/// as [`crate::asset::key`] does.
+pub(super) fn about_condition(called: &Called) -> String {
+    let texts = texts(called).count();
+    if texts == 0 {
+        return "0 AND ".to_owned();
+    }
+    let [field, names, ips] = [ABOUT, ABOUT + 1, ABOUT + 2];
+    // The text of the event is looked at first: taking it apart is slow.
+    let found: Vec<_> = (0..texts)
+        .map(|at| format!("event.body LIKE ?{} ESCAPE '\\'", ABOUT + 3 + at))
+        .collect();
+    format!(
+        "({}) AND EXISTS(SELECT 1 FROM json_each(event.body,'$.subject') WHERE
+             key=?{field} AND (lower(value) IN (SELECT value FROM json_each(?{names}))
+                 OR key='host' AND instr(value,'.')>1
+                     AND lower(substr(value,1,instr(value,'.')-1))
+                         IN (SELECT value FROM json_each(?{names})))
+             OR key NOT IN ('host','user','agent')
+                 AND value IN (SELECT value FROM json_each(?{ips}))) AND ",
+        found.join(" OR ")
+    )
+}
+
+fn texts(called: &Called) -> impl Iterator<Item = &String> {
+    called.names.iter().chain(&called.ips).take(MAX_CALLED)
+}
+
+/// Gives [`about_condition`] its values.
+pub(super) fn bind_about(rows: &mut Statement<'_>, called: &Called) -> Result<(), Error> {
+    if texts(called).next().is_none() {
+        return Ok(());
+    }
+    rows.bind((ABOUT, called.field))?;
+    rows.bind((ABOUT + 1, serde_json::to_string(&called.names)?.as_str()))?;
+    rows.bind((ABOUT + 2, serde_json::to_string(&called.ips)?.as_str()))?;
+    for (at, text) in texts(called).enumerate() {
+        rows.bind((ABOUT + 3 + at, pattern(&quoted(text)?).as_str()))?;
+    }
+    Ok(())
+}
+
+/// A text as JSON has it, without the quotes around it.
+fn quoted(text: &str) -> Result<String, Error> {
+    let quoted = serde_json::to_string(text)?;
+    Ok(quoted[1..quoted.len() - 1].to_owned())
 }
 
 /// The condition on a row of `event` that every word asks for.
@@ -71,11 +125,9 @@ fn places(at: usize) -> [usize; 5] {
 /// Gives the conditions their values. Only those of incidents have rules.
 pub(super) fn bind(rows: &mut Statement<'_>, search: &Search, rules: bool) -> Result<(), Error> {
     for (at, word) in search.0.iter().enumerate() {
-        let quoted = serde_json::to_string(&word.text)?;
         let values = [
             pattern(&word.text),
-            // Without the quotes around it.
-            pattern(&quoted[1..quoted.len() - 1]),
+            pattern(&quoted(&word.text)?),
             serde_json::to_string(&word.kinds)?,
             serde_json::to_string(&word.connectors)?,
             serde_json::to_string(&word.rules)?,
@@ -102,18 +154,20 @@ fn pattern(text: &str) -> String {
 }
 
 impl Store {
-    /// The events of a period with these words and one of these severities, by
-    /// connector and kind.
+    /// The events of a period with these words, one of these severities and
+    /// about this asset, by connector and kind.
     pub fn flows(
         &self,
         bars: Bars,
         search: Option<&Search>,
         severity: &[Severity],
+        about: Option<&Called>,
     ) -> Result<Vec<Flow>, Error> {
         let mut found = search.map(event_condition).unwrap_or_default();
         if !severity.is_empty() {
             found += OF_SEVERITY;
         }
+        found.extend(about.map(about_condition));
         let mut rows = self.db.prepare(format!(
             "SELECT connector,coalesce(event.kind,'') AS kind,(occurred_at-?1)/?2 AS part,count(*)
              FROM event JOIN raw ON raw.seq=event.seq
@@ -126,6 +180,9 @@ impl Store {
         bind_severity(&mut rows, severity)?;
         if let Some(search) = search {
             bind(&mut rows, search, false)?;
+        }
+        if let Some(about) = about {
+            bind_about(&mut rows, about)?;
         }
         let mut flows = Vec::new();
         while rows.next()? == sqlite::State::Row {

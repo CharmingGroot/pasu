@@ -235,6 +235,7 @@ pub fn Recent(connector: Option<String>, kind: Option<String>, limit: u32) -> im
         period: shared.period.get(),
         severity: None,
         q: None,
+        asset: None,
         before: None,
         limit,
     };
