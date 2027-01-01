@@ -41,3 +41,23 @@ fn a_token_is_long_and_opens_only_with_its_own_text() {
     assert!(Token::new(&secret[1..]).is_err());
     assert!(Token::new(&secret.replace('0', " ")).is_err());
 }
+
+#[test]
+fn an_address_for_alerts_is_checked_before_the_start() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("server.yaml");
+    std::fs::write(
+        dir.path().join("key"),
+        "whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw\n",
+    )
+    .unwrap();
+    let alerts = |url: &str, key: &str| {
+        let text = format!("alerts: {{url: '{url}', secret_file: {key}}}\n{BASE}");
+        std::fs::write(&path, text).unwrap();
+        Config::load(&path).unwrap().alerts()
+    };
+    assert!(alerts("https://notify.example/a", "key").unwrap().is_some());
+    assert!(alerts("http://notify.example/a", "key").is_err());
+    assert!(alerts("https://notify.example/a", "none").is_err());
+    assert!(load(BASE).unwrap().alerts().unwrap().is_none());
+}

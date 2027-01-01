@@ -26,7 +26,7 @@ use crate::account::{Account, Gate};
 use crate::asset::{AssetSource, Inventory};
 use crate::bus::{lock, Bus, PublishError};
 use crate::event::{Event, Millis, Severity};
-use crate::health::{Health, Work};
+use crate::health::{Health, Outside, Work};
 use crate::incident::{self, Actor, By, Incident, Step};
 use crate::ingest::{self, accept, Refusal, Source};
 use crate::log;
@@ -113,6 +113,7 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/v1/status", get(status))
         .route("/v1/storage", get(storage))
         .route("/v1/health", get(health))
+        .route("/v1/alerts", get(alerts))
         .route("/v1/overview", get(overview))
         .route("/v1/events", get(events))
         .route("/v1/quarantine", get(quarantine))
@@ -436,9 +437,22 @@ async fn health(State(app): State<Arc<App>>, headers: HeaderMap) -> Result<Respo
     Ok(Json(json!({
         "work": app.health.states(),
         "waiting_since": waiting.ok(),
-        "heartbeat": app.health.signal(),
+        "heartbeat": app.health.signal(Outside::Heartbeat),
+        "alerts": app.health.signal(Outside::Alerts),
     }))
     .into_response())
+}
+
+/// What needs a person, or needed one.
+async fn alerts(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    Query(list): Query<List>,
+) -> Result<Response, Failure> {
+    authorize(&app, &headers).await?;
+    let page = list.page()?;
+    let rows = stored(&app, move |store| store.alerts(page)).await?;
+    Ok(Json(rows).into_response())
 }
 
 /// The room there is, and how many records were removed or not taken.

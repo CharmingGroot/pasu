@@ -625,6 +625,10 @@ async fn a_full_disk_is_told_to_senders_and_clients() {
         assert_eq!(overview["storage"]["level"], level);
         assert_eq!(overview["storage"]["disk_bytes"], 500 * GIB);
     }
+    let (status, alerts) = server.send("/v1/alerts?order=newest", API, None).await;
+    assert_eq!((status, alerts), (StatusCode::OK, json!([])));
+    let (status, _) = server.send("/v1/alerts", SENDER, None).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
     let (_, storage) = server.send("/v1/storage", API, None).await;
     assert_eq!(storage["losses"][0]["cause"], "refused");
     assert_eq!(storage["losses"][0]["connector"], "generic-alert");

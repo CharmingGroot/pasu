@@ -60,7 +60,7 @@ pub(super) const NAMED: &str = "
 ";
 
 /// The step that a run is at: the first one that is not over.
-const CURRENT: &str = "(SELECT min(number) FROM run_step WHERE run=run.number
+pub(super) const CURRENT: &str = "(SELECT min(number) FROM run_step WHERE run=run.number
      AND NOT(state='done' OR state='failed' AND keep_going))";
 
 /// A step of a run that begins.

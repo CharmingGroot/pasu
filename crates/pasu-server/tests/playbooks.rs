@@ -12,6 +12,7 @@ use axum::http::{header, HeaderMap, Request, StatusCode};
 use axum::routing::post;
 use axum::Router;
 use pasu_server::account::Gate;
+use pasu_server::alert::Kind;
 use pasu_server::api::{router, App};
 use pasu_server::bus::Bus;
 use pasu_server::incident::Actor;
@@ -276,6 +277,14 @@ impl Server {
         working.await.unwrap();
         assert_eq!(run["steps"][step - 1]["state"], state, "{run}");
         self.incident().await
+    }
+
+    /// Whom the incidents need, long after the last change.
+    fn needs(&self) -> Vec<(Kind, String)> {
+        let store = self.app.store.lock().unwrap();
+        let playbooks = &self.app.current.get().playbooks;
+        let needs = store.needs(playbooks, i64::MAX).unwrap();
+        needs.into_iter().map(|one| (one.kind, one.key)).collect()
     }
 
     fn requests(&self) -> Vec<(HeaderMap, Value)> {
@@ -853,4 +862,59 @@ actions: {{shut: {{target: user, undo: {undo}}}, open: {{target: user}}, wide: {
         let loaded = Connector::load(&dir.path().join("box"));
         assert_eq!(loaded.is_ok(), usable, "{undo}");
     }
+}
+
+#[tokio::test]
+async fn a_person_is_needed_for_an_approval_and_for_a_step_that_failed() {
+    let need = |kind, key: &str| vec![(kind, key.to_owned())];
+    let server = Server::new(&[204, 400, 204]).await;
+    server.failures(&["1", "2", "3"], 0);
+    assert_eq!(server.needs(), need(Kind::Approval, "incident/1/0"));
+    server.approve().await;
+    assert_eq!(server.needs(), []);
+    server.work(2, "failed").await;
+    assert_eq!(server.needs(), need(Kind::Step, "step/1/2"));
+    assert_eq!(server.decide(2, "failed", "pending").await, StatusCode::OK);
+    assert_eq!(server.needs(), []);
+    server.work(2, "done").await;
+    // The next step is for the person who started it.
+    assert_eq!(server.needs(), []);
+}
+
+#[tokio::test]
+async fn an_incident_that_happens_again_is_another_need() {
+    let server = watched(100).await;
+    assert_eq!(server.needs(), []);
+    server.failures(&["7", "8", "9"], 110);
+    let mut store = server.app.store.lock().unwrap();
+    store.settle_runs(START + 112 * MINUTE).unwrap();
+    drop(store);
+    let again = (Kind::Approval, "incident/1/1".to_owned());
+    assert_eq!(server.needs(), [again]);
+}
+
+#[tokio::test]
+async fn an_automatic_playbook_needs_a_person_only_for_a_manual_step() {
+    let steps = "steps: [{run: box.lock}, {manual: 확인}]";
+    let text = AUTOMATIC.replace("steps: [{run: box.lock}]", steps);
+    let server = Server::with(&[&text], &[204]).await;
+    server.failures(&["1", "2", "3"], 0);
+    assert_eq!(server.automatic(1), 1);
+    assert_eq!(server.needs(), []);
+    server.work(1, "done").await;
+    assert_eq!(server.needs(), [(Kind::Step, "step/1/2".to_owned())]);
+}
+
+#[test]
+fn a_playbook_without_an_address_waits_for_no_approval() {
+    let dir = tempfile::tempdir().unwrap();
+    let connector = bundle(dir.path(), &[PLAYBOOK]);
+    let rules = ["box-burst".to_owned()];
+    let fits = |usable| {
+        let (playbooks, _) =
+            pasu_server::playbook::Playbooks::new(&[(&connector, usable)], &[]).unwrap();
+        playbooks.can_start(&rules, &std::collections::BTreeSet::new())
+    };
+    assert!(fits(true));
+    assert!(!fits(false));
 }

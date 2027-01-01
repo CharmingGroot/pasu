@@ -4,6 +4,7 @@ use std::sync::{Arc, Mutex};
 use anyhow::{anyhow, bail, Context, Result};
 use clap::{Parser, Subcommand};
 use pasu_server::account::{self, Gate};
+use pasu_server::alert::{self, Alerter};
 use pasu_server::api::{router, App};
 use pasu_server::bus::{lock, Bus};
 use pasu_server::config::{Config, Start};
@@ -84,6 +85,7 @@ fn main() -> Result<()> {
             let config = load(&config)?;
             let Start { setup, .. } = start(&config, None, |_| false)?;
             config.heartbeat().map_err(|error| anyhow!(error))?;
+            config.alerts().map_err(|error| anyhow!(error))?;
             println!(
                 "{} connectors, {} rules: ok",
                 setup.sources.len(),
@@ -177,6 +179,7 @@ async fn serve(config: &Config) -> Result<()> {
     let mut store = Store::open(&config.database).context("the database")?;
     let start = start(config, Some(&store), |_| false)?;
     let heartbeat = config.heartbeat().map_err(|error| anyhow!(error))?;
+    let endpoint = config.alerts().map_err(|error| anyhow!(error))?;
     // Before the first request can come: the hash takes time. The password is
     // known, so others must not reach the server.
     let first = if config.behind_tls_proxy {
@@ -252,6 +255,19 @@ async fn serve(config: &Config) -> Result<()> {
         Arc::clone(&wake),
         stopped.clone(),
     ));
+    let started_at = log::now();
+    let alerter = tokio::spawn(alert::run(
+        Arc::new(Alerter {
+            store: Arc::clone(&store),
+            current: Arc::clone(&current),
+            space: Arc::clone(bus.space()),
+            health: Arc::clone(&health),
+            endpoint,
+            client: client.clone(),
+            started_at,
+        }),
+        stopped.clone(),
+    ));
     if let Some(heartbeat) = heartbeat {
         // Ends by itself: a signal that is under way changes nothing here.
         tokio::spawn(health::run(Arc::clone(&health), heartbeat, client, stopped));
@@ -266,7 +282,7 @@ async fn serve(config: &Config) -> Result<()> {
         token: token(config)?,
         gate: Gate::default(),
         health,
-        started_at: log::now(),
+        started_at,
     });
     axum::serve(listener, router(app))
         .with_graceful_shutdown(terminated())
@@ -278,6 +294,7 @@ async fn serve(config: &Config) -> Result<()> {
     correlator.await.context("correlation")?;
     responder.await.context("playbooks")?;
     retainer.await.context("retention")?;
+    alerter.await.context("alerts")?;
     log::info("stopped", json!({}));
     Ok(())
 }

@@ -5,6 +5,7 @@
 //! moldette and only `detect` uses chainette: neither type leaves its module.
 
 pub mod account;
+pub mod alert;
 pub mod api;
 pub mod asset;
 pub mod bus;

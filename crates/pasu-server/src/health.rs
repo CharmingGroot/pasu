@@ -28,13 +28,15 @@ pub enum Work {
     Correlation,
     Playbooks,
     Retention,
+    Alerts,
 }
 
-const ALL: [Work; 4] = [
+const ALL: [Work; 5] = [
     Work::Normalization,
     Work::Correlation,
     Work::Playbooks,
     Work::Retention,
+    Work::Alerts,
 ];
 
 #[derive(Clone, Debug)]
@@ -56,7 +58,16 @@ pub struct State {
     pub error: Option<String>,
 }
 
-/// What became of the signals.
+/// What the server sends to an address in its configuration, so that someone
+/// learns of it without the screen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Outside {
+    /// Says that all work goes on.
+    Heartbeat,
+    Alerts,
+}
+
+/// What became of the last requests to one address.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 pub struct Signal {
     pub sent_at: Option<Millis>,
@@ -67,8 +78,8 @@ pub struct Signal {
 pub struct Health {
     limit: Duration,
     pulses: Mutex<[Pulse; ALL.len()]>,
-    /// `None` without an address.
-    signal: Mutex<Option<Signal>>,
+    /// By [`Outside`]. `None` without an address.
+    signals: Mutex<[Option<Signal>; 2]>,
 }
 
 impl Default for Health {
@@ -92,7 +103,7 @@ impl Health {
         Self {
             limit,
             pulses: Mutex::new(ALL.map(|_| pulse.clone())),
-            signal: Mutex::default(),
+            signals: Mutex::default(),
         }
     }
 
@@ -152,8 +163,36 @@ impl Health {
     }
 
     #[must_use]
-    pub fn signal(&self) -> Option<Signal> {
-        open(&self.signal).clone()
+    pub fn signal(&self, to: Outside) -> Option<Signal> {
+        open(&self.signals)[to as usize].clone()
+    }
+
+    /// There is an address.
+    pub(crate) fn expect(&self, to: Outside) {
+        open(&self.signals)[to as usize].get_or_insert_default();
+    }
+
+    /// A request was answered, or not. Only the first of several that were not
+    /// is logged.
+    pub(crate) fn report(&self, to: Outside, result: Result<(), Reason>) {
+        let mut signals = open(&self.signals);
+        let signal = signals[to as usize].get_or_insert_default();
+        match result {
+            Ok(()) => {
+                *signal = Signal {
+                    sent_at: Some(log::now()),
+                    error: None,
+                };
+            }
+            Err(reason) => {
+                let reason = reason.to_string();
+                if signal.error.is_none() {
+                    let what = format!("{to:?}").to_lowercase();
+                    log::error("not sent", json!({"what": what, "reason": reason}));
+                }
+                signal.error = Some(reason);
+            }
+        }
     }
 }
 
@@ -202,7 +241,7 @@ pub async fn run(
     client: Client,
     mut stop: watch::Receiver<bool>,
 ) {
-    *open(&health.signal) = Some(Signal::default());
+    health.expect(Outside::Heartbeat);
     while !*stop.borrow() {
         tokio::select! {
             () = tokio::time::sleep(heartbeat.every) => {}
@@ -215,22 +254,6 @@ pub async fn run(
             answer = send(&client, &heartbeat.url) => answer,
             _ = stop.changed() => return,
         };
-        let mut signal = open(&health.signal);
-        let signal = signal.get_or_insert_default();
-        match answer {
-            Ok(()) => {
-                *signal = Signal {
-                    sent_at: Some(log::now()),
-                    error: None,
-                };
-            }
-            Err(reason) => {
-                // Once, not every time.
-                if signal.error.is_none() {
-                    log::error("signal not sent", json!({"reason": reason.to_string()}));
-                }
-                signal.error = Some(reason.to_string());
-            }
-        }
+        health.report(Outside::Heartbeat, answer);
     }
 }

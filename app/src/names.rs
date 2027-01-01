@@ -124,6 +124,7 @@ pub fn stalled(work: &[String]) -> Option<String> {
         "correlation" => "상관분석",
         "playbooks" => "플레이북",
         "retention" => "기록 정리",
+        "alerts" => "알림",
         _ => "서버 처리",
     };
     Some(match work.len() - 1 {

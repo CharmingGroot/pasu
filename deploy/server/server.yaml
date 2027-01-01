@@ -10,6 +10,11 @@ retention_days: 90
 # heartbeat:
 #   url_file: secrets/heartbeat-url
 #   every_seconds: 60
+# Where the server says that a person is needed, in signed requests. The secret
+# is `whsec_` and the base64 of at least 24 random bytes.
+# alerts:
+#   url: https://notify.example/pasu
+#   secret_file: secrets/alerts
 connectors:
   - bundle: /usr/share/pasu-server/connectors/generic-alert
     token_file: secrets/generic-alert-token

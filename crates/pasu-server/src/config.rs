@@ -41,6 +41,8 @@ pub struct Config {
     pub retention_days: u32,
     /// Without it, nobody learns from the server that it stopped.
     pub heartbeat: Option<HeartbeatConfig>,
+    /// Without it, alerts are in the API only.
+    pub alerts: Option<EndpointConfig>,
     pub connectors: Vec<ConnectorConfig>,
 }
 
@@ -62,15 +64,21 @@ pub struct ConnectorConfig {
     /// Without it, the server does not judge: some sources rarely send.
     pub silent_after_seconds: Option<u32>,
     /// Without it, no playbook can use the actions of the bundle.
-    pub actions: Option<ActionsConfig>,
+    pub actions: Option<EndpointConfig>,
 }
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct ActionsConfig {
+pub struct EndpointConfig {
     /// Receives the signed requests. Must use https outside this host.
     pub url: String,
     pub secret_file: PathBuf,
+}
+
+impl EndpointConfig {
+    fn open(&self) -> Result<Endpoint, String> {
+        Endpoint::from_file(&self.url, &self.secret_file)
+    }
 }
 
 fn default_listen() -> SocketAddr {
@@ -124,6 +132,9 @@ impl Config {
                 ));
             }
         }
+        if let Some(alerts) = &mut config.alerts {
+            alerts.secret_file = base.join(&alerts.secret_file);
+        }
         for connector in &mut config.connectors {
             connector.bundle = base.join(&connector.bundle);
             connector.token_file = base.join(&connector.token_file);
@@ -139,6 +150,11 @@ impl Config {
             Heartbeat::from_file(&one.url_file, Duration::from_secs(one.every_seconds.into()))
         };
         self.heartbeat.as_ref().map(read).transpose()
+    }
+
+    /// Where alerts go.
+    pub fn alerts(&self) -> Result<Option<Endpoint>, String> {
+        self.alerts.as_ref().map(EndpointConfig::open).transpose()
     }
 
     /// Loads every bundle and token. One token opens one thing only.
@@ -193,7 +209,7 @@ impl Config {
             let actions = entry
                 .actions
                 .as_ref()
-                .map(|one| Endpoint::from_file(&one.url, &one.secret_file))
+                .map(EndpointConfig::open)
                 .transpose()?;
             let silent_after = entry.silent_after_seconds;
             let source = Source {
