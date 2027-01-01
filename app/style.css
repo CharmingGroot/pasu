@@ -287,7 +287,7 @@ footer h2 { display: flex; align-items: center; gap: 9px; word-break: keep-all; 
 .fa:hover { background: var(--hov); color: var(--text); }
 .fa[aria-pressed=true] { font-weight: 600; }
 .hs { padding: 0 32px 14px; }
-.hs b { font-size: 24px; font-weight: 350; letter-spacing: -.03em; }
+.hs b { display: block; min-height: 1.5em; font-size: 24px; font-weight: 350; letter-spacing: -.03em; }
 #events .tr { grid-template-columns: 150px minmax(130px, 1fr) minmax(120px, 1.1fr) minmax(160px, 1.8fr) 80px; }
 .more { margin: 14px 12px; }
 .sv { display: flex; align-items: center; gap: 8px; }

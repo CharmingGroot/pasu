@@ -92,6 +92,8 @@ All notable changes to pasu are documented here. The format follows
   a problem and how the last records would be classified, and opens earlier
   versions. Before a change is used, one more step shows the lines that differ
   and the kinds, rules and playbooks that it reaches.
+- **The event list opens with the counts of its filter.** With a filter on, the
+  connectors and kinds of all events were there for a moment.
 - **A new `pasu-server` has an account to start with.** It is `admin` with the
   password `admin1234`. A server with `behind_tls_proxy: true` does not get it.
   Replace the password in the menu of the app.
