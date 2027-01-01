@@ -1,13 +1,13 @@
 //! Where each asset is on the screen. No DOM.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use crate::api::{Asset, Link};
 use crate::text::{short, width};
 
 /// The room of an asset with its icon and its name.
 const TALL: f64 = 60.0;
-const WIDEST: f64 = 124.0;
+const WIDEST: f64 = 120.0;
 /// The room of an asset that is only a dot, at most.
 const DOT: f64 = 16.0;
 /// How much of the room of a team its dots can take.
@@ -18,6 +18,13 @@ const MARGIN: f64 = 14.0;
 /// The middle of an icon is above the middle of the icon with its name.
 const LIFT: f64 = 10.0;
 const RADIUS: f64 = 17.0;
+/// More assets than this that no source knows are one pile.
+const PILE_FROM: usize = 6;
+/// The number of the pile. No asset has it.
+pub const PILE: i64 = 0;
+/// The pile takes as much room as this many assets.
+const PILE_ROOM: f64 = 3.0;
+
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Size {
     pub width: f64,
@@ -38,6 +45,8 @@ pub struct Spot {
     pub y: f64,
     /// With an icon and a name, or only a dot.
     pub big: bool,
+    /// In the pile, which is shown instead.
+    pub piled: bool,
     pub radius: f64,
     /// How wide its name can be before it is over another.
     pub room: f64,
@@ -88,9 +97,42 @@ pub fn items(assets: &[Asset], links: &[Link]) -> Vec<Item> {
     assets.iter().map(item).collect()
 }
 
+/// The assets that are shown as one pile: many that only events know, next to
+/// others that a source knows.
+pub fn piled(assets: &[Asset]) -> HashSet<i64> {
+    let unlisted = assets.iter().filter(|one| one.sources.is_empty());
+    let pile: HashSet<i64> = unlisted.map(|one| one.number).collect();
+    if pile.len() > PILE_FROM && pile.len() < assets.len() {
+        pile
+    } else {
+        HashSet::new()
+    }
+}
+
+/// The links between what is shown: those of the assets in the pile are its own.
+pub fn folded(links: &[Link], piled: &HashSet<i64>) -> Vec<Link> {
+    let end = |number: i64| {
+        if piled.contains(&number) {
+            PILE
+        } else {
+            number
+        }
+    };
+    let mut seen = HashSet::new();
+    let links = links.iter().map(|link| Link {
+        from: end(link.from),
+        to: end(link.to),
+        observed: link.observed,
+    });
+    links
+        .filter(|link| link.from != link.to)
+        .filter(|link| seen.insert((link.from, link.to, link.observed)))
+        .collect()
+}
+
 /// The name of an asset as it is shown under it.
 pub fn label(name: &str) -> String {
-    short(name, WIDEST - 12.0)
+    short(name, WIDEST - 8.0)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -101,19 +143,23 @@ struct Area {
     height: f64,
 }
 
-/// All assets, each team in a part of the picture of its own.
-pub fn all(items: &[Item], size: Size) -> Map {
+/// All assets, each team in a part of the picture of its own, and the pile.
+pub fn all(items: &[Item], piled: &HashSet<i64>, size: Size) -> Map {
     let mut teams: BTreeMap<&str, Vec<&Item>> = BTreeMap::new();
-    for one in items {
+    for one in items.iter().filter(|one| !piled.contains(&one.number)) {
         teams.entry(&one.team).or_default().push(one);
     }
     // Not by what is big: a team keeps its place when an asset gets attention.
     let mut teams: Vec<_> = teams.into_iter().collect();
     teams.sort_by_key(|(name, of)| (name.is_empty(), std::cmp::Reverse(of.len())));
-    let weights: Vec<f64> = teams
+    let weight = |count: f64| count.sqrt().max(1.0) * 4.0 + count;
+    let mut weights: Vec<f64> = teams
         .iter()
-        .map(|(_, of)| (of.len() as f64).sqrt().max(1.0) * 4.0 + of.len() as f64)
+        .map(|(_, of)| weight(of.len() as f64))
         .collect();
+    if !piled.is_empty() {
+        weights.push(weight(PILE_ROOM));
+    }
     let whole = Area {
         x: 0.0,
         y: 0.0,
@@ -121,7 +167,8 @@ pub fn all(items: &[Item], size: Size) -> Map {
         height: size.height,
     };
     let mut map = Map::default();
-    for ((name, of), area) in teams.iter().zip(split(&weights, whole)) {
+    let areas = split(&weights, whole);
+    for ((name, of), area) in teams.iter().zip(&areas) {
         let inner = Area {
             x: area.x + MARGIN,
             y: area.y + TITLE,
@@ -132,6 +179,34 @@ pub fn all(items: &[Item], size: Size) -> Map {
         map.titles.push(Title {
             text: (*name).to_owned(),
             count: of.len(),
+            x: area.x + MARGIN + 6.0,
+            y: area.y + 23.0,
+        });
+    }
+    if let Some(area) = areas.last().filter(|_| !piled.is_empty()) {
+        let spot = Spot {
+            x: area.x + area.width / 2.0,
+            y: area.y + (area.height + TITLE) / 2.0 - LIFT,
+            big: true,
+            piled: false,
+            radius: RADIUS * 1.5,
+            room: area.width,
+            side: Side::Below,
+        };
+        map.spots.insert(PILE, spot);
+        let piled = piled.iter().map(|one| {
+            (
+                *one,
+                Spot {
+                    piled: true,
+                    ..spot
+                },
+            )
+        });
+        map.spots.extend(piled);
+        map.titles.push(Title {
+            text: "이벤트에만 나온 장비".to_owned(),
+            count: 0,
             x: area.x + MARGIN + 6.0,
             y: area.y + 23.0,
         });
@@ -241,6 +316,7 @@ fn place(of: &[&Item], area: Area, spots: &mut HashMap<i64, Spot>) {
             x: left + step_x * ((at % across) as f64 + 0.5),
             y: area.y + step_y * (row as f64 + 0.5) + odd(step_y, TALL) - LIFT,
             big: true,
+            piled: false,
             radius: RADIUS,
             room: step_x,
             side: Side::Below,
@@ -257,6 +333,7 @@ fn place(of: &[&Item], area: Area, spots: &mut HashMap<i64, Spot>) {
             x: area.x + dot * ((at % dots_across) as f64 + 0.5),
             y: from + dot * ((at / dots_across) as f64 + 0.5),
             big: false,
+            piled: false,
             radius: (dot * 0.3).min(4.5),
             room: dot,
             side: Side::Below,
@@ -363,6 +440,7 @@ pub fn around(chosen: i64, around: &Around, size: Size) -> Map {
         x: middle,
         y: size.height / 2.0,
         big: true,
+        piled: false,
         radius: RADIUS * 1.4,
         room: WIDEST,
         side: Side::Below,
@@ -408,6 +486,7 @@ fn column(map: &mut Map, x: f64, side: Side, groups: &[Group], height: f64) {
                 x,
                 y: y + step / 2.0,
                 big: true,
+                piled: false,
                 radius: RADIUS * 0.8,
                 room: WIDEST,
                 side,
@@ -468,7 +547,7 @@ mod tests {
             .collect();
         let links: Vec<_> = (5..30).map(|at| link(at, at % 5, false)).collect();
         let items = items(&assets, &links);
-        let map = all(&items, SIZE);
+        let map = all(&items, &HashSet::new(), SIZE);
         assert!(map.spots.values().all(|spot| spot.big));
         assert_eq!(map.spots.len(), 30);
         assert_eq!(map.titles.len(), 5);
@@ -485,7 +564,7 @@ mod tests {
             .collect();
         let links: Vec<_> = (1..2000).map(|at| link(at, 7, false)).collect();
         let items = items(&assets, &links);
-        let map = all(&items, SIZE);
+        let map = all(&items, &HashSet::new(), SIZE);
         let big = |number: i64| map.spots[&number].big;
         assert!(big(1234) && big(7) && !big(1999));
         assert!(map.spots.values().filter(|one| one.big).count() < 40);
@@ -494,6 +573,41 @@ mod tests {
         for spot in map.spots.values() {
             assert!((0.0..SIZE.width).contains(&spot.x) && (0.0..SIZE.height).contains(&spot.y));
         }
+    }
+
+    #[test]
+    fn many_that_only_events_know_are_one_pile() {
+        let listed = |number, team| Asset {
+            sources: vec!["list".to_owned()],
+            ..asset(number, team, false)
+        };
+        let mut assets: Vec<_> = (1..=30).map(|at| listed(at, "a")).collect();
+        assets.extend((31..=36).map(|at| asset(at, "", true)));
+        assert!(piled(&assets).is_empty());
+        assets.extend((37..=150).map(|at| asset(at, "", true)));
+        let pile = piled(&assets);
+        assert_eq!(pile.len(), 120);
+        // Without a source there is nothing that they are missing from.
+        assert!(piled(&assets[30..]).is_empty());
+
+        let links = [
+            link(1, 40, true),
+            link(1, 41, true),
+            link(40, 41, true),
+            link(2, 1, false),
+        ];
+        let links = folded(&links, &pile);
+        assert_eq!(links, [link(1, PILE, true), link(2, 1, false)]);
+
+        let map = all(&items(&assets, &links), &pile, SIZE);
+        assert_eq!(map.titles.len(), 2);
+        assert_eq!(map.spots.len(), 151);
+        assert!(map.spots.values().all(|spot| spot.big));
+        // It does not take the room of the others.
+        assert!(map.spots[&PILE].x > SIZE.width * 0.6);
+        // From there each goes to its place when it is opened.
+        let (one, whole) = (map.spots[&40], map.spots[&PILE]);
+        assert!(one.piled && !whole.piled && (one.x, one.y) == (whole.x, whole.y));
     }
 
     #[test]

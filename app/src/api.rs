@@ -213,7 +213,7 @@ impl Asset {
 }
 
 /// `from` uses `to`, or was only seen to reach it.
-#[derive(Clone, Copy, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 pub struct Link {
     pub from: i64,
     pub to: i64,
