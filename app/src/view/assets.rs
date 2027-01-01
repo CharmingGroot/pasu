@@ -8,7 +8,7 @@ use leptos::prelude::*;
 
 use super::events::Severity;
 use super::parts::{Icon, Live};
-use super::search::{Choice, Field, Search, Sign};
+use super::search::{Choice, Field, Nothing, Search, Sign};
 use super::Shared;
 use crate::api::{
     self, Asset, AssetKind, AssetRecord, AssetStory, Doubt, Incident, Inventory, Link, Resource,
@@ -278,7 +278,7 @@ pub fn Assets() -> impl IntoView {
                     .map(|one| plain(doubt_id(one), doubt(shared, one)))
                     .collect(),
             },
-            Field::severity("진행 중인 인시던트"),
+            Field::severity("인시던트 심각도"),
         ]
     });
     let empty = move || answered.get() && all.with(|all| all.assets.is_empty());
@@ -398,6 +398,7 @@ fn Listed(screen: Screen) -> impl IntoView {
         {move || match screen.found.get() {
             Some(found) => view! {
                 <h3>"검색 결과 "{number(found.len() as i64)}</h3>
+                {found.is_empty().then(|| view! { <Nothing narrowed=Signal::stored(true) clear=move || shared.in_assets.clear()/> })}
                 {rows(screen, found.into_values().collect())}
             }.into_any(),
             None => view! {
@@ -438,7 +439,7 @@ fn Checks(screen: Screen) -> impl IntoView {
     let one = move |(only, count): (Only, usize)| {
         let name = match &only {
             Only::Doubt(one) => doubt(shared, one),
-            _ => "진행 중인 인시던트".to_owned(),
+            _ => "인시던트가 있는 자산".to_owned(),
         };
         let press = only.clone();
         view! {
@@ -984,7 +985,7 @@ fn Overall(screen: Screen) -> impl IntoView {
         view! {
             <button aria-pressed=move || screen.pressed(&only) on:click=move |_| screen.press(press.clone())>
                 <Icon path=icon/><span>{name}</span>
-                {one.silent.then(|| view! { <em class="bad" title="수신 멈춤"><Icon path=names::OFFLINE/></em> })}
+                {one.silent.then(|| view! { <em class="bad" title="수신 끊김"><Icon path=names::OFFLINE/></em> })}
                 <Bar part=one.assets as f64 / total.max(1) as f64/><b>{number(one.assets as i64)}</b>
             </button>
         }
@@ -1057,7 +1058,7 @@ fn Overall(screen: Screen) -> impl IntoView {
                 </div>
             </div>
             <div><h3>"멈추면 영향이 큰 자산"</h3><div class="rk">{used}</div></div>
-            <div><h3>"진행 중인 인시던트"</h3><div class="rk">{involved}</div></div>
+            <div><h3>"인시던트가 있는 자산"</h3><div class="rk">{involved}</div></div>
         </footer>
     }
 }
@@ -1140,7 +1141,7 @@ fn Values(story: AssetStory) -> impl IntoView {
     let shared = expect_context::<Shared>();
     let differ = story.asset.doubts.contains(&Doubt::NamesDiffer);
     let records = story.records;
-    let columns = format!("72px repeat({}, minmax(130px, 1fr))", records.len());
+    let columns = format!("max-content repeat({}, minmax(0, 1fr))", records.len());
     let list = |values: &[String]| match values {
         [] => "-".to_owned(),
         values => values.join(", "),

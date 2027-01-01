@@ -6,7 +6,7 @@ use leptos::prelude::*;
 use leptos::task::spawn_local;
 
 use super::parts::{Bars, Icon, Live, Periods};
-use super::search::{Field, Search};
+use super::search::{Field, Nothing, Search};
 use super::Shared;
 use crate::api::{self, Event, Flow, Numbered, Resource};
 use crate::data::sum;
@@ -135,6 +135,15 @@ pub fn Events() -> impl IntoView {
                 .map(|flow| &flow.bars))
         })
     });
+    let narrowed = Signal::derive(move || {
+        let chosen = |one: RwSignal<Option<String>>| one.with(Option::is_some);
+        shared.in_events.any() || chosen(shared.connector) || chosen(shared.kind)
+    });
+    let clear = move || {
+        shared.in_events.clear();
+        shared.connector.set(None);
+        shared.kind.set(None);
+    };
     let fields = Signal::derive(move || {
         let asset = Field {
             id: "asset",
@@ -160,7 +169,7 @@ pub fn Events() -> impl IntoView {
                     <For each=move || events.with(|events| events.keys().rev().copied().collect::<Vec<_>>()) key=|seq| *seq let:seq>
                         {events.with_untracked(|events| events.get(&seq).cloned()).map(|event| view! { <Line seq event open/> })}
                     </For>
-                    {move || (answered.get() && events.with(BTreeMap::is_empty)).then(|| view! { <p class="no">"없음"</p> })}
+                    {move || (answered.get() && events.with(BTreeMap::is_empty)).then(|| view! { <Nothing narrowed clear/> })}
                     <Show when=move || more.get()>
                         <button class="b more" disabled=loading on:click=older>"더 보기"</button>
                     </Show>
@@ -203,7 +212,7 @@ fn Facet(
         rows
     });
     view! {
-        <h3>{title}</h3>
+        <Show when=move || rows.with(|rows| !rows.is_empty())><h3>{title}</h3></Show>
         {move || rows.get().into_iter().map(|(id, count)| {
             let (name, icon) = if connector { shared.connector(&id) } else { shared.kind(&id) };
             let pressed = chosen.with(|chosen| chosen.as_ref() == Some(&id));
@@ -257,7 +266,7 @@ pub fn Fields(event: Event) -> impl IntoView {
     let values = event
         .values
         .iter()
-        .map(|(name, value)| (name.clone(), plain(value)));
+        .map(|(name, value)| (names::field(name).to_owned(), plain(value)));
     let rows: Vec<_> = [("커넥터".to_owned(), shared.connector(&event.connector).0)]
         .into_iter()
         .chain(techniques.map(|text| ("ATT&CK 기법".to_owned(), text)))

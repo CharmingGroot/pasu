@@ -1,5 +1,6 @@
 connector: { name: 외부 경고, icon: wall }
 kinds:
+  login_after_failures: { name: 연속 실패 뒤 로그인, icon: user }
   login_failed: { name: 로그인 실패, icon: user }
   login_succeeded: { name: 로그인 성공, icon: user }
   network_alert: { name: 네트워크 경고, icon: alert }

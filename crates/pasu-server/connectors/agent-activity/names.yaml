@@ -1,6 +1,7 @@
 connector: { name: 에이전트 실행 기록, icon: tool }
 kinds:
   credential_access: { name: 인증 정보 접근, icon: key }
+  credential_use_suspected: { name: 인증 정보 사용 의심, icon: key }
   file_access: { name: 파일 접근, icon: file }
   network_connection: { name: 외부 접속, icon: globe }
 rules:

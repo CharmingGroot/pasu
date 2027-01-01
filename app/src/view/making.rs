@@ -282,7 +282,7 @@ pub fn Own(setup: Memo<Setup>) -> impl IntoView {
                     <h2><Icon path=names::LINK/>{named}</h2>
                     <Reached path=format!("/v1/connectors/{id}/records") token/>
                     <Received connector=id.clone() since/>
-                    <div class="ap on">
+                    <div class="ap">
                         <div class="do">
                             <button class="b p" on:click=move |_| settings.choose(Node::new(Stage::Connector, id.clone()))>"설정 열기"</button>
                         </div>
@@ -570,7 +570,7 @@ fn Seen(draft: RwSignal<Option<Draft>>) -> impl IntoView {
             .into_any()
         }
         Drafted::Unread(reason) => {
-            view! { <div class="tr"><span class="bad">"읽지 못함"</span><span class="no">{reason}</span></div> }.into_any()
+            view! { <div class="tr"><span class="bad">"변환 실패"</span><span class="no">{reason}</span></div> }.into_any()
         }
     }
     };

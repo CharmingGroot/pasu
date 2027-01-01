@@ -523,7 +523,7 @@ fn Title(act: Act, region: Region, x: Signal<f64>, end: Signal<f64>) -> impl Int
         Region::Connectors => view! {
             {label("추이", |one| one.bars.0, "start")}
             {label("이벤트", |one| one.count, "end")}
-            {label("격리", |one| one.third, "end")}
+            {label("변환 실패", |one| one.third, "end")}
             {label("마지막 수신", |one| one.last, "end")}
         }
         .into_any(),
@@ -670,8 +670,11 @@ fn Item(
     });
     // A rule has room for its bars also when no region is open.
     let small = move || rule && width.get() >= 290.0 && get(|row| row.h) >= 30.0;
+    let silent = move || row.with(|row| row.as_ref().is_some_and(|row| row.silent));
     let room = move || {
-        let beside = if one_line() { 56.0 } else { 12.0 } + if small() { 66.0 } else { 0.0 };
+        let beside = if one_line() { 60.0 } else { 12.0 }
+            + if small() { 66.0 } else { 0.0 }
+            + if silent() { 22.0 } else { 0.0 };
         let closed = width.get() - text.get() - beside;
         let open = cells().name - text.get();
         closed + (open - closed) * wide.get()
@@ -745,8 +748,8 @@ fn Item(
                     <text class="s" x=move || cells().last y="5" text-anchor="end">{move || more.with(|more| more.last.clone())}</text>
                 </g>
             </Show>
-            <Show when=move || row.with(|row| row.as_ref().is_some_and(|row| row.silent))>
-                <g role="img" aria-label="수신 끊김" style:color="var(--s4)">
+            <Show when=silent>
+                <g role="img" aria-label="수신 끊김" style:color="var(--bad)">
                     <path class="st" d=names::OFFLINE transform=move || {
                         let (x, y) = if one_line() { (width.get() - 66.0, -8.0) } else { (width.get() - 34.0, 2.0) };
                         let k = wide.get();

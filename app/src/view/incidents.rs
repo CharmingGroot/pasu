@@ -11,13 +11,14 @@ use super::course::Way;
 use super::events::{Fields, Severity};
 use super::handling::{self, Handling, Open, Pointed};
 use super::parts::{Icon, Live, Periods, Reason};
-use super::search::{Choice, Field, Search, Sign};
+use super::search::{Choice, Field, Nothing, Search, Sign, Sought};
 use super::Shared;
 use crate::api::{
-    self, Incident, IncidentStory, Named, Numbered, Progress, Resource, Run, RunState, State,
-    StepState, Task, Verdict,
+    self, Event, Incident, IncidentStory, Named, Numbered, Progress, Resource, Run, RunState,
+    State, StepState, Task, Verdict,
 };
-use crate::graph::{Graph, HEIGHT, WIDTH};
+use crate::graph::Graph;
+use crate::map::Size;
 use crate::names::{self, STATES, SUBJECTS, VERDICTS};
 use crate::progress::{self, Look};
 use crate::text::{actor, entity, length, number, short, target, time};
@@ -135,7 +136,7 @@ fn All() -> impl IntoView {
                 }).collect_view()}
                 <Automatic/>
             </aside>
-            <section><Table rows current any=false worst_first=Signal::derive(move || shared.state.get() != State::Resolved)/></section>
+            <section><Table rows current sought any=false worst_first=Signal::derive(move || shared.state.get() != State::Resolved)/></section>
         </main>
     }
 }
@@ -253,6 +254,9 @@ fn Table(
     /// Instead of the newest first.
     #[prop(into, optional)]
     worst_first: Signal<bool>,
+    /// What the rows were searched for.
+    #[prop(optional)]
+    sought: Option<Sought>,
 ) -> impl IntoView {
     let shown = move || rows.get().unwrap_or_default();
     view! {
@@ -267,7 +271,10 @@ fn Table(
             <For each=shown key=Incident::clone let:one>
                 <Row one any/>
             </For>
-            {move || (current.get() && shown().is_empty()).then(|| view! { <p class="no">"없음"</p> })}
+            {move || (current.get() && shown().is_empty()).then(|| view! {
+                <Nothing narrowed=Signal::derive(move || sought.is_some_and(Sought::any))
+                    clear=move || if let Some(sought) = sought { sought.clear() }/>
+            })}
         </div>
     }
 }
@@ -534,7 +541,36 @@ fn Story(
     touched: Memo<Vec<Touched>>,
 ) -> impl IntoView {
     let shared = expect_context::<Shared>();
-    let graph = Graph::new(&events.iter().map(|one| &one.event).collect::<Vec<_>>());
+    let count = events.len();
+    let all = StoredValue::new(
+        events
+            .iter()
+            .map(|one| one.event.clone())
+            .collect::<Vec<_>>(),
+    );
+    let node = NodeRef::<leptos::html::Div>::new();
+    let size = RwSignal::new(None::<Size>);
+    let measure = move || {
+        if let Some(node) = node.try_get_untracked().flatten() {
+            let new = Size {
+                width: f64::from(node.client_width()),
+                height: f64::from(node.client_height()),
+            };
+            if size.get_untracked() != Some(new) {
+                size.set(Some(new));
+            }
+        }
+    };
+    let resized = window_event_listener(ev::resize, move |_| measure());
+    on_cleanup(move || resized.remove());
+    Effect::new(move |_| {
+        node.track();
+        measure();
+    });
+    let graph = Memo::new(move |_| {
+        size.get()
+            .map(|size| all.with_value(|all| Graph::new(all, size)))
+    });
     // Events to point out: the one under the pointer, or those of a node.
     let marked = RwSignal::new(None::<Vec<usize>>);
     let open = RwSignal::new(None::<usize>);
@@ -580,7 +616,8 @@ fn Story(
         })
         .collect_view();
 
-    let edges = graph
+    let picture = move |graph: Graph, events: &[Event]| {
+        let edges = graph
         .edges
         .iter()
         .map(|edge| {
@@ -594,7 +631,7 @@ fn Story(
             }
         })
         .collect_view();
-    let nodes = graph
+        let nodes = graph
         .nodes
         .iter()
         .map(|node| {
@@ -605,7 +642,7 @@ fn Story(
                 .events
                 .iter()
                 .filter_map(|at| events.get(*at))
-                .map(|one| BTreeMap::from([(id.to_owned(), one.event.subject.get(id).cloned().flatten())]))
+                .map(|one| BTreeMap::from([(id.to_owned(), one.subject.get(id).cloned().flatten())]))
                 .collect();
             let values: Vec<_> = subjects.iter().filter_map(|one| one[id].clone()).collect();
             let has = StoredValue::new(values);
@@ -630,17 +667,20 @@ fn Story(
                     <circle class="ro" r="25.5"/>
                     <circle r="21"/>
                     <path class="st" transform="translate(-10 -10) scale(.83)" d=icon/>
-                    <text class="t" y="40">{short(&node.name, 150.0)}</text>
-                    <text class="s" y="57">{field}</text>
+                    <text class="t" y=if node.above { -46 } else { 40 }>{short(&node.name, graph.room)}</text>
+                    <text class="s" y=if node.above { -30 } else { 57 }>{field}</text>
                 </g>
             }
         })
         .collect_view();
+        let width = format!("{}px", graph.width);
+        view! { <svg role="img" aria-label="이벤트 관계" style:width=width>{edges}{nodes}</svg> }
+    };
     view! {
-        <aside><h3>"이벤트 타임라인"<small>{number(events.len() as i64)}</small></h3><ol class="tl">{steps}</ol></aside>
+        <aside><h3>"이벤트 타임라인"<small>{number(count as i64)}</small></h3><ol class="tl">{steps}</ol></aside>
         <section class="gr">
             <h3>"이벤트 관계"</h3>
-            <svg viewBox=format!("0 0 {WIDTH} {HEIGHT}") role="img" aria-label="이벤트 관계">{edges}{nodes}</svg>
+            <div node_ref=node>{move || graph.get().map(|graph| all.with_value(|all| picture(graph, all)))}</div>
         </section>
     }
 }

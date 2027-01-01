@@ -6,6 +6,7 @@ use leptos::ev;
 use leptos::html;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
+use leptos::wasm_bindgen::JsCast;
 
 use super::opening::{place_of, Place};
 use super::parts::{Icon, Mark, Send};
@@ -16,13 +17,64 @@ use crate::names;
 use crate::text::{clock, day, number, size};
 
 /// The app and the server have the same limits.
-const MIN_PASSWORD: &str = "12";
+const MIN_PASSWORD: usize = 12;
 const MAX_PASSWORD: &str = "128";
 /// The account that a new server has.
 const FIRST: &str = "admin";
 const OWN: &str = concat!("v", env!("CARGO_PKG_VERSION"));
 const NEW: &str = "새 비밀번호 (12자 이상)";
+const SHORT: &str = "비밀번호는 12자 이상";
 const AGAIN: &str = "새 비밀번호 확인";
+
+/// A field of a form.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum At {
+    Token,
+    Name,
+    /// The password that there is.
+    Current,
+    New,
+    Again,
+}
+
+/// What is wrong with what was typed, and where.
+type Fault = (At, &'static str);
+
+fn missing(at: At, text: &str) -> Option<Fault> {
+    let said = match at {
+        At::Token => "API 토큰 입력 필요",
+        At::Name => "이름 입력 필요",
+        At::Current | At::New => "비밀번호 입력 필요",
+        At::Again => "새 비밀번호 확인 입력 필요",
+    };
+    text.trim().is_empty().then_some((at, said))
+}
+
+/// The server has the last word. This only saves asking it.
+fn unfit(new: &str, again: &str) -> Option<Fault> {
+    if let Some(fault) = missing(At::New, new) {
+        return Some(fault);
+    }
+    if new.chars().count() < MIN_PASSWORD {
+        return Some((At::New, SHORT));
+    }
+    let differs = (new != again).then_some((At::Again, "비밀번호가 서로 다름"));
+    missing(At::Again, again).or(differs)
+}
+
+/// Shows a fault and puts the cursor where it is.
+fn show(fault: RwSignal<Option<Fault>>, new: Option<Fault>) -> bool {
+    fault.set(new);
+    if new.is_some() {
+        request_animation_frame(|| {
+            let wrong = document().query_selector(".connect [aria-invalid=true]");
+            if let Some(field) = wrong.ok().flatten() {
+                let _ = field.unchecked_into::<web_sys::HtmlElement>().focus();
+            }
+        });
+    }
+    new.is_some()
+}
 
 /// How long the form takes to leave. The styles have the same time.
 const LEAVING: Duration = Duration::from_millis(180);
@@ -44,12 +96,12 @@ pub fn SignIn(
     let token = RwSignal::new(String::new());
     let mode = RwSignal::new(None::<Purpose>);
     let busy = RwSignal::new(false);
-    let differs = RwSignal::new(false);
+    let fault = RwSignal::new(None::<Fault>);
     let leaves = RwSignal::new(false);
     let at_password = NodeRef::<html::Input>::new();
     let turn = move |to: Mode| {
         mode.set(to);
-        differs.set(false);
+        fault.set(None);
         shared.problem.set(None);
     };
     let submit = move |event: ev::SubmitEvent| {
@@ -58,8 +110,15 @@ pub fn SignIn(
             return;
         }
         let purpose = mode.get_untracked();
-        differs.set(purpose.is_some() && password.get_untracked() != again.get_untracked());
-        if differs.get_untracked() {
+        let wrong = password.with_untracked(|password| match purpose {
+            None => {
+                missing(At::Name, &name.get_untracked()).or_else(|| missing(At::Current, password))
+            }
+            Some(_) => missing(At::Token, &token.get_untracked())
+                .or_else(|| missing(At::Name, &name.get_untracked()))
+                .or_else(|| again.with_untracked(|again| unfit(password, again))),
+        });
+        if show(fault, wrong) {
             return;
         }
         busy.set(true);
@@ -101,17 +160,21 @@ pub fn SignIn(
         }
     });
     let said = move || {
-        if differs.get() {
-            return Some("비밀번호가 서로 다름");
+        if let Some((_, text)) = fault.get() {
+            return Some(text);
         }
         let problem = shared.problem.get();
         problem
             .filter(|one| *one != Problem::NotConnected)
             .map(Problem::text)
     };
-    let minimum = move || mode.get().map(|_| MIN_PASSWORD);
+    let wrong = move |at: At| Signal::derive(move || fault.get().is_some_and(|one| one.0 == at));
+    let at_new = Signal::derive(move || match mode.get() {
+        None => wrong(At::Current).get(),
+        Some(_) => wrong(At::New).get(),
+    });
     view! {
-        <form class="connect" class:leaves=leaves on:submit=submit>
+        <form class="connect" class:leaves=leaves novalidate on:submit=submit on:input=move |_| fault.set(None)>
             <Mark size=52/>
             <h1>{move || match mode.get() {
                 None => "로그인",
@@ -119,23 +182,24 @@ pub fn SignIn(
                 Some(Purpose::Reset) => "비밀번호 재설정",
             }}</h1>
             <Show when=move || mode.get().is_some()>
-                <Secret name="서버의 API 토큰" value=token busy/>
+                <Secret name="서버의 API 토큰" value=token busy wrong=wrong(At::Token)/>
             </Show>
             <label>"이름"
-                <input readonly=busy type="text" required maxlength="64" spellcheck="false" autocomplete="off"
+                <input readonly=busy type="text" maxlength="64" spellcheck="false" autocomplete="off"
+                    aria-invalid=move || wrong(At::Name).get().to_string()
                     bind:value=name/>
             </label>
             <Secret name=Signal::derive(move || if mode.get().is_some() { NEW } else { "비밀번호" })
-                value=password busy at=at_password minimum=Signal::derive(minimum)/>
+                value=password busy at=at_password wrong=at_new/>
             <Show when=move || mode.get().is_some()>
-                <Secret name=AGAIN value=again busy/>
+                <Secret name=AGAIN value=again busy wrong=wrong(At::Again)/>
             </Show>
+            <p class="bad" role="alert">{said}</p>
             <Send busy name=Signal::derive(move || match mode.get() {
                 None => "로그인",
                 Some(Purpose::Add) => "만들고 로그인",
                 Some(Purpose::Reset) => "바꾸고 로그인",
             })/>
-            <p class="bad" role="alert">{said}</p>
             <div class="ways">
                 <Show when=move || mode.get().is_some()>
                     <button type="button" disabled=busy on:click=move |_| turn(None)>"로그인"</button>
@@ -158,14 +222,15 @@ fn Secret(
     value: RwSignal<String>,
     busy: RwSignal<bool>,
     #[prop(optional)] at: NodeRef<html::Input>,
-    #[prop(optional)] minimum: Signal<Option<&'static str>>,
+    /// What was typed here cannot be used.
+    wrong: Signal<bool>,
 ) -> impl IntoView {
     let shown = RwSignal::new(false);
     view! {
         <label>{name}
             <span class="secret">
-                <input readonly=busy type=move || if shown.get() { "text" } else { "password" } required
-                    minlength=minimum maxlength=MAX_PASSWORD autocomplete="off" autocapitalize="off"
+                <input readonly=busy type=move || if shown.get() { "text" } else { "password" }
+                    aria-invalid=move || wrong.get().to_string() maxlength=MAX_PASSWORD autocomplete="off" autocapitalize="off"
                     spellcheck="false" node_ref=at bind:value=value/>
                 <button type="button" class:none=move || value.with(String::is_empty)
                     title=move || if shown.get() { "숨기기" } else { "보기" }
@@ -357,7 +422,7 @@ fn Room() -> impl IntoView {
                     }
                 })}
                 <dl>
-                    {free.map(|(free, disk)| view! { <dt>"여유"</dt><dd>{size(free)}" / "{size(disk)}</dd> })}
+                    {free.map(|(free, disk)| view! { <dt>"디스크 사용"</dt><dd>{size(disk.saturating_sub(free))}" / "{size(disk)}</dd> })}
                     <dt>"데이터베이스"</dt><dd>{size(used)}</dd>
                     <dt>"최초 이벤트"</dt><dd>{storage.oldest_received_at.map_or("없음".to_owned(), day)}</dd>
                     <dt>"기간 지나 삭제"</dt><dd>{number(lost("age"))}</dd>
@@ -420,13 +485,19 @@ fn NewPassword(done: impl Fn() + Copy + Send + Sync + 'static) -> impl IntoView 
     let again = RwSignal::new(String::new());
     let busy = RwSignal::new(false);
     let said = RwSignal::new(None::<&'static str>);
+    let fault = RwSignal::new(None::<Fault>);
+    let wrong = move |at: At| Signal::derive(move || fault.get().is_some_and(|one| one.0 == at));
     let submit = move |event: ev::SubmitEvent| {
         event.prevent_default();
         if busy.get_untracked() {
             return;
         }
-        if password.get_untracked() != again.get_untracked() {
-            said.set(Some("비밀번호가 서로 다름"));
+        let missing = missing(At::Current, &current.get_untracked());
+        let found = missing.or_else(|| {
+            password.with_untracked(|new| again.with_untracked(|again| unfit(new, again)))
+        });
+        said.set(found.map(|one| one.1));
+        if show(fault, found) {
             return;
         }
         busy.set(true);
@@ -445,14 +516,34 @@ fn NewPassword(done: impl Fn() + Copy + Send + Sync + 'static) -> impl IntoView 
         });
     };
     view! {
-        <form class="connect" on:submit=submit>
-            <Secret name="현재 비밀번호" value=current busy/>
-            <Secret name=NEW value=password busy minimum=Signal::derive(|| Some(MIN_PASSWORD))/>
-            <Secret name=AGAIN value=again busy/>
+        <form class="connect" novalidate on:submit=submit on:input=move |_| { fault.set(None); said.set(None); }>
+            <Secret name="현재 비밀번호" value=current busy wrong=wrong(At::Current)/>
+            <Secret name=NEW value=password busy wrong=wrong(At::New)/>
+            <Secret name=AGAIN value=again busy wrong=wrong(At::Again)/>
             <Show when=move || said.get().is_some()>
                 <p class="bad" role="alert">{said}</p>
             </Show>
             <Send busy name="변경"/>
         </form>
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_form_says_what_is_wrong_and_where() {
+        let at = |fault: Option<Fault>| fault.map(|one| one.0);
+        assert_eq!(at(missing(At::Name, " ")), Some(At::Name));
+        assert_eq!(at(missing(At::Name, "a")), None);
+        assert_eq!(at(unfit("", "")), Some(At::New));
+        assert_eq!(unfit("short", "short"), Some((At::New, SHORT)));
+        // Letters are counted, not bytes.
+        assert_eq!(unfit("가나다라마", ""), Some((At::New, SHORT)));
+        let long = "x".repeat(MIN_PASSWORD);
+        assert_eq!(at(unfit(&long, "")), Some(At::Again));
+        assert_eq!(at(unfit(&long, "other")), Some(At::Again));
+        assert_eq!(unfit(&long, &long), None);
     }
 }

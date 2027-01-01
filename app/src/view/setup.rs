@@ -12,7 +12,7 @@ use super::editor::Editor;
 use super::making::Making;
 use super::notices::Notifications;
 use super::parts::{Icon, Live};
-use super::search::{Choice, Field, Search, Sign};
+use super::search::{Choice, Field, Nothing, Search, Sign};
 use super::Shared;
 use crate::api::{self, Access, Bundle, Fault, Files, Notices, Resource, Revision, Setup};
 use crate::names;
@@ -184,16 +184,11 @@ fn place(setup: &Setup, node: &Node) -> Option<Place> {
 }
 
 /// A name and an icon.
-pub fn called(shared: Shared, setup: &Setup, node: &Node) -> (String, &'static str) {
+pub fn called(shared: Shared, node: &Node) -> (String, &'static str) {
     match node.stage {
         Stage::Connector => shared.connector(&node.id),
         Stage::Kind => shared.kind(&node.id),
-        Stage::Rule => {
-            let rule = setup.rules.iter().find(|one| one.id == node.id);
-            let kind = rule.and_then(|one| one.creates.as_ref().or(one.reads.first()));
-            let icon = kind.map_or(names::FLOW, |kind| shared.kind(kind).1);
-            (shared.rule(&node.id), icon)
-        }
+        Stage::Rule => (shared.rule(&node.id), names::RULE),
         Stage::Playbook => (shared.playbook(&node.id), names::PLAY),
     }
 }
@@ -203,7 +198,7 @@ fn stage_name(stage: Stage) -> &'static str {
         Stage::Connector => "커넥터",
         Stage::Kind => "유형",
         Stage::Rule => "상관분석",
-        Stage::Playbook => "대응",
+        Stage::Playbook => "플레이북",
     }
 }
 
@@ -233,7 +228,7 @@ pub fn file_name(path: &str) -> String {
         "names.yaml" => "이름".to_owned(),
         "examples.yaml" => "예시".to_owned(),
         _ => match (own(RULES), own(PLAYBOOKS)) {
-            (Some(name), _) => format!("규칙 {name}"),
+            (Some(name), _) => format!("상관분석 {name}"),
             (_, Some(name)) => format!("플레이북 {name}"),
             _ => path.to_owned(),
         },
@@ -398,7 +393,26 @@ struct Row {
     automatic: bool,
 }
 
+/// The rows of a list. What has no name says so, as only its id is shown.
 fn listed(shared: Shared, setup: &Setup, list: Stage) -> Vec<Row> {
+    let mut rows = unnamed(shared, setup, list);
+    shared.names.with(|names| {
+        let known = match list {
+            Stage::Connector => &names.connectors,
+            Stage::Kind => &names.kinds,
+            Stage::Rule => &names.rules,
+            Stage::Playbook => &names.playbooks,
+        };
+        for row in &mut rows {
+            if !known.contains_key(&row.node.id) {
+                row.note = format!("이름 없음, {}", row.note);
+            }
+        }
+    });
+    rows
+}
+
+fn unnamed(shared: Shared, setup: &Setup, list: Stage) -> Vec<Row> {
     let owner = |file: &str| {
         split(file)
             .map(|(connector, _)| connector)
@@ -426,8 +440,8 @@ fn listed(shared: Shared, setup: &Setup, list: Stage) -> Vec<Row> {
             let read = |kind: &String| {
                 let rules = setup.rules.iter().filter(|rule| rule.reads.contains(kind));
                 match rules.count() {
-                    0 => "읽는 규칙 없음".to_owned(),
-                    count => format!("규칙 {count}개"),
+                    0 => "상관분석 없음".to_owned(),
+                    count => format!("상관분석 {count}개"),
                 }
             };
             let sent = setup.connectors.iter().flat_map(|one| {
@@ -476,11 +490,11 @@ fn Listed(setup: Memo<Setup>) -> impl IntoView {
         let mut rows = setup.with(|setup| listed(shared, setup, list));
         rows.retain(|row| {
             let start = if row.automatic { "automatic" } else { "person" };
-            let text = setup.with(|setup| {
-                let name = called(shared, setup, &row.node).0;
+            let text = {
+                let name = called(shared, &row.node).0;
                 let connector = shared.connector(&row.connector).0;
                 format!("{name} {} {} {connector}", row.node.id, row.note).to_lowercase()
-            });
+            };
             sought.has("connector", [row.connector.as_str()].into_iter())
                 && (list != Stage::Playbook || sought.has("start", [start].into_iter()))
                 && words.iter().all(|word| text.contains(word))
@@ -510,7 +524,7 @@ fn Listed(setup: Memo<Setup>) -> impl IntoView {
         groups
     };
     let line = move |row: Row| {
-        let (name, icon) = setup.with(|setup| called(shared, setup, &row.node));
+        let (name, icon) = called(shared, &row.node);
         let (node, connector) = (row.node.clone(), row.connector.clone());
         let pressed = move || {
             !settings.adding.get()
@@ -556,7 +570,7 @@ fn Listed(setup: Memo<Setup>) -> impl IntoView {
             <h3>{name}</h3>
             {rows.into_iter().map(line).collect_view()}
         }).collect_view()}
-        <Show when=move || rows.with(Vec::is_empty)><p class="no">"없음"</p></Show>
+        <Show when=move || rows.with(Vec::is_empty)><Nothing narrowed=Signal::derive(move || sought.any()) clear=move || sought.clear()/></Show>
     }
 }
 
@@ -567,7 +581,7 @@ fn Heading(setup: Memo<Setup>) -> impl IntoView {
     let settings = shared.settings;
     let title = Memo::new(move |_| {
         let node = settings.chosen.get()?;
-        Some(setup.with(|setup| called(shared, setup, &node)))
+        Some(called(shared, &node))
     });
     // Leads to all files of the bundle.
     let connector = Memo::new(move |_| {
@@ -601,7 +615,7 @@ fn Heading(setup: Memo<Setup>) -> impl IntoView {
             {move || revision.get().map(|revision| view! {
                 <div class="rv">
                     <button aria-expanded=move || open.get().to_string() on:click=move |_| open.update(|open| *open = !*open)>
-                        <Icon path=names::PAST/>"적용 "<small>{time(revision.at)}</small>
+                        <Icon path=names::PAST/>"적용 기록 "<small>{time(revision.at)}</small>
                     </button>
                     <Show when=move || open.get()><Revisions open/></Show>
                 </div>
@@ -758,7 +772,7 @@ fn Flow(setup: Memo<Setup>) -> impl IntoView {
     let column = move |at: usize| {
         let stage = STAGES[at];
         let node = move |node: Node| {
-            let (name, icon) = setup.with(|setup| called(shared, setup, &node));
+            let (name, icon) = called(shared, &node);
             let own = settings
                 .chosen
                 .with_untracked(|chosen| chosen.as_ref() == Some(&node));
@@ -973,7 +987,7 @@ fn Add(setup: Memo<Setup>, go: Callback<String>) -> impl IntoView {
                     <div class="pop">
                         <input type="text" node_ref=field aria-label="파일 이름" placeholder="파일 이름(영문)" maxlength="64" spellcheck="false"
                             autocomplete="off" prop:value=name on:input=move |event| name.set(event_target_value(&event))/>
-                        {one(RULES, "규칙 추가")}{one(PLAYBOOKS, "플레이북 추가")}
+                        {one(RULES, "상관분석 추가")}{one(PLAYBOOKS, "플레이북 추가")}
                     </div>
                 </Show>
             </div>
@@ -1056,7 +1070,7 @@ mod tests {
             ["connector.yaml", "classifier.yaml", "rules/a.yaml"]
         );
         assert_eq!(files[6], "examples.yaml");
-        assert_eq!(file_name("rules/a.yaml"), "규칙 a");
+        assert_eq!(file_name("rules/a.yaml"), "상관분석 a");
         assert!(is_file_name("a-1.b") && !is_file_name("../a") && !is_file_name(".a"));
         assert!(!is_file_name("") && !is_file_name("가"));
     }

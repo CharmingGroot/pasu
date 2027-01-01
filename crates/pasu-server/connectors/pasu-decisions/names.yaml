@@ -1,8 +1,9 @@
 connector: { name: pasu 판정, icon: eye }
 kinds:
   action_allowed: { name: 허용, icon: check }
-  action_denied: { name: 정책 거부, icon: cross }
+  action_denied: { name: 정책 거부, icon: ban }
   approval_requested: { name: 승인 요청, icon: bell }
+  repeated_denials: { name: 거부된 행동 반복, icon: ban }
 rules:
   pasu-decisions-repeated-denials: { name: 거부된 행동 반복 }
 playbooks:

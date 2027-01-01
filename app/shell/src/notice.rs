@@ -160,7 +160,7 @@ impl News {
             Kind::Step => incident("플레이북 확인 필요"),
             Kind::Connector => (
                 name.unwrap_or_else(|| subject.clone()),
-                "수신 멈춤".to_owned(),
+                "수신 끊김".to_owned(),
             ),
             Kind::Work => {
                 let work = match subject.as_str() {
@@ -619,7 +619,7 @@ mod tests {
         };
         assert_eq!(
             of("connector", Some("방화벽")),
-            ("방화벽".to_owned(), "수신 멈춤".to_owned(), connector)
+            ("방화벽".to_owned(), "수신 끊김".to_owned(), connector)
         );
         let (title, body, target) = of("backup", None);
         assert_eq!((title.as_str(), target), ("서버 백업 실패", Target::Status));

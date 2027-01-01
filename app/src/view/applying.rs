@@ -206,7 +206,7 @@ pub fn Applying(setup: Memo<Setup>) -> impl IntoView {
         });
     };
     view! {
-        <Show when=move || review.get()><Review setup draft check/></Show>
+        <Show when=move || review.get()><Review draft check/></Show>
         <div class="ap" class:on=changed>
             <div class="rs">
                 {move || if !changed.get() {

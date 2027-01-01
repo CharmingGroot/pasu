@@ -204,10 +204,13 @@ pub fn all(items: &[Item], piled: &HashSet<i64>, size: Size) -> Map {
             )
         });
         map.spots.extend(piled);
+        // It can be longer than its area is wide.
+        let text = "이벤트에만 나온 장비";
+        let room = size.width - MARGIN - width(text);
         map.titles.push(Title {
-            text: "이벤트에만 나온 장비".to_owned(),
+            text: text.to_owned(),
             count: 0,
-            x: area.x + MARGIN + 6.0,
+            x: (area.x + MARGIN + 6.0).min(room),
             y: area.y + 23.0,
         });
     }

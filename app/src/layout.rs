@@ -525,7 +525,7 @@ fn share(sizes: &[usize], slots: usize) -> Vec<usize> {
 
 fn name(one: &str, ids: &[usize]) -> String {
     if ids.len() > 1 {
-        format!("그 외 {}개", ids.len())
+        format!("다른 {}개 보기", ids.len())
     } else {
         one.to_owned()
     }

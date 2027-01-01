@@ -196,8 +196,8 @@ fn Sums() -> impl IntoView {
         }
     };
     view! {
-        {one("수집", all, "var(--sub)")}
-        {one("분류", classified, "var(--g0)")}
+        {one("이벤트", all, "var(--sub)")}
+        {one("분류된 이벤트", classified, "var(--text)")}
         {one("인시던트", found, "var(--inc)")}
     }
 }
@@ -394,7 +394,7 @@ fn ConnectorDetail(id: String, open: RwSignal<Option<Key>>) -> impl IntoView {
             <h3>"처리 단계"</h3>
             <ol class="dp">
                 {stage("수신", Signal::derive(move || events(true) + events(false) + quarantined()), "", Signal::derive(|| 0), false)}
-                {stage("정규화", Signal::derive(move || events(true) + events(false)), "격리", Signal::derive(quarantined), true)}
+                {stage("정규화", Signal::derive(move || events(true) + events(false)), "변환 실패", Signal::derive(quarantined), true)}
                 {stage("분류", Signal::derive(move || events(true)), "분류 안 됨", Signal::derive(move || events(false)), false)}
             </ol>
             <h3>"이벤트"</h3>
