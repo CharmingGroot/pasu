@@ -88,7 +88,7 @@ impl Default for Health {
     }
 }
 
-fn open<T>(value: &Mutex<T>) -> MutexGuard<'_, T> {
+pub(crate) fn open<T>(value: &Mutex<T>) -> MutexGuard<'_, T> {
     value.lock().unwrap_or_else(PoisonError::into_inner)
 }
 

@@ -1,5 +1,6 @@
 //! Requests against the router with a shipped connector.
 
+use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
@@ -88,6 +89,23 @@ impl Server {
             status,
             serde_json::from_slice(&bytes).unwrap_or(Value::Null),
         )
+    }
+
+    /// The value of each series.
+    async fn metrics(&self) -> BTreeMap<String, f64> {
+        let request = Request::builder()
+            .uri("/metrics")
+            .header(header::AUTHORIZATION, format!("Bearer {API}"))
+            .body(Body::empty())
+            .unwrap();
+        let response = router(Arc::clone(&self.app)).oneshot(request).await;
+        let bytes = to_bytes(response.unwrap().into_body(), usize::MAX).await;
+        let text = String::from_utf8(bytes.unwrap().into()).unwrap();
+        let lines = text.lines().filter(|line| !line.starts_with('#'));
+        let lines = lines.map(|line| line.rsplit_once(' ').unwrap());
+        lines
+            .map(|(series, value)| (series.to_owned(), value.parse().unwrap()))
+            .collect()
     }
 
     fn evaluate(&self, at: i64) {
@@ -678,6 +696,8 @@ async fn a_token_opens_its_own_part_only() {
         ("/v1/quarantine", SENDER, None),
         ("/v1/findings", "", None),
         ("/v1/candidates", SENDER, None),
+        ("/metrics", SENDER, None),
+        ("/metrics", "", None),
     ] {
         let (status, answer) = server.send(path, token, body).await;
         assert_eq!(status, StatusCode::UNAUTHORIZED, "{path}");
@@ -697,6 +717,85 @@ async fn a_full_bus_and_a_bad_body_are_told_apart() {
     server.normalize();
     let (status, _) = server.send(ALERT, SENDER, Some(&alert("2", "x"))).await;
     assert_eq!(status, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn the_metrics_count_what_is_stored() {
+    let server = Server::new(4);
+    // Has the id of the first one.
+    let other = alert("1", "another text");
+    let large = "x".repeat(4 * 1024 * 1024 + 1);
+    for (token, body, expected) in [
+        (SENDER, alert("1", "Failed login").as_str(), 200),
+        (SENDER, &alert("1", "Failed login"), 200),
+        (SENDER, &other, 200),
+        (SENDER, &alert("2", "x"), 200),
+        (SENDER, &alert("3", "x"), 200),
+        // Not an event, and the last one of the batch.
+        (SENDER, "no JSON", 200),
+        (SENDER, "", 400),
+        (SENDER, &large, 413),
+        (API, &alert("4", "x"), 401),
+    ] {
+        assert_eq!(server.send(ALERT, token, Some(body)).await.0, expected);
+    }
+    let fifth = alert("5", "x");
+    assert_eq!(server.send(ALERT, SENDER, Some(&fifth)).await.0, 503);
+    let unknown = "/v1/connectors/other/records";
+    server.send(unknown, SENDER, Some(&other)).await;
+    assert_eq!(server.metrics().await["pasu_server_pending_records"], 4.0);
+    server.normalize();
+    server.evaluate(log::now());
+
+    let metrics = server.metrics().await;
+    let count = |name: &str, result: &str| {
+        let labels = format!("connector=\"generic-alert\",result=\"{result}\"");
+        metrics[&format!("pasu_server_{name}_total{{{labels}}}")]
+    };
+    for (result, expected) in [
+        ("accepted", 6.0),
+        ("unreadable", 2.0),
+        ("unauthorized", 1.0),
+        ("full", 1.0),
+        ("no_room", 0.0),
+        ("not_stored", 0.0),
+    ] {
+        assert_eq!(count("requests", result), expected, "{result}");
+    }
+    assert_eq!(count("records", "duplicate"), 1.0);
+    assert_eq!(count("records", "conflict"), 1.0);
+    let (_, status) = server.send("/v1/status", API, None).await;
+    let stored = |name: &str| status["counts"][name].as_f64().unwrap();
+    assert_eq!(stored("received"), 4.0);
+    assert_eq!(count("records", "stored"), stored("received"));
+    assert_eq!(count("normalized_records", "event"), stored("events"));
+    assert_eq!(
+        count("normalized_records", "quarantined"),
+        stored("quarantined")
+    );
+    for delay in ["classification", "correlation"] {
+        let name = format!("pasu_server_{delay}_delay_seconds_count");
+        assert_eq!(metrics[&name], stored("events"), "{delay}");
+    }
+    assert_eq!(metrics["pasu_server_pending_records"], 0.0);
+    assert!(metrics["pasu_server_database_bytes"] > 0.0);
+    assert!(metrics["pasu_server_store_lock_wait_seconds_count"] > 0.0);
+    assert!(!metrics.keys().any(|series| series.contains("other")));
+}
+
+#[tokio::test]
+async fn the_number_of_series_does_not_grow_with_the_events() {
+    let server = Server::new(1000);
+    let before: Vec<_> = server.metrics().await.into_keys().collect();
+    for id in 0..300 {
+        let address = format!("192.0.2.{}", id % 250);
+        let body = alert_from(&id.to_string(), &address);
+        server.send(ALERT, SENDER, Some(&body)).await;
+    }
+    while server.normalize() > 0 {}
+    server.evaluate(log::now());
+    let after: Vec<_> = server.metrics().await.into_keys().collect();
+    assert_eq!(before, after);
 }
 
 #[tokio::test]

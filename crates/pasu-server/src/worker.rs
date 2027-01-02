@@ -13,6 +13,7 @@ use crate::event::{Millis, Outcome, Raw};
 use crate::health::{Health, Work};
 use crate::ingest::Source;
 use crate::log;
+use crate::metrics::Count;
 use crate::normalize::Connector;
 use crate::setup::Current;
 use crate::store::Error;
@@ -64,6 +65,7 @@ pub async fn normalize(
 
 /// Normalizes one batch and returns its size.
 pub fn step(bus: &Bus, sources: &BTreeMap<String, Source>) -> Result<usize, Error> {
+    let mut counts: BTreeMap<String, [(Count, usize); 3]> = BTreeMap::new();
     let outcomes: Vec<_> = bus
         .read(BATCH)?
         .into_iter()
@@ -74,10 +76,20 @@ pub fn step(bus: &Bus, sources: &BTreeMap<String, Source>) -> Result<usize, Erro
                     reason: "the connector is not configured".into(),
                 },
             };
+            let none = [Count::Event, Count::Asset, Count::Quarantined].map(|one| (one, 0));
+            let index = match outcome {
+                Outcome::Event(_) => 0,
+                Outcome::Asset(_) => 1,
+                Outcome::Quarantined { .. } => 2,
+            };
+            counts.entry(raw.connector).or_insert(none)[index].1 += 1;
             (seq, outcome)
         })
         .collect();
     bus.finish(&outcomes)?;
+    for (connector, counts) in counts {
+        bus.metrics().add(&connector, &counts);
+    }
     Ok(outcomes.len())
 }
 

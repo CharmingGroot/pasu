@@ -11,6 +11,7 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
 use axum::body::{to_bytes, Bytes};
+use axum::extract::rejection::BytesRejection;
 use axum::extract::{DefaultBodyLimit, FromRequestParts, Path, Request, State};
 use axum::http::request::Parts;
 use axum::http::{header, HeaderMap, StatusCode};
@@ -31,6 +32,7 @@ use crate::health::{Health, Outside, Work};
 use crate::incident::{self, Actor, By, Incident, Step};
 use crate::ingest::{self, accept, Refusal, Source};
 use crate::log;
+use crate::metrics::{Count, Look};
 use crate::names::Names;
 use crate::otlp::{self, Encoding, Signal, Unusable};
 use crate::overview::{Overview, Period};
@@ -87,6 +89,7 @@ pub fn router(app: Arc<App>) -> Router {
     Router::new()
         .route("/healthz", get(|| async { "ok" }))
         .route("/readyz", get(ready))
+        .route("/metrics", get(metrics))
         .route("/v1/version", get(version))
         .route("/v1/accounts", post(accounts::add))
         .route("/v1/accounts/{name}/password", put(accounts::set_password))
@@ -172,6 +175,10 @@ fn retry_later(response: &mut Response) {
 }
 
 const UNAUTHORIZED: Failure = Failure(StatusCode::UNAUTHORIZED, "missing or wrong token");
+const TOO_LARGE: Failure = Failure(
+    StatusCode::PAYLOAD_TOO_LARGE,
+    "the body is too large or incomplete",
+);
 const UNAVAILABLE: Failure = Failure(StatusCode::SERVICE_UNAVAILABLE, "storage is unavailable");
 
 /// Query parameters whose errors look like all others.
@@ -275,10 +282,12 @@ async fn ingest(
     State(app): State<Arc<App>>,
     Path(name): Path<String>,
     headers: HeaderMap,
-    body: Bytes,
+    body: Result<Bytes, BytesRejection>,
 ) -> Result<Response, Failure> {
     let source = sender(&app, &name, &headers)?;
-    let result = blocking(move || accept(&source.connector, &app.bus, &body, log::now())).await?;
+    let bus = app.bus.clone();
+    let body = body.map_err(|_| unreadable(&app, &name, TOO_LARGE))?;
+    let result = blocking(move || accept(&source.connector, &bus, &body, log::now())).await?;
     match result {
         Ok(appended) => Ok(Json(appended).into_response()),
         Err(Refusal::Unreadable(reason)) => {
@@ -286,7 +295,8 @@ async fn ingest(
                 "request refused",
                 json!({"connector": name, "reason": reason}),
             );
-            Err(Failure(StatusCode::BAD_REQUEST, "the body cannot be read"))
+            let answer = Failure(StatusCode::BAD_REQUEST, "the body cannot be read");
+            Err(unreadable(&app, &name, answer))
         }
         Err(Refusal::Publish(error)) => Err(not_stored(&name, &error)),
     }
@@ -336,25 +346,28 @@ async fn store_otlp(
             "the connector does not take OTLP",
         ));
     }
-    let encoding = encoding.ok_or(Failure(
-        StatusCode::UNSUPPORTED_MEDIA_TYPE,
-        "the content type must be application/x-protobuf or application/json",
-    ))?;
-    let body = to_bytes(body, otlp::MAX_BODY).await.map_err(|_| {
-        Failure(
-            StatusCode::PAYLOAD_TOO_LARGE,
-            "the body is too large or incomplete",
-        )
+    let encoding = encoding.ok_or_else(|| {
+        let message = "the content type must be application/x-protobuf or application/json";
+        let answer = Failure(StatusCode::UNSUPPORTED_MEDIA_TYPE, message);
+        unreadable(&app, &name, answer)
     })?;
+    let body = to_bytes(body, otlp::MAX_BODY)
+        .await
+        .map_err(|_| unreadable(&app, &name, TOO_LARGE))?;
     // Reading a request takes many times its size in memory.
     static READING: Semaphore = Semaphore::const_new(1);
     let permit = READING.acquire().await.map_err(|_| UNAVAILABLE)?;
+    let bus = app.bus.clone();
     let result = blocking(move || {
         let _permit = permit;
         let body = otlp::decompress(&parts.headers, body.into())?;
         let read = otlp::records(signal, encoding, &body)?;
-        let stored = ingest::store(&source.connector, &app.bus, &body, read.records, log::now());
-        Ok(stored.map(|appended| read.rejected + appended.conflicts))
+        let stored = ingest::store(&source.connector, &bus, &body, read.records, log::now());
+        Ok(stored.map(|appended| {
+            let rejected = [(Count::Rejected, read.rejected)];
+            bus.metrics().add(source.connector.name(), &rejected);
+            read.rejected + appended.conflicts
+        }))
     })
     .await?;
     let stored = result.map_err(|unusable| {
@@ -367,7 +380,7 @@ async fn store_otlp(
             "request refused",
             json!({"connector": name, "reason": reason}),
         );
-        Failure(status, reason)
+        unreadable(&app, &name, Failure(status, reason))
     })?;
     let rejected = stored.map_err(|error| not_stored(&name, &error))?;
     if rejected > 0 {
@@ -384,10 +397,19 @@ async fn store_otlp(
 fn sender(app: &App, name: &str, headers: &HeaderMap) -> Result<Source, Failure> {
     let setup = app.current.get();
     let source = setup.sources.get(name);
-    source
-        .filter(|source| bearer(headers).is_some_and(|secret| source.token.matches(secret)))
-        .cloned()
-        .ok_or(UNAUTHORIZED)
+    // A name that is not known is not counted: anyone can make up more of them.
+    let source = source.ok_or(UNAUTHORIZED)?;
+    if !bearer(headers).is_some_and(|secret| source.token.matches(secret)) {
+        app.bus.metrics().one(name, Count::Unauthorized);
+        return Err(UNAUTHORIZED);
+    }
+    Ok(source.clone())
+}
+
+/// Counts a request that is of no use however often it is sent.
+fn unreadable(app: &App, connector: &str, answer: Failure) -> Failure {
+    app.bus.metrics().one(connector, Count::Unreadable);
+    answer
 }
 
 fn not_stored(connector: &str, error: &PublishError) -> Failure {
@@ -402,6 +424,28 @@ fn not_stored(connector: &str, error: &PublishError) -> Failure {
             UNAVAILABLE
         }
     }
+}
+
+/// For Prometheus. What the server counted is worth knowing also while the
+/// database does not answer.
+async fn metrics(State(app): State<Arc<App>>, headers: HeaderMap) -> Result<Response, Failure> {
+    authorize(&app, &headers).await?;
+    let consumer = app.bus.consumer();
+    let now = log::now();
+    let look = stored(&app, move |store| {
+        Ok(Look {
+            pending: store.pending(consumer)?,
+            waiting: store.waiting(consumer, now)?,
+            database: store.size()?,
+        })
+    });
+    let look = look.await.ok();
+    let setup = app.current.get();
+    let connectors = setup.sources.keys().map(String::as_str);
+    let room = app.bus.space().room();
+    let text = app.bus.metrics().text(connectors, look.as_ref(), room, now);
+    let form = "text/plain; version=0.0.4; charset=utf-8";
+    Ok(([(header::CONTENT_TYPE, form)], text).into_response())
 }
 
 async fn status(State(app): State<Arc<App>>, headers: HeaderMap) -> Result<Response, Failure> {

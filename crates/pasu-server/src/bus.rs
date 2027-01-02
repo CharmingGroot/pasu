@@ -4,11 +4,14 @@
 //! through memory. After a restart the consumer continues at its stored
 //! progress, so a record is delivered at least once.
 
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::Instant;
 
 use tokio::sync::Notify;
 
 use crate::event::{Outcome, Raw};
+use crate::health::open;
+use crate::metrics::Metrics;
 use crate::retain::Space;
 use crate::store::{Appended, Error, Store};
 
@@ -20,6 +23,7 @@ pub struct Bus {
     published: Arc<Notify>,
     max_pending: i64,
     space: Arc<Space>,
+    metrics: Arc<Metrics>,
 }
 
 #[derive(Debug)]
@@ -34,11 +38,13 @@ pub enum PublishError {
 impl Bus {
     #[must_use]
     pub fn new(store: Arc<Mutex<Store>>, max_pending: u32) -> Self {
+        let metrics = Arc::clone(lock(&store).metrics());
         Self {
             store,
             published: Arc::new(Notify::new()),
             max_pending: i64::from(max_pending),
             space: Arc::default(),
+            metrics,
         }
     }
 
@@ -81,6 +87,11 @@ impl Bus {
     }
 
     #[must_use]
+    pub fn metrics(&self) -> &Metrics {
+        &self.metrics
+    }
+
+    #[must_use]
     pub fn consumer(&self) -> &'static str {
         CONSUMER
     }
@@ -88,6 +99,9 @@ impl Bus {
 
 /// A transaction is rolled back when it is dropped, so a panic in another
 /// thread leaves no half-written state behind.
-pub fn lock<T>(store: &Mutex<T>) -> MutexGuard<'_, T> {
-    store.lock().unwrap_or_else(PoisonError::into_inner)
+pub fn lock(store: &Mutex<Store>) -> MutexGuard<'_, Store> {
+    let started = Instant::now();
+    let store = open(store);
+    store.metrics().locked(started.elapsed());
+    store
 }
