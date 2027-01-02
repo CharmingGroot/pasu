@@ -1088,6 +1088,12 @@ impl Server {
         sent
     }
 
+    fn metrics(&self) -> String {
+        let (bus, setup) = (&self.app.bus, self.app.current.get());
+        let connectors = setup.sources.keys().map(String::as_str);
+        bus.metrics().text(connectors, None, bus.space().room(), 0)
+    }
+
     async fn step_of(&self, number: i64) -> Value {
         self.of(number).await["runs"][0]["steps"][0].clone()
     }
@@ -1138,8 +1144,17 @@ async fn every_step_is_carried_out_once_when_a_connector_was_away_for_five_minut
         tokio::net::TcpListener::bind(address).await.unwrap(),
         &server.receiver,
     );
-    server.pass(300..480).await;
+    let later = server.pass(300..480).await;
     assert_eq!(server.held().await, Value::Null);
+    let text = server.metrics();
+    let sent = tries.len() + later.len();
+    for series in [
+        format!("attempts_total{{connector=\"box\"}} {sent}"),
+        "steps_total{connector=\"box\",result=\"done\"} 12".to_owned(),
+        "steps_total{connector=\"box\",result=\"failed\"} 0".to_owned(),
+    ] {
+        assert!(text.contains(&series), "{series}\n{text}");
+    }
     for number in 1..=12 {
         let step = server.step_of(number).await;
         assert_eq!(step["state"], "done", "{number}");

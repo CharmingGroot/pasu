@@ -16,12 +16,14 @@ mod undo;
 use std::collections::BTreeMap;
 use std::fs::{File, OpenOptions, TryLockError};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use sqlite::{Connection, OpenFlags, State, Statement};
 
 use crate::asset::Called;
 use crate::detect::Match;
 use crate::event::{Event, Millis, Outcome, Raw, Severity};
+use crate::metrics::Metrics;
 use crate::search::Search;
 use crate::{log, stamp};
 pub use automatic::Switch;
@@ -362,6 +364,7 @@ pub struct Totals {
 
 pub struct Store {
     db: Connection,
+    metrics: Arc<Metrics>,
     _lock: File,
 }
 
@@ -407,7 +410,11 @@ impl Store {
         db.set_busy_timeout(BUSY_TIMEOUT_MS)?;
         let version = check_identity(&db, migrations.len())?;
         db.execute("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON;")?;
-        let store = Self { db, _lock: lock };
+        let store = Self {
+            db,
+            metrics: Arc::default(),
+            _lock: lock,
+        };
         if keeps_old && version > 0 && version < migrations.len() {
             let now = log::now();
             let name = format!("schema-{version}.{}.backup", stamp::short(now));
@@ -415,6 +422,11 @@ impl Store {
         }
         store.migrate(version, migrations)?;
         Ok(store)
+    }
+
+    #[must_use]
+    pub fn metrics(&self) -> &Arc<Metrics> {
+        &self.metrics
     }
 
     fn migrate(&self, version: usize, migrations: &[&str]) -> Result<(), Error> {
@@ -435,9 +447,10 @@ impl Store {
     /// Stores records before they are acknowledged, all or none.
     pub fn append(&mut self, records: &[Raw]) -> Result<Appended, Error> {
         let tx = Transaction::begin(&self.db)?;
+        // A conflict would use up a number, and `pending` counts by them.
         let mut insert = self.db.prepare(
-            "INSERT INTO raw(id,connector,received_at,body) VALUES(?,?,?,?)
-             ON CONFLICT(id) DO NOTHING",
+            "INSERT INTO raw(id,connector,received_at,body) SELECT ?1,?2,?3,?4
+             WHERE NOT EXISTS(SELECT 1 FROM raw WHERE id=?1)",
         )?;
         let mut same = self.db.prepare("SELECT body=? FROM raw WHERE id=?")?;
         let mut appended = Appended::default();
@@ -592,7 +605,16 @@ impl Store {
         progress.bind((2, last))?;
         progress.next()?;
         drop(progress);
-        tx.commit()
+        tx.commit()?;
+        let events: Vec<(i64, Millis)> = outcomes
+            .iter()
+            .filter_map(|(seq, outcome)| match outcome {
+                Outcome::Event(event) => Some((*seq, event.received_at)),
+                Outcome::Asset(_) | Outcome::Quarantined { .. } => None,
+            })
+            .collect();
+        self.metrics.classified(&events, log::now());
+        Ok(())
     }
 
     /// Events of the given kinds that occurred from `since`, oldest first.
@@ -823,7 +845,9 @@ impl Store {
         evaluated.bind((2, seq))?;
         evaluated.next()?;
         drop(evaluated);
-        tx.commit()
+        tx.commit()?;
+        self.metrics.correlated(seq, log::now());
+        Ok(())
     }
 
     fn save_finding(&self, change: &Change, now: Millis) -> Result<(), Error> {

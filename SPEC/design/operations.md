@@ -184,7 +184,7 @@ rsync -a --include='*.backup' --exclude='*' /data/backups/ backup-host:/srv/pasu
 |---|---|---|
 | 상태 확인 | 살아 있음과 처리 가능을 따로 응답함. DB에 쓸 수 없으면 처리 불가 | 1단계 |
 | 로그 | JSON 한 줄. 이벤트의 내용과 비밀값은 남기지 않음 | 1단계 |
-| 지표 | 커넥터별 수신·거부·변환 실패, 대기열 길이, 수신부터 분류와 인시던트까지의 지연, DB 크기, 백업 결과, 플레이북 실패 | 2단계 |
+| 지표 | 커넥터별 수신·거부·변환 실패, 대기열 길이, 수신부터 분류와 상관분석까지의 지연, DB 크기, 플레이북 실패([세부](#지표-2027-01-02)) | 2단계 |
 | 커넥터 침묵 | 평소 간격보다 오래 들어오지 않으면 현황에 수신 실패로 표시함 | 2단계 |
 | 외부 감시 | 서버가 멈추면 스스로 알릴 수 없으므로, 정해진 간격으로 외부 주소에 신호를 보내고 끊기면 그쪽에서 알림 | 3단계 |
 | 진단 파일 | 버전, 설정 개요, 최근 오류, 지표를 모은 파일. 이벤트와 비밀값 제외 | 첫 공개 전 |
@@ -287,6 +287,65 @@ alerts:
 - 앱을 종료하거나 Mac이 절전 상태이면 표시하지 않음. 이때는 외부 전송에 의존함.
 - macOS에서만 동작함.
 
+### 지표 (2027-01-02)
+
+`GET /metrics`가 서버를 시작한 뒤의 누적 건수와 현재 상태를 Prometheus 텍스트 형식으로 반환함. `/v1`의 조회와 같은 토큰으로 보호함. 이름은 모두 `pasu_server_`로 시작함.
+
+| 지표 | 종류 | 내용 |
+|---|---|---|
+| `requests_total` | 누적 | 커넥터의 요청 수. `result`는 `accepted`, `unauthorized`(토큰이 틀림), `unreadable`(읽을 수 없거나 너무 큼), `full`(대기열이 참), `no_room`(디스크 부족), `not_stored`(DB 오류) |
+| `records_total` | 누적 | 저장한 요청에 있던 기록 수. `stored`, `duplicate`, `conflict`(번호는 같고 내용이 다름), `rejected`(OTLP 요청에서 저장할 수 없는 일부) |
+| `normalized_records_total` | 누적 | 정규화한 기록 수. `event`, `asset`, `quarantined`(변환 실패) |
+| `playbook_attempts_total` | 누적 | 플레이북 단계를 보낸 횟수. 재시도를 포함함 |
+| `playbook_steps_total` | 누적 | 끝난 단계 수. `done`, `failed`, `unknown`(결과를 모름) |
+| `classification_delay_seconds` | 분포 | 기록을 받은 때부터 분류한 이벤트를 저장한 때까지 |
+| `correlation_delay_seconds` | 분포 | 그때부터 이벤트를 포함한 상관분석이 끝난 때까지 |
+| `store_lock_wait_seconds` | 분포 | 작업이 저장소를 사용하기 위해 기다린 시간 |
+| `pending_records` | 현재 값 | 정규화를 기다리는 기록 수 |
+| `normalization_wait_seconds`, `correlation_wait_seconds`, `playbook_wait_seconds` | 현재 값 | 가장 오래 기다린 항목의 대기 시간. 없으면 0 |
+| `database_bytes`, `database_reusable_bytes` | 현재 값 | DB 크기와 그중 다시 사용할 공간 |
+| `room_bytes`, `disk_bytes` | 현재 값 | 기록을 저장할 수 있는 공간(디스크 여유와 DB의 다시 사용할 공간), 디스크 크기 |
+
+- 이름표는 `connector`와 `result`뿐임. 계정, IP, 이벤트 번호는 담지 않으며, 지표의 종류 수는 커넥터 수에만 비례함. 요청에 있는 커넥터 이름이 등록되지 않은 것이면 세지 않음.
+- 사용 중인 커넥터의 지표는 0부터 모두 표시함. 첫 실패와 함께 생기는 지표는 증가로 계산되지 않기 때문임.
+- 건수는 DB에 저장한 뒤에 셈. 저장에 실패하면 세지 않으므로 저장된 건수와 일치함.
+- DB를 읽을 수 없어도 누적 건수와 분포는 응답함. DB에서 읽는 현재 값만 빠짐.
+
+목표를 계산하는 식:
+
+```promql
+# 수신 성공률. 보내는 쪽의 오류(unauthorized, unreadable)는 제외함
+sum(increase(pasu_server_requests_total{result="accepted"}[30d]))
+/ sum(increase(pasu_server_requests_total{result=~"accepted|full|no_room|not_stored"}[30d]))
+
+# 10초 안에 분류한 이벤트의 비율
+sum(increase(pasu_server_classification_delay_seconds_bucket{le="10.0"}[30d]))
+/ sum(increase(pasu_server_classification_delay_seconds_count[30d]))
+
+# 분류 지연의 p95
+histogram_quantile(0.95, sum by (le) (rate(pasu_server_classification_delay_seconds_bucket[5m])))
+```
+
+분포는 구간별 건수이므로 p95는 구간 안에서 추정한 값임. 10초는 구간의 경계여서 10초 안에 분류한 비율은 정확함. 가장 짧은 구간은 0.05초이며 그보다 짧은 지연은 서로 구분하지 않음.
+
+지표를 읽는 동안의 수신 응답 시간(Apple Silicon 노트북, 이벤트 10만 건, DB 85MB, 한 건씩 초당 약 90회 전송, 순서를 섞어 세 번씩 측정):
+
+| 읽는 간격 | 요청 | p50 | p95 | p99 |
+|---|---|---|---|---|
+| 읽지 않음 | 1,363 | 1.3ms | 1.8~2.0ms | 3.4~8.5ms |
+| 1초 | 1,352 | 1.2~1.3ms | 1.9~2.0ms | 7.7~13.4ms |
+| 0.1초 | 1,364 | 1.2~1.3ms | 1.8~1.9ms | 3.1~10.3ms |
+
+p95의 차이는 측정마다 생기는 차이보다 작음. 지표를 읽는 시간은 p95 1.5~1.6ms임. 커넥터 2개에서 지표는 85줄이며 기록 104,139건을 처리한 뒤에도 같음.
+
+제한:
+
+- 건수는 메모리에 있어 서버를 다시 시작하면 0부터 셈. `increase`와 `rate`는 이를 보정함. 다시 시작하기 전에 저장한 이벤트의 상관분석 지연은 분포에 없음.
+- 제거한 커넥터의 지표는 표시하지 않음.
+- 서버에 도달하지 못한 요청은 셀 수 없음.
+- Prometheus에 읽기 전용 토큰을 줄 수 없음. API 토큰은 변경도 할 수 있으므로 `credentials_file`로 지정하고 파일의 권한을 제한함.
+- 백업의 결과는 지표에 없음. `/v1/storage`와 알림으로 확인함.
+
 ## 장애 대응 절차
 
 첫 공개 전에 상황마다 확인 방법과 명령을 담은 문서를 만들고 실제로 따라 해 봄.
@@ -313,7 +372,7 @@ alerts:
 | 용량 | 점검할 때는 원본과 이벤트를 삭제하지 않음. 시험 데이터 166,189건에서 DB 214MB(건당 약 1.3KB) | 초당 10건이면 하루 약 1.1GB 증가. 디스크가 차면 모든 처리가 멈춤. [구현함](#보관-기간과-디스크-2027-01-01) | [#275](https://github.com/CharmingGroot/pasu/issues/275) |
 | 정지 감지 | `/readyz`는 DB 쓰기만 확인 | 정규화나 상관분석이 멈춰도 정상으로 응답. 서버가 멈추면 알릴 방법 없음. [구현함](#정지-판정과-외부-감시-신호-2027-01-01) | [#276](https://github.com/CharmingGroot/pasu/issues/276) |
 | 알림 | 앱 화면에만 표시 | 앱을 보지 않으면 승인 요청과 인시던트를 놓침. 서버의 판정과 외부 전송은 [구현함](#알림-판정과-외부-전송-2027-01-01) | [#277](https://github.com/CharmingGroot/pasu/issues/277), [#278](https://github.com/CharmingGroot/pasu/issues/278) |
-| 지표 | `/v1/status`에 현재 건수 | 지연의 분포와 실패율을 알 수 없어 목표를 측정하지 못함 | [#279](https://github.com/CharmingGroot/pasu/issues/279) |
+| 지표 | `/v1/status`에 현재 건수 | 지연의 분포와 실패율을 알 수 없어 목표를 측정하지 못함. [구현함](#지표-2027-01-02) | [#279](https://github.com/CharmingGroot/pasu/issues/279) |
 | 보내는 요청의 재시도 | 연결 실패, 429, 503만 2초, 10초, 30초, 60초 뒤 재전송. 결과를 모르는 단계는 재전송하지 않음 | 약 100초보다 긴 중단에서 모두 실패. `Retry-After`와 무작위 간격, 커넥터별 차단 없음. [구현함](server.md#다시-보내는-간격과-전송-대기) | [#280](https://github.com/CharmingGroot/pasu/issues/280) |
 | 받는 요청의 재시도 | 저장한 뒤 성공 응답, 대기열이 차면 503과 `Retry-After`, 고정 번호로 중복 제거 | 대기열을 모든 커넥터가 함께 사용해 한 커넥터가 나머지를 막음 | [#281](https://github.com/CharmingGroot/pasu/issues/281) |
 | 백업 | 업그레이드 전 자동 백업, 수동 명령 | 정기 백업 없음. 명령은 서버를 멈춰야 실행됨. [구현함](#정기-백업과-복원-2027-01-01) | [#282](https://github.com/CharmingGroot/pasu/issues/282) |
@@ -356,8 +415,8 @@ alerts:
 
 | 항목 | 목표 |
 |---|---|
-| 수신 | 요청의 99.9%가 저장 성공 또는 재시도 응답. 성공으로 응답한 이벤트의 유실 0건 |
-| 분류 지연 | 수신한 이벤트의 95%를 10초 안에 분류 |
+| 수신 | 보내는 쪽의 오류를 제외한 요청의 99.9%를 저장([식](#지표-2027-01-02)). 성공으로 응답한 이벤트의 유실 0건 |
+| 분류 지연 | 수신한 이벤트의 95%를 10초 안에 분류([식](#지표-2027-01-02)) |
 | 정지 감지 | 처리가 멈춘 뒤 2분 안에 알림 |
 | 복구 | 30분 이내. 백업에서 복원할 때의 유실은 최대 하루 |
 

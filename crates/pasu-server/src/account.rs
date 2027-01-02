@@ -9,8 +9,8 @@ use argon2::Argon2;
 use serde::Serialize;
 use tokio::sync::Semaphore;
 
-use crate::bus::lock;
 use crate::event::Millis;
+use crate::health::open;
 use crate::store::Store;
 
 /// The account that a new server on this computer starts with. Everybody can
@@ -114,7 +114,7 @@ impl Gate {
     /// Whether a password may be tried now. It counts as a failure until
     /// [`Gate::passed`], so tries at the same time all count.
     pub fn try_once(&self, name: &str, now: Millis) -> bool {
-        let mut failures = lock(&self.failures);
+        let mut failures = open(&self.failures);
         failures.retain(|_, (_, last)| now - *last < REMEMBERED);
         let name = name.to_ascii_lowercase();
         if failures.len() >= MAX_NAMES && !failures.contains_key(&name) {
@@ -133,7 +133,7 @@ impl Gate {
     }
 
     pub fn passed(&self, name: &str) {
-        lock(&self.failures).remove(&name.to_ascii_lowercase());
+        open(&self.failures).remove(&name.to_ascii_lowercase());
     }
 }
 
@@ -184,6 +184,6 @@ mod tests {
         for one in 0..=MAX_NAMES {
             assert!(gate.try_once(&one.to_string(), one.try_into().unwrap()));
         }
-        assert_eq!(lock(&gate.failures).len(), MAX_NAMES);
+        assert_eq!(open(&gate.failures).len(), MAX_NAMES);
     }
 }

@@ -325,6 +325,22 @@ async fn a_record_that_is_too_long_is_reported_and_the_others_are_stored() {
         .await;
     let answer: Value = serde_json::from_slice(&answer.body).unwrap();
     assert_eq!(answer["partialSuccess"]["rejectedSpans"], "1");
+
+    let (bus, setup) = (&server.0.bus, server.0.current.get());
+    let connectors = setup.sources.keys().map(String::as_str);
+    let text = bus.metrics().text(connectors, None, bus.space().room(), 0);
+    for (result, records) in [
+        ("stored", 3),
+        ("rejected", 1),
+        ("duplicate", 1),
+        ("conflict", 1),
+    ] {
+        let end = format!(",result=\"{result}\"}} {records}");
+        let mut lines = text.lines();
+        let name = "pasu_server_records_total{";
+        let found = lines.any(|line| line.starts_with(name) && line.ends_with(&end));
+        assert!(found, "{result}\n{text}");
+    }
 }
 
 #[tokio::test]

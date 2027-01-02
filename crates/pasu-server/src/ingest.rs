@@ -6,6 +6,7 @@ use sha2::{Digest, Sha256};
 
 use crate::bus::{Bus, PublishError};
 use crate::event::{Millis, Raw};
+use crate::metrics::Count;
 use crate::normalize::Connector;
 use crate::store::Appended;
 use crate::token::Token;
@@ -81,7 +82,23 @@ pub fn store(
             body: record,
         })
         .collect();
-    bus.publish(&raws)
+    let result = bus.publish(&raws);
+    let metrics = bus.metrics();
+    match &result {
+        Ok(appended) => metrics.add(
+            connector.name(),
+            &[
+                (Count::Accepted, 1),
+                (Count::Stored, appended.stored),
+                (Count::Duplicate, appended.duplicates),
+                (Count::Conflict, appended.conflicts),
+            ],
+        ),
+        Err(PublishError::Full) => metrics.one(connector.name(), Count::Full),
+        Err(PublishError::NoRoom) => metrics.one(connector.name(), Count::NoRoom),
+        Err(PublishError::Store(_)) => metrics.one(connector.name(), Count::NotStored),
+    }
+    result
 }
 
 /// Without an id of the source, the content of the request and the position

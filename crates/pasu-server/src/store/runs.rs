@@ -6,6 +6,7 @@ use super::incidents::{text, value};
 use super::{count, Error, Store, Transaction};
 use crate::event::Millis;
 use crate::incident::{Actor, By, State, Verdict};
+use crate::metrics::Count;
 use crate::playbook::{Facts, Plan, Target, Task, MAX_TARGETS};
 use crate::retry::{self, Turn};
 use crate::run::{
@@ -76,6 +77,9 @@ pub(super) struct NewStep<'a> {
     /// The run and the number of the step that it takes back.
     pub undoes: Option<(i64, i64)>,
 }
+
+/// The action of a step that is over, and how it ended.
+pub(super) struct Ended(String, Count);
 
 /// What became of a wish of a person.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -313,13 +317,18 @@ impl Store {
             wait.bind((5, step))?;
             wait.next()?;
         }
+        let mut ended = Vec::new();
         for (run, step, reason) in over {
             self.db.execute(format!(
                 "UPDATE run_step SET state='sending' WHERE run={run} AND number={step}"
             ))?;
-            self.close_step(run, step, Answer::Refused(reason), now)?;
+            ended.extend(self.close_step(run, step, Answer::Refused(reason), now)?);
         }
         tx.commit()?;
+        for (order, _) in &orders {
+            self.metrics.one(order.connector(), Count::Attempt);
+        }
+        self.count(ended);
         Ok(orders.into_iter().map(|(order, _)| order).collect())
     }
 
@@ -332,33 +341,51 @@ impl Store {
         now: Millis,
     ) -> Result<(), Error> {
         let tx = Transaction::begin(&self.db)?;
-        self.close_step(run, step, answer, now)?;
-        tx.commit()
+        let ended = self.close_step(run, step, answer, now)?;
+        tx.commit()?;
+        self.count(ended);
+        Ok(())
     }
 
-    fn close_step(&self, run: i64, step: i64, answer: Answer, now: Millis) -> Result<(), Error> {
+    fn count(&self, ended: impl IntoIterator<Item = Ended>) {
+        for Ended(action, count) in ended {
+            self.metrics.one(connector_of(&action), count);
+        }
+    }
+
+    /// Returns the step if it is over. The caller counts it after the commit.
+    fn close_step(
+        &self,
+        run: i64,
+        step: i64,
+        answer: Answer,
+        now: Millis,
+    ) -> Result<Option<Ended>, Error> {
         let mut row = self.db.prepare(
-            "SELECT attempts,keep_going,run.state,incident,coalesce(give_up_at,0) FROM run_step
+            "SELECT attempts,keep_going,run.state,incident,coalesce(give_up_at,0),coalesce(action,'')
+             FROM run_step
              JOIN run ON run.number=run WHERE run=? AND run_step.number=?
              AND run_step.state='sending'",
         )?;
         row.bind((1, run))?;
         row.bind((2, step))?;
         if row.next()? != sqlite::State::Row {
-            return Ok(());
+            return Ok(None);
         }
         let attempts = u32::try_from(row.read::<i64, _>(0)?).unwrap_or(u32::MAX);
         let keep_going = row.read::<i64, _>(1)? != 0;
         let running = value::<RunState>(&row.read::<String, _>(2)?)? == RunState::Running;
         let incident = row.read(3)?;
         let give_up_at = row.read(4)?;
+        let action = row.read(5)?;
         drop(row);
 
         let (state, reason) = match answer {
             Answer::Done => (StepState::Done, None),
             Answer::Later(reason, asked) => match retry::again(attempts, asked, now, give_up_at) {
                 Some(due) => {
-                    return self.mark(run, step, StepState::Pending, Some(reason), due);
+                    self.mark(run, step, StepState::Pending, Some(reason), due)?;
+                    return Ok(None);
                 }
                 None => (StepState::Failed, Some(reason)),
             },
@@ -367,28 +394,39 @@ impl Store {
         };
         self.mark(run, step, state, reason, now)?;
         self.note(run, step, state, reason, &Actor::Playbook.into(), now)?;
+        let ended = Some(Ended(
+            action,
+            match state {
+                StepState::Done => Count::StepDone,
+                StepState::Unknown => Count::StepUnknown,
+                _ => Count::StepFailed,
+            },
+        ));
         if !running {
-            return Ok(());
+            return Ok(ended);
         }
         if state == StepState::Done || state == StepState::Failed && keep_going {
-            return self.advance(run, incident, now);
+            self.advance(run, incident, now)?;
+            return Ok(ended);
         }
         self.end(run, RunState::Stopped, now)?;
-        if self.is_undo(run)? {
-            return Ok(());
+        if !self.is_undo(run)? {
+            self.put(incident, State::Waiting, None, &Actor::Playbook.into(), now)?;
         }
-        self.put(incident, State::Waiting, None, &Actor::Playbook.into(), now)
+        Ok(ended)
     }
 
     /// Steps that were sent when the server stopped. Called once at the start.
     pub fn interrupt_steps(&mut self, now: Millis) -> Result<(), Error> {
         let tx = Transaction::begin(&self.db)?;
-        self.interrupt(now)?;
-        tx.commit()
+        let ended = self.interrupt(now)?;
+        tx.commit()?;
+        self.count(ended);
+        Ok(())
     }
 
     /// The caller has a transaction.
-    pub(super) fn interrupt(&self, now: Millis) -> Result<(), Error> {
+    pub(super) fn interrupt(&self, now: Millis) -> Result<Vec<Ended>, Error> {
         let mut rows = self
             .db
             .prepare("SELECT run,number FROM run_step WHERE state='sending'")?;
@@ -397,10 +435,12 @@ impl Store {
             sent.push((rows.read(0)?, rows.read(1)?));
         }
         drop(rows);
+        let mut ended = Vec::new();
         for (run, step) in sent {
-            self.close_step(run, step, Answer::Unknown(Reason::Interrupted), now)?;
+            let answer = Answer::Unknown(Reason::Interrupted);
+            ended.extend(self.close_step(run, step, answer, now)?);
         }
-        Ok(())
+        Ok(ended)
     }
 
     /// Ends the runs whose incident happened again, or stayed quiet for long

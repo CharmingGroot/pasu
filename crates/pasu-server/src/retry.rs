@@ -11,8 +11,8 @@ use std::sync::Mutex;
 use serde::Serialize;
 use serde_json::json;
 
-use crate::bus::lock;
 use crate::event::Millis;
+use crate::health::open;
 use crate::log;
 use crate::webhook::{Answer, Reason};
 
@@ -107,12 +107,12 @@ pub struct Lines(Mutex<BTreeMap<String, Line>>);
 impl Lines {
     #[must_use]
     pub fn hold(&self, connector: &str) -> Option<Hold> {
-        lock(&self.0).get(connector).and_then(|line| line.hold)
+        open(&self.0).get(connector).and_then(|line| line.hold)
     }
 
     #[must_use]
     pub fn turn(&self, connector: &str, retry_for: Millis, now: Millis) -> Turn {
-        let lines = lock(&self.0);
+        let lines = open(&self.0);
         let (sending, hold) = lines
             .get(connector)
             .map_or((0, None), |line| (line.sending, line.hold));
@@ -130,7 +130,7 @@ impl Lines {
     /// Ends the hold of each connector that no step waits for: none would show
     /// that it is back. The next failure holds it again at once.
     pub fn release(&self, waited_for: &BTreeSet<String>) {
-        for (connector, line) in lock(&self.0).iter_mut() {
+        for (connector, line) in open(&self.0).iter_mut() {
             if line.sending == 0 && !waited_for.contains(connector) && line.hold.take().is_some() {
                 let about = json!({"connector": connector});
                 log::info("no step waits for the connector", about);
@@ -139,12 +139,12 @@ impl Lines {
     }
 
     pub fn sent(&self, connector: &str) {
-        let mut lines = lock(&self.0);
+        let mut lines = open(&self.0);
         lines.entry(connector.to_owned()).or_default().sending += 1;
     }
 
     pub fn answered(&self, connector: &str, answer: Answer, now: Millis) {
-        let mut lines = lock(&self.0);
+        let mut lines = open(&self.0);
         let line = lines.entry(connector.to_owned()).or_default();
         line.sending = line.sending.saturating_sub(1);
         let (reason, asked) = match answer {
