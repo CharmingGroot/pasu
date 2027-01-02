@@ -1,0 +1,9 @@
+# Policy for the OpenSandbox experiment of #119. Default deny.
+# The one allowed peer is the Docker bridge gateway: the sandbox's control
+# channel answers the server through it. Without this entry a guard attached
+# to the sandbox's cgroup cuts the sandbox off from its own server.
+rules:
+  - name: allow-sandbox-control
+    match: { host: "172.17.0.1" }
+    action: allow
+default: deny
