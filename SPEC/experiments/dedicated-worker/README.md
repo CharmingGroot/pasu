@@ -17,6 +17,9 @@ default of pasu changes because of it.
 | `client.py` | A test client. It starts the server named in a configuration file, so the shared and the dedicated path differ in configuration only |
 | `test_experiment.py` | What can be shown without privileges |
 | `versions.json` | The versions the real run is pinned to |
+| `sdk_server.py` | A tool server on the official MCP Python SDK, with one tool that holds and reports where it ran |
+| `sdk_measure.py` | Two calls on one stdio session with the SDK's own client, measured |
+| `test_sdk_measure.py` | The measurement as checks. Skipped where the SDK is not installed |
 
 `server.py` is a stand-in that speaks newline-delimited JSON-RPC with
 `initialize`, `tools/list` and `tools/call`. It is not an MCP implementation.
@@ -40,6 +43,40 @@ python3 SPEC/experiments/dedicated-worker/test_experiment.py
 
 The call is not serialized: the slow call is sent first and answered last.
 
+## Measured with the official SDK
+
+`sdk_measure.py` uses the SDK's own `Client` and `MCPServer` and no stand-in.
+The SDK is no dependency of this repository, and CI does not install it: the
+checks are skipped there. Run them where the SDK is installed:
+
+```sh
+python SPEC/experiments/dedicated-worker/test_sdk_measure.py -v
+```
+
+Measured on Linux 7.0 arm64 with Python 3.14.4 and `mcp` 2.3.0, three runs
+with the same result:
+
+| Question | Result |
+| --- | --- |
+| Are two calls open at once on one stdio session? | Yes. The slow call was sent first and both ran over the same interval |
+| In which order do the answers leave? | The fast call first, then the slow one |
+| How many processes ran the two calls? | One: the server process |
+| What does the server see to tell the requests apart? | A number the client gives within its session, here 2 and 3. That they follow each other is what this run observed: with other messages in between they do not |
+| By default, does anything the caller chose reach the server besides the tool's arguments? | No. The request metadata holds the SDK's own entries under `io.modelcontextprotocol/` and nothing else |
+| With `meta` given to `call_tool`, does it reach the server? | Yes. A synthetic key arrived with both calls |
+
+So with the SDK as it is, what the server process does while two calls are
+open belongs to neither call in particular, and the request identifier is a
+number of the session and not a model's call identifier. This is the shared
+path. It says nothing yet of a dedicated worker, of a cgroup or of an
+approval.
+
+A caller can send a value of its own as request metadata, and the server
+receives it. That is a way for a caller to state something, not evidence of
+it: the value is the caller's claim, like a call identifier an application
+exports. Nothing here raises it to a link with an approval or with a model's
+call, and no model or approval path was run.
+
 ## Not shown, and not claimed
 
 - **Kernel observation.** Whether the open of each marker file is observed and
@@ -51,9 +88,9 @@ The call is not serialized: the slow call is sent first and answered last.
   its own guard and observation instance, checked before the worker's first
   action. Nothing here creates a cgroup.
 - **Egress limits on a worker.** Not attached, not tested.
-- **The real client.** The MCP Python SDK is not installed. Whether its
-  client keeps two calls open on one stdio session is to be shown with the
-  SDK itself, not with `client.py`.
+- **The real client on the dedicated path.** The SDK's client and server
+  are measured above on the shared path. The SDK's client against the
+  dedicated `server.py`, with one worker per call, is not run yet.
 - **The link from a model's approval to the tool request.** There is no
   model. A transport request identifier is scoped to one session and is not a
   model's call identifier. Until a trusted mapping is delivered, the result is
