@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 440" width="800" height="440" role="img" aria-labelledby="architecture-en-title architecture-en-desc">
+  <title id="architecture-en-title">Run analysis in pasu</title>
+  <desc id="architecture-en-desc">Read-only replay compares tool requests, decisions and Linux observations to assess run membership and possible causes separately.</desc>
+  <defs>
+    <marker id="arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><path d="M0 0 8 3 0 6Z" fill="#86a0b6"/></marker>
+    <style>
+      text { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Apple SD Gothic Neo", "Noto Sans KR", sans-serif; text-anchor: middle; fill: #f0f3f6 }
+      .heading { font-size: 20px; font-weight: 650 }
+      .detail { font-size: 16px; fill: #c0cbd5 }
+      .tag { font-size: 14px; font-weight: 600; fill: #84deca; letter-spacing: .6px }
+      .command { font: bold 20px Menlo, Consolas, monospace; fill: #ffb56b }
+    </style>
+  </defs>
+  <rect width="800" height="440" rx="14" fill="#12171e"/>
+  <g fill="none" stroke="#86a0b6" stroke-width="2" marker-end="url(#arrow)">
+    <path d="M144 136V152Q144 160 152 160H224Q232 160 232 168V182"/>
+    <path d="M400 136V182"/>
+    <path d="M656 136V152Q656 160 648 160H576Q568 160 568 168V182"/>
+    <path d="M288 276V296Q288 304 280 304H216Q208 304 208 312V326"/>
+    <path d="M512 276V296Q512 304 520 304H584Q592 304 592 312V326"/>
+  </g>
+  <rect x="28" y="24" width="232" height="112" rx="8" fill="#1c242e" stroke="#435361"/>
+  <text x="144" y="53" class="tag">APPLICATION</text>
+  <text x="144" y="87" class="heading">Tool requests</text>
+  <text x="144" y="115" class="detail">Call ID and tool name</text>
+  <rect x="284" y="24" width="232" height="112" rx="8" fill="#1c242e" stroke="#435361"/>
+  <text x="400" y="53" class="tag">GUARD</text>
+  <text x="400" y="87" class="heading">Policy decisions</text>
+  <text x="400" y="115" class="detail">Verdicts and approvals</text>
+  <rect x="540" y="24" width="232" height="112" rx="8" fill="#1c242e" stroke="#435361"/>
+  <text x="656" y="53" class="tag">LINUX</text>
+  <text x="656" y="87" class="heading">Host activity</text>
+  <text x="656" y="115" class="detail">Processes, files, sockets</text>
+  <rect x="64" y="184" width="672" height="92" rx="8" fill="#2c241e" stroke="#ffa552"/>
+  <text x="400" y="221" class="command">pasu-analyze replay</text>
+  <text x="400" y="252" class="detail">Compare run boundaries and call evidence in saved records.</text>
+  <rect x="28" y="328" width="360" height="88" rx="8" fill="#1c242e" stroke="#435361"/>
+  <text x="208" y="364" class="heading">Which run?</text>
+  <text x="208" y="394" class="detail">Example  ·  run-1 is a candidate</text>
+  <rect x="412" y="328" width="360" height="88" rx="8" fill="#1c242e" stroke="#435361"/>
+  <text x="592" y="364" class="heading">Which call?</text>
+  <text x="592" y="394" class="detail">Example  ·  call_a and call_b are candidates</text>
+</svg>
