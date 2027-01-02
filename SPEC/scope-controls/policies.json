@@ -1,0 +1,324 @@
+{
+  "note": "Expected scope of each rule of the synthetic policies, in the syntax pasu-rules reads today. That syntax states a tool name and a host and nothing else, so every other dimension is not specified.",
+  "policies": {
+    "tool-v1.yaml": {
+      "digest": "sha256:09b3beea0ed744abcbdf50e7ecb3fde2cc4ae7ce1fff1776a64c2afbb558c7a2",
+      "rules": [
+        {
+          "index": 0,
+          "name": "allow-read",
+          "action": "allow",
+          "conditions": {
+            "tool": {
+              "state": "exact",
+              "value": "read_file"
+            },
+            "host": {
+              "state": "not_specified"
+            },
+            "path": {
+              "state": "not_specified"
+            },
+            "period": {
+              "state": "not_specified"
+            },
+            "program": {
+              "state": "not_specified"
+            }
+          }
+        },
+        {
+          "index": 1,
+          "name": "confirm-export",
+          "action": "ask",
+          "conditions": {
+            "tool": {
+              "state": "exact",
+              "value": "export_report"
+            },
+            "host": {
+              "state": "not_specified"
+            },
+            "path": {
+              "state": "not_specified"
+            },
+            "period": {
+              "state": "not_specified"
+            },
+            "program": {
+              "state": "not_specified"
+            }
+          }
+        },
+        {
+          "index": null,
+          "name": null,
+          "action": "deny",
+          "conditions": {
+            "tool": {
+              "state": "forbidden"
+            },
+            "host": {
+              "state": "forbidden"
+            },
+            "path": {
+              "state": "not_specified"
+            },
+            "period": {
+              "state": "not_specified"
+            },
+            "program": {
+              "state": "not_specified"
+            }
+          }
+        }
+      ]
+    },
+    "tool-v2.yaml": {
+      "digest": "sha256:10f7f1938671d64d8a4e1e1456e5f3b1c7b4297ac9dcad27979b4b54b553dcbb",
+      "rules": [
+        {
+          "index": 0,
+          "name": "allow-read",
+          "action": "ask",
+          "conditions": {
+            "tool": {
+              "state": "exact",
+              "value": "read_file"
+            },
+            "host": {
+              "state": "not_specified"
+            },
+            "path": {
+              "state": "not_specified"
+            },
+            "period": {
+              "state": "not_specified"
+            },
+            "program": {
+              "state": "not_specified"
+            }
+          }
+        },
+        {
+          "index": 1,
+          "name": "confirm-export",
+          "action": "deny",
+          "conditions": {
+            "tool": {
+              "state": "exact",
+              "value": "export_report"
+            },
+            "host": {
+              "state": "not_specified"
+            },
+            "path": {
+              "state": "not_specified"
+            },
+            "period": {
+              "state": "not_specified"
+            },
+            "program": {
+              "state": "not_specified"
+            }
+          }
+        },
+        {
+          "index": null,
+          "name": null,
+          "action": "deny",
+          "conditions": {
+            "tool": {
+              "state": "forbidden"
+            },
+            "host": {
+              "state": "forbidden"
+            },
+            "path": {
+              "state": "not_specified"
+            },
+            "period": {
+              "state": "not_specified"
+            },
+            "program": {
+              "state": "not_specified"
+            }
+          }
+        }
+      ]
+    },
+    "host-v1.yaml": {
+      "digest": "sha256:c92185e8d17b5aff79708f860d3f811753d2367382cdc8fd41c926cf518a73e5",
+      "rules": [
+        {
+          "index": 0,
+          "name": "allow-llm",
+          "action": "allow",
+          "conditions": {
+            "tool": {
+              "state": "not_specified"
+            },
+            "host": {
+              "state": "exact",
+              "value": "api.example.test"
+            },
+            "path": {
+              "state": "not_specified"
+            },
+            "period": {
+              "state": "not_specified"
+            },
+            "program": {
+              "state": "not_specified"
+            }
+          }
+        },
+        {
+          "index": null,
+          "name": null,
+          "action": "deny",
+          "conditions": {
+            "tool": {
+              "state": "forbidden"
+            },
+            "host": {
+              "state": "forbidden"
+            },
+            "path": {
+              "state": "not_specified"
+            },
+            "period": {
+              "state": "not_specified"
+            },
+            "program": {
+              "state": "not_specified"
+            }
+          }
+        }
+      ]
+    },
+    "host-v2.yaml": {
+      "digest": "sha256:ca4114491549a3b59a790d7b27dea808d3a70895832aff50ecc75d99db94282c",
+      "rules": [
+        {
+          "index": 0,
+          "name": "allow-llm",
+          "action": "allow",
+          "conditions": {
+            "tool": {
+              "state": "not_specified"
+            },
+            "host": {
+              "state": "suffix",
+              "value": ".example.test"
+            },
+            "path": {
+              "state": "not_specified"
+            },
+            "period": {
+              "state": "not_specified"
+            },
+            "program": {
+              "state": "not_specified"
+            }
+          }
+        },
+        {
+          "index": null,
+          "name": null,
+          "action": "allow",
+          "conditions": {
+            "tool": {
+              "state": "unrestricted"
+            },
+            "host": {
+              "state": "unrestricted"
+            },
+            "path": {
+              "state": "not_specified"
+            },
+            "period": {
+              "state": "not_specified"
+            },
+            "program": {
+              "state": "not_specified"
+            }
+          }
+        }
+      ]
+    },
+    "same-name.yaml": {
+      "digest": "sha256:76943a3c0fd83c1c92ad333263b98d24073136bf358d38b14c0f0230bd1e455b",
+      "rules": [
+        {
+          "index": 0,
+          "name": "allow-llm",
+          "action": "allow",
+          "conditions": {
+            "tool": {
+              "state": "not_specified"
+            },
+            "host": {
+              "state": "exact",
+              "value": "api.example.test"
+            },
+            "path": {
+              "state": "not_specified"
+            },
+            "period": {
+              "state": "not_specified"
+            },
+            "program": {
+              "state": "not_specified"
+            }
+          }
+        },
+        {
+          "index": 1,
+          "name": "allow-llm",
+          "action": "deny",
+          "conditions": {
+            "tool": {
+              "state": "not_specified"
+            },
+            "host": {
+              "state": "exact",
+              "value": "other.example.test"
+            },
+            "path": {
+              "state": "not_specified"
+            },
+            "period": {
+              "state": "not_specified"
+            },
+            "program": {
+              "state": "not_specified"
+            }
+          }
+        },
+        {
+          "index": null,
+          "name": null,
+          "action": "deny",
+          "conditions": {
+            "tool": {
+              "state": "forbidden"
+            },
+            "host": {
+              "state": "forbidden"
+            },
+            "path": {
+              "state": "not_specified"
+            },
+            "period": {
+              "state": "not_specified"
+            },
+            "program": {
+              "state": "not_specified"
+            }
+          }
+        }
+      ]
+    }
+  }
+}
